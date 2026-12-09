@@ -12,7 +12,6 @@ from hypermesh_service.protection_registry import ApprovalInput, approve, approv
 from test_protection_registry import binding, protected_lease
 from hypermesh_service.persist import _sql_row, dump_for_persist
 
-pytest_plugins = ["registration_postgres"]
 pytestmark = pytest.mark.integration
 
 

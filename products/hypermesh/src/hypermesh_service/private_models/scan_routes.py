@@ -54,9 +54,11 @@ async def transaction(tenant_id):
     except RuntimeError:
         scoped = None
     if scoped is not None:
-        async with scan_unit(scoped, tenant_id):
-            yield scoped
-        await set_current_tenant_id_guc(scoped, tenant_id)
+        try:
+            async with scan_unit(scoped, tenant_id):
+                yield scoped
+        finally:
+            await set_current_tenant_id_guc(scoped, tenant_id)
     else:
         async with get_session_maker()() as session, scan_unit(session, tenant_id):
             yield session

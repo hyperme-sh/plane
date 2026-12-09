@@ -136,7 +136,7 @@ def parse_nvpmodel(raw: str | None) -> tuple[int | None, str | None]:
         if mode:
             token = mode.group(1)
             label = token
-            watts = re.search(r"(\d+)\s*W", token, re.I)
+            watts = re.search(r"(?<!\d)(\d+)\s*W", token, re.I)
             if watts:
                 label = f"{watts.group(1)}W"
             continue
@@ -175,7 +175,7 @@ def parse_os_release(text: str | None) -> str | None:
     version = values.get("VERSION") or ""
     version_id = values.get("VERSION_ID") or ""
     for candidate in (version, version_id):
-        match = re.search(r"\d+\.\d+(?:\.\d+)?", candidate)
+        match = re.search(r"(?<!\d)\d+\.\d+(?:\.\d+)?", candidate)
         if match:
             return match.group(0)
     return None

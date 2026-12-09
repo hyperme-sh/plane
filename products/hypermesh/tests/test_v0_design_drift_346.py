@@ -28,7 +28,7 @@ from hypermesh_service.runtime_images import runtime_image
 from hypermesh_service.store import HypermeshStore
 from test_host_registration_postgres import account, headers
 
-pytest_plugins = ["test_fleet_management"]
+from test_fleet_management import endpoint as endpoint
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "src" / "hypermesh_service"
 

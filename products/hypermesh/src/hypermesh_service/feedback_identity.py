@@ -1,5 +1,6 @@
 """Current enrolled-machine identity for a future private feedback exchange."""
 
+import asyncio
 import os
 from typing import Literal
 from uuid import UUID
@@ -60,6 +61,11 @@ async def identity(body: IdentityRequest, request: Request, response: Response):
     }
 
 
+def _read_grant_key(path: str) -> bytes:
+    with open(path, "rb") as source:
+        return source.read(4097)
+
+
 @router.post("/grant")
 async def grant(body: IdentityRequest, request: Request, response: Response):
     """A separate, short-lived credential; never forward the machine secret."""
@@ -80,8 +86,7 @@ async def grant(body: IdentityRequest, request: Request, response: Response):
         if (not issuer.isascii() or len(issuer) > 200 or any(c.isspace() for c in issuer) or url.scheme != "https"
                 or not url.hostname or url.username or url.password or url.query or url.fragment):
             raise ValueError()
-        with open(os.environ["FEEDBACK_GRANT_PRIVATE_KEY_FILE"], "rb") as source:
-            pem = source.read(4097)
+        pem = await asyncio.to_thread(_read_grant_key, os.environ["FEEDBACK_GRANT_PRIVATE_KEY_FILE"])
         if len(pem) > 4096:
             raise ValueError()
         key = serialization.load_pem_private_key(pem, password=None)

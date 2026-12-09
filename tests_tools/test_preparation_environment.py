@@ -90,3 +90,9 @@ def test_stale_workspace_optional_requirement_rejected(root):
         1))
     with pytest.raises(ValueError, match='locked metadata'):
         check.verify_lock_metadata(root)
+
+def test_workspace_members_must_stay_inside_the_checkout(root):
+    project = root/'pyproject.toml'
+    project.write_text(project.read_text().replace('"products/hypermesh"', '"../other-checkout"', 1))
+    with pytest.raises(ValueError, match='escapes preparation root'):
+        check.verify_lock_metadata(root)

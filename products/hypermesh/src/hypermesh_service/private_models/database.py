@@ -15,10 +15,12 @@ async def transaction(tenant_id, *, release=False):
     except RuntimeError:
         scoped = None
     if scoped is not None:
-        async with unit(scoped, tenant_id):
-            yield scoped
-        if not release:
-            await set_current_tenant_id_guc(scoped, tenant_id)
+        try:
+            async with unit(scoped, tenant_id):
+                yield scoped
+        finally:
+            if not release:
+                await set_current_tenant_id_guc(scoped, tenant_id)
     else:
         async with get_session_maker()() as session, unit(session, tenant_id):
             yield session

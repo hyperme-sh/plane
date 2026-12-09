@@ -35,7 +35,10 @@ def verify_lock_metadata(root):
     lock = tomllib.loads((root/'uv.lock').read_text())
     requirements = []
     for member in project['tool']['uv']['workspace']['members']:
-        child = tomllib.loads((root/member/'pyproject.toml').read_text())
+        manifest = (root/member/'pyproject.toml').resolve()
+        if not manifest.is_relative_to(root.resolve()):
+            raise ValueError('Workspace member escapes preparation root')
+        child = tomllib.loads(manifest.read_text())
         owner, = [p for p in lock['package'] if p['name'] == child['project']['name'] and 'editable' in p['source']]
         metadata = owner['metadata']
         runtime = child['project']['dependencies']

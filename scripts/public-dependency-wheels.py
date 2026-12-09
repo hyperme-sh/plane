@@ -9,12 +9,14 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import hashlib
 from zipfile import ZipFile
 from email import message_from_bytes
 
 
-def prepare(requirements: Path, directory: Path, uv: str):
+def prepare(requirements: Path, directory: Path):
+    directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     rewritten = []
     for line in requirements.read_text().splitlines():
@@ -25,18 +27,22 @@ def prepare(requirements: Path, directory: Path, uv: str):
         if not match:
             raise ValueError('Public dependency must have a full approved Git revision')
         name, extras, url, revision, subdir = match.groups()
-        checkout = directory / (name + '-' + revision)
-        subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
-        subprocess.run(['git', '-C', str(checkout), '-c', 'credential.helper=', 'fetch', '--depth=1', url, revision], check=True)
-        actual = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'FETCH_HEAD'], text=True).strip()
+        if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?', name):
+            raise ValueError('Invalid public distribution name')
+        build = Path(tempfile.mkdtemp(prefix='dependency-', dir=directory))
+        checkout = build / 'source'
+        checkout.mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+        subprocess.run(['git', '-c', 'credential.helper=', 'fetch', '--depth=1', url, revision], cwd=checkout, check=True)
+        actual = subprocess.check_output(['git', 'rev-parse', 'FETCH_HEAD'], cwd=checkout, text=True).strip()
         if actual != revision:
             raise ValueError('Public dependency revision mismatch')
-        subprocess.run(['git', '-C', str(checkout), 'checkout', '--detach', 'FETCH_HEAD'], check=True)
+        subprocess.run(['git', 'checkout', '--detach', 'FETCH_HEAD'], cwd=checkout, check=True)
         project = (checkout / (subdir or '')).resolve()
         if not project.is_relative_to(checkout.resolve()):
             raise ValueError('Subdirectory escapes dependency checkout')
-        dist = directory / (name + '-dist')
-        subprocess.run([uv, 'build', '--wheel', str(project), '--out-dir', str(dist)], check=True)
+        dist = build / 'dist'
+        subprocess.run(['uv', 'build', '--wheel', '--out-dir', str(dist)], cwd=project, check=True)
         [wheel] = dist.glob('*.whl')
         with ZipFile(wheel) as archive:
             [metadata] = [p for p in archive.namelist() if p.endswith('.dist-info/METADATA')]
@@ -52,4 +58,4 @@ def prepare(requirements: Path, directory: Path, uv: str):
 
 
 if __name__ == '__main__':
-    prepare(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    prepare(Path(sys.argv[1]), Path(sys.argv[2]))

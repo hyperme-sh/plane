@@ -84,12 +84,13 @@ def source_audit(root):
 
 def unpack_image(archive, destination):
     # Inspect every final-image layer, including deleted lower-layer files.
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tarfile.open(archive) as outer:
         manifest=json.load(outer.extractfile('manifest.json'))
         if len(manifest)!=1:raise ValueError('Expected one saved image')
         config=json.load(outer.extractfile(manifest[0]['Config']))
         for i,name in enumerate(manifest[0]['Layers']):
-            target=destination/str(i);target.mkdir(parents=True)
+            target=destination/str(i);target.mkdir()
             with tarfile.open(fileobj=outer.extractfile(name)) as layer:
                 members=[]
                 for member in layer:

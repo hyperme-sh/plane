@@ -15,7 +15,7 @@ cleanup() { if [[ "$owned_image" == 1 ]]; then docker image rm "$image" >/dev/nu
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir "$scratch/source" "$scratch/tool" "$scratch/layers"
+mkdir "$scratch/source" "$scratch/tool"
 git archive HEAD | tar -xf - -C "$scratch/source"
 "$python" scripts/distribution_audit.py source "$scratch/source"
 version=8.30.1
@@ -48,7 +48,7 @@ if [[ "$owned_image" == 1 ]]; then
   docker build "${ci_labels[@]}" --build-arg "SOURCE_SHA=$(git rev-parse HEAD)" \
     --tag "$image" -f products/hypermesh/Dockerfile.core "$scratch/source"
 fi
-test "$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$(git rev-parse HEAD)"
+[[ "$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" == "$(git rev-parse HEAD)" ]]
 docker save --output "$scratch/image.tar" "$image"
 python3 scripts/assert-no-source-bundles.py "$scratch/image.tar"
 "$python" scripts/distribution_audit.py image "$scratch/image.tar" --output "$scratch/layers"
