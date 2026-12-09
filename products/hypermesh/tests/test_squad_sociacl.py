@@ -28,6 +28,9 @@ class SociaclTests(unittest.TestCase):
         }
         self.assertEqual(len(delegation_id(record)), 64)
 
+    def test_forum_nonce_wire_prefix(self):
+        self.assertEqual(enrollment_nonce_prefix('forum-1'), '51211476603221ca5c122cbe0708b2b2')
+
     def test_sea_sign_roundtrip(self):
         priv = generate_private_key(SECP384R1())
         pub = priv.public_key()

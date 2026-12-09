@@ -67,9 +67,9 @@ The owner signs the challenge with the SEA P-384 key they are linking. Exact sig
 7. JWT `tenant_id`
 8. JWT `owner_sub`
 9. JWT `owner_id`
-10. SEA public key being linked (`<x>.<y>` base64url, 43+43)
+10. SEA public key being linked (`<x>.<y>` base64url, 64+64)
 
-The signature is ECDSA P-384 over SHA-256 of those bytes, compact `r||s`, base64url (the SociACL `verifyKeySignature` encoding).
+The signature is ECDSA P-384 over SHA-384 of those bytes, compact `r||s`, base64url (the SociACL `verifyKeySignature` encoding).
 
 ### Submit
 
@@ -197,8 +197,8 @@ artifact_kind
 digest
 ```
 
-Use lowercase canonical UUIDs and SEA P-384/SHA-256 with an unpadded
-base64url signature over the compact 64-byte `r || s` encoding. ACL can
+Use lowercase canonical UUIDs and SEA P-384/SHA-384 with an unpadded
+base64url signature over the compact 96-byte `r || s` encoding. ACL can
 forward the signed request using its existing transport. Plane authenticates
 the submission through the signature, the original current owner-signed ACL
 delegation, and the bot binding.

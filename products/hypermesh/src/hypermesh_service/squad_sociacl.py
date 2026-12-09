@@ -82,7 +82,7 @@ def delegation_id(record: dict) -> str:
 
 def enrollment_nonce_prefix(forum_id: str) -> str:
     payload = json.dumps(['s3rch-squad-enrollment-v1', forum_id], separators=(',', ':'))
-    return hashlib.sha256(payload.encode('ascii')).hexdigest()[:48]
+    return hashlib.sha256(payload.encode('ascii')).hexdigest()[:32]
 
 
 def account_link_signing_bytes(*, iss: str, aud: str, jti: str, nonce: str, exp: int,
