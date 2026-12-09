@@ -1058,13 +1058,14 @@ class CertJob(BaseModel):
     )
 
     def to_event_payload(self) -> dict[str, object]:
-        event_kind = EventJobKindV1(self.kind)
+        if self.kind not in EventJobKindV1:
+            raise ValueError(f"{self.kind!r} is not a valid {EventJobKindV1.__name__}")
         return {
             "job_id": str(self.id),
             "tenant_id": str(self.tenant_id),
             "device_id": str(self.device_id),
             "suite_id": self.suite_id,
-            "kind": event_kind.value,
+            "kind": self.kind,
             "status": self.status,
             "image_hash": self.image_hash,
             "lease_id": str(self.lease_id) if self.lease_id else None,
