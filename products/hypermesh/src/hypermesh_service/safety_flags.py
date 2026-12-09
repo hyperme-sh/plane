@@ -705,7 +705,7 @@ async def gateway_record_safety_flag(request: Request, body: SafetyFlagIn) -> Sa
             body.category,
         )
     logger.warning(
-        "safety flag %s id=%s category=%s action=%s lease=%s version=%s",
+        "safety flag %s id=%s category=%s action=%s lease=%s version=%r",
         "recorded" if inserted else "duplicate",
         body.id,
         body.category,
