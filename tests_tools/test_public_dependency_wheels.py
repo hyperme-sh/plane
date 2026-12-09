@@ -45,7 +45,7 @@ def test_preserves_registry_hashes_and_binds_built_wheel_bytes(tmp_path, monkeyp
     monkeypatch.setattr(subprocess, 'run', run)
     monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: 'a'*40+'\n')
     result = module.prepare(requirements, tmp_path / 'build').read_text()
-    wheel = next((tmp_path/'build/owner-dist').glob('*.whl'))
+    wheel = next((tmp_path/'build').glob('dependency-*/dist/*.whl'))
     assert result.startswith(registry)
     assert f'{wheel.as_uri()} --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}' in result
 

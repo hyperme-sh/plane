@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import hashlib
 from zipfile import ZipFile
 from email import message_from_bytes
@@ -28,7 +29,8 @@ def prepare(requirements: Path, directory: Path):
         name, extras, url, revision, subdir = match.groups()
         if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?', name):
             raise ValueError('Invalid public distribution name')
-        checkout = directory / (name + '-' + revision)
+        build = Path(tempfile.mkdtemp(prefix='dependency-', dir=directory))
+        checkout = build / 'source'
         checkout.mkdir()
         subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
         subprocess.run(['git', '-c', 'credential.helper=', 'fetch', '--depth=1', url, revision], cwd=checkout, check=True)
@@ -39,8 +41,8 @@ def prepare(requirements: Path, directory: Path):
         project = (checkout / (subdir or '')).resolve()
         if not project.is_relative_to(checkout.resolve()):
             raise ValueError('Subdirectory escapes dependency checkout')
-        dist = directory / (name + '-dist')
-        subprocess.run(['uv', 'build', '--wheel', str(project), '--out-dir', str(dist)], check=True)
+        dist = build / 'dist'
+        subprocess.run(['uv', 'build', '--wheel', '--out-dir', str(dist)], cwd=project, check=True)
         [wheel] = dist.glob('*.whl')
         with ZipFile(wheel) as archive:
             [metadata] = [p for p in archive.namelist() if p.endswith('.dist-info/METADATA')]
