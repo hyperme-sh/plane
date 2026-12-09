@@ -19,9 +19,10 @@ Versions below 0.24.0 label builds used to bring up TEST and production.
 Prepare those builds from current main, including deliberate contract changes,
 and qualify the current service contracts. Move toward 0.24 only after both
 environments are fully operational.
-Rollout admission verifies that the requested version, Plane package metadata
-and candidate manifest agree. The stable runtime publisher also verifies the
-qualified image against the exact source revision.
+The release tag identifies the hosted runtime and package version. Rollout
+admission builds the Plane wheel from the tagged source and checks its declared
+version against the tag. It computes a digest of the complete wheel. The stable
+runtime publisher verifies the qualified image digest and source revision.
 
 Both runtime variants use the configured Payment owner HTTP API. Public
 image and source publication require dependency visibility and owner
@@ -37,4 +38,6 @@ Integration/e2e runs in the scheduled nightly batch. Human review,
 branch-protection or deployment-approval gates must not be added without an
 explicit user request.
 
-The Plane release tag identifies the hosted runtime and package version. Admission verifies the complete wheel and its declared package version. Preparation records the complete owner archive and wheel digests for both workspace packages. The archive does not need a checked-in list of file hashes.
+Preparation records a digest for the complete owner archive and for each of
+its two workspace wheels. Release admission requires no checked-in per-file
+hash manifest.
