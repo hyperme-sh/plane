@@ -17,12 +17,21 @@ class PublicationCapacityTests(unittest.TestCase):
         with patch.object(routes, '_publication_attempts', deque()), \
              patch.object(routes, '_PUBLICATIONS_PER_SECOND', 1), \
              patch.object(routes.time, 'monotonic', side_effect=[10, 10.5, 11]):
-            routes.reserve_publication_verification()
+            routes.reserve_publication_verification('source-a')
             with self.assertRaises(HTTPException) as error:
-                routes.reserve_publication_verification()
+                routes.reserve_publication_verification('source-a')
             self.assertEqual(error.exception.status_code, 429)
             self.assertEqual(error.exception.headers['Retry-After'], '1')
-            routes.reserve_publication_verification()
+            routes.reserve_publication_verification('source-a')
+
+    def test_one_peer_cannot_use_the_entire_worker_budget(self):
+        with patch.object(routes, '_publication_attempts', deque()), \
+             patch.object(routes, '_PUBLICATIONS_PER_SOURCE', 1), \
+             patch.object(routes.time, 'monotonic', return_value=42):
+            routes.reserve_publication_verification('source-a')
+            with self.assertRaises(HTTPException):
+                routes.reserve_publication_verification('source-a')
+            routes.reserve_publication_verification('source-b')
 
 
 class ForumIntentTests(unittest.TestCase):

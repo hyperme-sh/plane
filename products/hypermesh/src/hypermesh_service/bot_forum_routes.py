@@ -152,17 +152,19 @@ def _forum_principal(state, task_id, scope):
 
 
 # Per worker. A single bounded window also covers requests with unknown principals.
-_publication_attempts: deque[float] = deque()
+_publication_attempts: deque[tuple[float, str]] = deque()
 _PUBLICATIONS_PER_SECOND = 64
+_PUBLICATIONS_PER_SOURCE = 16
 
 
-def reserve_publication_verification():
+def reserve_publication_verification(source: str):
     now = time.monotonic()
-    while _publication_attempts and _publication_attempts[0] <= now - 1:
+    while _publication_attempts and _publication_attempts[0][0] <= now - 1:
         _publication_attempts.popleft()
-    if len(_publication_attempts) >= _PUBLICATIONS_PER_SECOND:
+    if (len(_publication_attempts) >= _PUBLICATIONS_PER_SECOND
+            or sum(peer == source for _, peer in _publication_attempts) >= _PUBLICATIONS_PER_SOURCE):
         raise HTTPException(429, 'Publication verifier busy', headers={'Retry-After': '1'})
-    _publication_attempts.append(now)
+    _publication_attempts.append((now, source))
 
 
 @router.post('/{bot_id}/forum/publications', openapi_extra={'security': []})
@@ -173,7 +175,7 @@ async def publish_artifact(bot_id: UUID, body: ArtifactPublication, request: Req
     tenant = bots.tenant(request)
     bot = str(bot_id)
     publication = body.model_dump(mode='json', exclude={'version', 'signature'})
-    reserve_publication_verification()
+    reserve_publication_verification(request.client.host if request.client else "unknown")
     signed = publication_signing_bytes(tenant_id=tenant, bot_id=bot, **publication)
     if not verify_sea_signature(body.principal, body.signature, signed):
         raise HTTPException(403, 'Artifact publication signature differs')
