@@ -6,10 +6,7 @@ on:
         description: Authorized source tag (vX.Y.Z for hosted and Core, core/vX.Y.Z for Core alone)
         required: true
         type: string
-permissions:
-  actions: read
-  contents: read
-  packages: write
+permissions: {}
 concurrency:
   group: plane-stable-runtime-publication
   cancel-in-progress: false
@@ -55,6 +52,10 @@ jobs:
 
   publish:
     needs: qualify
+    permissions:
+      actions: read
+      contents: read
+      packages: write
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
