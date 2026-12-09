@@ -40,10 +40,10 @@ core qualification** on that branch.
 The run retains the audited OCI archive and its commit and manifest digest for
 seven days. Automatic registry publication remains confined to pushes to main.
 
-For an approved Core-only publication, use **Publish Plane stable runtime**
-with `core_only=true`, the version of the authorized Core source tag
-(`core/vX.Y.Z`), and `core_qualification_run` for that commit. Supply
-`core_expected_digest` for an on-demand archive. The workflow verifies the
-source and digest, copies the qualified image to the version and minor tags,
-and verifies both anonymously. The moving `core:test` channel continues to
-follow qualified main.
+For an authorized release, **Publish Plane stable runtime** takes a single
+`version`. Use `vX.Y.Z` for the hosted runtime and Core, or `core/vX.Y.Z` for
+Core alone. The publisher resolves the Git tag, finds qualification for that
+commit, and verifies the recorded digest and image revision before publishing
+the version and minor tags. A replay verifies an existing version against that
+same qualification and preserves a newer minor tag. The moving `core:test`
+channel continues to follow qualified main.

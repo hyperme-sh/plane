@@ -59,7 +59,7 @@ jobs:
           tests_tools/test_accounting_snapshot.py tests_tools/test_distribution_audit.py
           tests_tools/test_meter_storage_contract.py tests_tools/test_meter_sender_contract.py
           tests_tools/test_owner_artifact.py tests_tools/test_public_dependency_wheels.py
-          tests_tools/test_runtime_image_artifacts.py tests_tools/test_take_rate_docs.py
+          tests_tools/test_runtime_image_artifacts.py tests_tools/test_qualified_core_tag.py tests_tools/test_take_rate_docs.py
           tests_tools/test_selfhost_config.py tests_tools/test_dependency_command.py tests_tools/test_owner_legal.py tests_tools/test_notices.py tests_tools/test_sources.py tests_tools/test_source_findings.py tests_tools/test_v0_design_drift_346_packaging.py tests_tools/test_owner_schema_docker_contract.py
       - name: Verify the whole Plane wheel against the source package version
         run: |

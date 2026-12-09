@@ -3,21 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact authorized stable version tag
+        description: Authorized source tag (vX.Y.Z for hosted and Core, core/vX.Y.Z for Core alone)
         required: true
         type: string
-      core_qualification_run:
-        description: Successful public Core qualification run ID for the tag
-        required: false
-        type: string
-      core_expected_digest:
-        description: Approved OCI digest when publishing an on-demand Core candidate
-        required: false
-        type: string
-      core_only:
-        description: Publish public Core without publishing the hosted runtime
-        type: boolean
-        default: false
 permissions:
   actions: read
   contents: read
@@ -26,7 +14,7 @@ concurrency:
   group: plane-stable-runtime-publication
   cancel-in-progress: false
 jobs:
-  qualify-hosted:
+  qualify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -34,17 +22,27 @@ jobs:
       contents: read
       packages: read
     outputs:
+      core_revision: ${{ steps.core.outputs.revision }}
+      core_digest: ${{ steps.core.outputs.digest }}
+      core_tag: ${{ steps.core.outputs.tag }}
+      core_run: ${{ steps.core.outputs.run }}
+      core_artifact: ${{ steps.core.outputs.artifact_id }}
       revision: ${{ steps.hosted.outputs.revision }}
       run: ${{ steps.hosted.outputs.run }}
       attempt: ${{ steps.hosted.outputs.attempt }}
       digest: ${{ steps.hosted.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: ${{ !inputs.core_only }}
         with:
           persist-credentials: false
+      - name: Resolve Core qualification from the authorized Git tag
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ inputs.version }}
+        run: python3 scripts/qualified-core-tag.py "$SOURCE_TAG" >> "$GITHUB_OUTPUT"
       - name: Resolve the independently qualified hosted release
-        if: ${{ !inputs.core_only }}
+        if: ${{ !startsWith(inputs.version, 'core/') }}
         id: hosted
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,87 +54,20 @@ jobs:
           printf 'revision=%s\nrun=%s\nattempt=%s\ndigest=%s\n' "$revision" "$run" "$attempt" "$digest" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: qualify-hosted
+    needs: qualify
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Find the core image qualified for this exact main revision
-        id: core
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION_TAG: ${{ inputs.version }}
-          CORE_RUN: ${{ inputs.core_qualification_run }}
-          CORE_ONLY: ${{ inputs.core_only }}
-          CORE_EXPECTED_DIGEST: ${{ inputs.core_expected_digest }}
-        run: |
-          set -euo pipefail
-          [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          source_tag="$VERSION_TAG"
-          if [[ "$CORE_ONLY" == true ]]; then
-            source_tag="core/$VERSION_TAG"
-          fi
-          git_ref="refs/tags/$source_tag"
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$source_tag" --jq .ref)" == "$git_ref" ]]
-          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$source_tag" --jq .sha)
-          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
-          if [[ "$CORE_ONLY" == true ]]; then
-            core_version=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-              "repos/$GITHUB_REPOSITORY/contents/products/hypermesh/Dockerfile.core?ref=$revision" |
-              sed -n 's/^ARG CORE_VERSION=//p')
-            # The previously published Core patch predates the separate image version.
-            if [[ -z "$core_version" && "$VERSION_TAG" == v0.2.3 ]]; then
-              core_version=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-                "repos/$GITHUB_REPOSITORY/contents/products/hypermesh/pyproject.toml?ref=$revision" |
-                python3 -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')
-            fi
-            test "$core_version" = "${VERSION_TAG#v}"
-          else
-            gh api -H 'Accept: application/vnd.github.raw+json' \
-              "repos/$GITHUB_REPOSITORY/contents/products/hypermesh/pyproject.toml?ref=$revision" |
-              python3 -c 'import sys,tomllib; sys.exit(tomllib.loads(sys.stdin.read())["project"]["version"] != sys.argv[1])' "${VERSION_TAG#v}"
-          fi
-          if [[ -z "$CORE_RUN" && "$CORE_ONLY" != true ]]; then
-            CORE_RUN=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/core.yml/runs" \
-              -f branch=main -f event=push -f status=success -f head_sha="$revision" \
-              --jq '.workflow_runs[0].id')
-          fi
-          [[ "$CORE_RUN" =~ ^[1-9][0-9]*$ ]]
-          if [[ -n "$CORE_EXPECTED_DIGEST" ]]; then
-            [[ "$CORE_ONLY" == true && "$CORE_EXPECTED_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CORE_RUN" |
-              jq -e --arg revision "$revision" '
-                .head_sha == $revision and .event == "workflow_dispatch" and
-                .head_repository.full_name == .repository.full_name and
-                .path == ".github/workflows/core.yml" and .conclusion == "success"
-              ' >/dev/null
-            printf 'run=%s\ndigest=%s\nrevision=%s\n' "$CORE_RUN" "$CORE_EXPECTED_DIGEST" "$revision" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CORE_RUN" |
-            jq -e --arg revision "$revision" '
-              .head_sha == $revision and .head_branch == "main" and .event == "push" and
-              .head_repository.full_name == .repository.full_name and
-              .path == ".github/workflows/core.yml" and .conclusion == "success"
-            ' >/dev/null
-          qualified=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$CORE_RUN/jobs?filter=all&per_page=100" |
-            jq -ers '[.[].jobs[] | select(.name | startswith("Qualified core "))]
-                     | max_by([.run_attempt, .id]) | select(.conclusion == "success") | .name')
-          if [[ "$qualified" =~ ^Qualified\ core\ (ci-${revision}-${CORE_RUN}-[1-9][0-9]*)\ (sha256:[a-f0-9]{64})$ ]]; then
-            printf 'tag=%s\ndigest=%s\nrevision=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$revision" >> "$GITHUB_OUTPUT"
-          else
-            echo 'Core qualification record does not identify the exact owner tag' >&2
-            exit 1
-          fi
       - name: Bind and publish the qualified runtime without rebuilding
-        if: ${{ !inputs.core_only }}
+        if: ${{ !startsWith(inputs.version, 'core/') }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_TAG: ${{ inputs.version }}
-          revision: ${{ needs.qualify-hosted.outputs.revision }}
-          QUALIFICATION_RUN: ${{ needs.qualify-hosted.outputs.run }}
-          attempt: ${{ needs.qualify-hosted.outputs.attempt }}
-          digest: ${{ needs.qualify-hosted.outputs.digest }}
+          revision: ${{ needs.qualify.outputs.revision }}
+          QUALIFICATION_RUN: ${{ needs.qualify.outputs.run }}
+          attempt: ${{ needs.qualify.outputs.attempt }}
+          digest: ${{ needs.qualify.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
@@ -181,13 +112,16 @@ jobs:
       - name: Publish the qualified core on its exact version and minor line
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_TAG: ${{ inputs.version }}
-          CORE_TAG: ${{ steps.core.outputs.tag }}
-          CORE_DIGEST: ${{ steps.core.outputs.digest }}
-          CORE_REVISION: ${{ steps.core.outputs.revision }}
-          CORE_CANDIDATE_RUN: ${{ steps.core.outputs.run }}
+          SOURCE_TAG: ${{ inputs.version }}
+          CORE_TAG: ${{ needs.qualify.outputs.core_tag }}
+          CORE_DIGEST: ${{ needs.qualify.outputs.core_digest }}
+          CORE_REVISION: ${{ needs.qualify.outputs.core_revision }}
+          CORE_CANDIDATE_RUN: ${{ needs.qualify.outputs.core_run }}
+          CORE_ARTIFACT_ID: ${{ needs.qualify.outputs.core_artifact }}
         run: |
           set -euo pipefail
+          VERSION_TAG="${SOURCE_TAG#core/}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$SOURCE_TAG" --jq .sha)" = "$CORE_REVISION"
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/plane-stable-core.XXXXXX")
           anonymous=
           trap 'rm -rf -- "$DOCKER_CONFIG" "${anonymous:-}"' EXIT
@@ -228,10 +162,18 @@ jobs:
 
           snapshot="$DOCKER_CONFIG/verified"
           mkdir -m 700 -- "$snapshot"
-          if [[ -n "$CORE_CANDIDATE_RUN" ]]; then
+          existing=$(release_digest "$target")
+          if [[ -n "$existing" ]]; then
+            test "$existing" = "$CORE_DIGEST"
+            skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests \
+              "docker://$target" "dir:$snapshot"
+          elif [[ -n "$CORE_CANDIDATE_RUN" ]]; then
             candidate="$DOCKER_CONFIG/candidate"
-            gh run download "$CORE_CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
-              --name "core-candidate-${CORE_DIGEST#sha256:}" --dir "$candidate"
+            [[ "$CORE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+            mkdir -m 700 -- "$candidate"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$CORE_ARTIFACT_ID/zip" > "$candidate/archive.zip"
+            unzip -p "$candidate/archive.zip" candidate.json > "$candidate/candidate.json"
+            unzip -p "$candidate/archive.zip" core.oci.tar > "$candidate/core.oci.tar"
             jq -e --arg digest "$CORE_DIGEST" --arg revision "$CORE_REVISION" --arg version "$VERSION_TAG" '
               .digest == $digest and .revision == $revision and .version == $version
             ' "$candidate/candidate.json" >/dev/null
