@@ -54,13 +54,19 @@ jobs:
       - name: Build locked dependency wheels
         run: python3 scripts/refresh_dependency_fixtures.py
       - name: Check neutral distribution and packaging contracts without private access
-        run: >-
-          uv run --isolated --no-project --with pytest==8.4.2 --with pyyaml==6.0.3 --with sqlalchemy==2.0.44 --with httpx==0.28.1 python -m pytest -q
-          tests_tools/test_accounting_snapshot.py tests_tools/test_distribution_audit.py
-          tests_tools/test_meter_storage_contract.py tests_tools/test_meter_sender_contract.py
-          tests_tools/test_owner_artifact.py tests_tools/test_public_dependency_wheels.py
-          tests_tools/test_runtime_image_artifacts.py tests_tools/test_qualified_core_tag.py tests_tools/test_take_rate_docs.py
-          tests_tools/test_selfhost_config.py tests_tools/test_dependency_command.py tests_tools/test_owner_legal.py tests_tools/test_notices.py tests_tools/test_sources.py tests_tools/test_source_findings.py tests_tools/test_v0_design_drift_346_packaging.py tests_tools/test_owner_schema_docker_contract.py
+        run: |
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/neutral-tools.XXXXXX")
+          trap 'rm -rf -- "$directory"' EXIT
+          uv venv --python 3.13 "$directory/venv"
+          python="$directory/venv/bin/python"
+          uv pip sync --require-hashes --no-build --python "$python" scripts/neutral-ci-requirements.txt
+          "$python" -m pytest -q \
+            tests_tools/test_accounting_snapshot.py tests_tools/test_distribution_audit.py \
+            tests_tools/test_meter_storage_contract.py tests_tools/test_meter_sender_contract.py \
+            tests_tools/test_owner_artifact.py tests_tools/test_public_dependency_wheels.py \
+            tests_tools/test_runtime_image_artifacts.py tests_tools/test_qualified_core_tag.py tests_tools/test_take_rate_docs.py \
+            tests_tools/test_selfhost_config.py tests_tools/test_dependency_command.py tests_tools/test_owner_legal.py tests_tools/test_notices.py tests_tools/test_sources.py tests_tools/test_source_findings.py tests_tools/test_v0_design_drift_346_packaging.py tests_tools/test_owner_schema_docker_contract.py
       - name: Verify the whole Plane wheel against the source package version
         run: |
           directory=$(mktemp -d "$RUNNER_TEMP/candidate-wheel.XXXXXX")

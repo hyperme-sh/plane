@@ -14,9 +14,9 @@ COPY scripts/public-dependency-wheels.py /tmp/public-dependency-wheels.py
 RUN uv export --frozen --no-dev --package hypermesh-service --no-emit-workspace --output-file /tmp/requirements.txt \
  && python /tmp/public-dependency-wheels.py /tmp/requirements.txt /tmp/public-dependencies /usr/local/bin/uv \
  && uv venv .venv \
- && UV_HTTP_TIMEOUT=120 uv pip sync --require-hashes --python .venv/bin/python /tmp/public-dependencies/requirements.txt \
+ && UV_HTTP_TIMEOUT=120 uv pip sync --no-build --require-hashes --python .venv/bin/python /tmp/public-dependencies/requirements.txt \
  && uv build --all-packages --out-dir /tmp/owner-dist \
- && uv pip install --python .venv/bin/python --no-deps /tmp/owner-dist/*.whl
+ && uv pip install --no-build --no-deps --python .venv/bin/python /tmp/owner-dist/*.whl
 RUN rm -rf /app/.venv/share/jupyter
 RUN --network=none .venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('controlplane_billing') is None; import hypermesh_service.app"
 COPY products/hypermesh/scripts/check-runtime-licenses.py /tmp/check-runtime-licenses.py
