@@ -74,12 +74,14 @@ def main():
     args = parser.parse_args()
     compose = ['docker', 'compose']
     if args.env_file:
-        compose += ['--env-file', str(args.env_file)]
+        compose += ['--env-file', str(args.env_file.resolve())]
     if args.project_name:
+        if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', args.project_name):
+            parser.error('Invalid Compose project name')
         compose += ['--project-name', args.project_name]
     compose += ['-f', str(Path(__file__).with_name('compose.yaml').resolve())]
     if args.override:
-        compose += ['-f', str(args.override)]
+        compose += ['-f', str(args.override.resolve())]
     try:
         start_stack(compose, args.wait_timeout)
     except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:

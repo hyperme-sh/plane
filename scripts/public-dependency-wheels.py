@@ -29,12 +29,13 @@ def prepare(requirements: Path, directory: Path):
         if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?', name):
             raise ValueError('Invalid public distribution name')
         checkout = directory / (name + '-' + revision)
-        subprocess.run(['git', 'init', '-q', '--', str(checkout)], check=True)
-        subprocess.run(['git', '-C', str(checkout), '-c', 'credential.helper=', 'fetch', '--depth=1', url, revision], check=True)
-        actual = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'FETCH_HEAD'], text=True).strip()
+        checkout.mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+        subprocess.run(['git', '-c', 'credential.helper=', 'fetch', '--depth=1', url, revision], cwd=checkout, check=True)
+        actual = subprocess.check_output(['git', 'rev-parse', 'FETCH_HEAD'], cwd=checkout, text=True).strip()
         if actual != revision:
             raise ValueError('Public dependency revision mismatch')
-        subprocess.run(['git', '-C', str(checkout), 'checkout', '--detach', 'FETCH_HEAD'], check=True)
+        subprocess.run(['git', 'checkout', '--detach', 'FETCH_HEAD'], cwd=checkout, check=True)
         project = (checkout / (subdir or '')).resolve()
         if not project.is_relative_to(checkout.resolve()):
             raise ValueError('Subdirectory escapes dependency checkout')

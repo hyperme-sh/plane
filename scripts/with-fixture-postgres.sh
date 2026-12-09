@@ -12,15 +12,17 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$work/socket"
+export POSTGRES_PASSWORD
+POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
 container=$(docker run -d --network none \
   --mount "type=bind,src=$work/socket,dst=/var/run/postgresql" \
-  -e POSTGRES_PASSWORD=fixture-only \
+  -e POSTGRES_PASSWORD \
   postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1 \
   -c listen_addresses='')
 for ((i=0; i<60; i++)); do
   # The entrypoint briefly starts a temporary server during initdb.
   if docker exec "$container" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q -U postgres'; then
-    export TEST_DATABASE_URL="postgresql+psycopg://postgres:fixture-only@/postgres?host=$work/socket"
+    export TEST_DATABASE_URL="postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@/postgres?host=$work/socket"
     "$@"
     exit
   fi

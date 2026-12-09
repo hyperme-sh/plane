@@ -296,9 +296,10 @@ class FakePaymentClient:
         billing_record_id = kwargs["billing_record_id"]
         override = self.delegate._checkout_rows.get((tenant_id, billing_record_id))
         record = self._record(tenant_id, billing_record_id)
-        if record is None and override is None:
-            return CheckoutStatus(status="unknown")
-        return CheckoutStatus(status=str((override or record).get("status") or "pending"))
+        row = override or record
+        if row is None:
+            return CheckoutStatus(status="unknown" if override is None else "pending")
+        return CheckoutStatus(status=str(row.get("status") or "pending"))
 
     def _record(self, tenant_id, billing_record_id):
         for row in self.owner_records.values():

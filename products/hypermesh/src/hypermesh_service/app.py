@@ -48,6 +48,13 @@ from hypermesh_service.updates.source import install_sas_log_redaction, resolve_
 logger = get_logger(__name__)
 
 
+async def _join_worker(task: asyncio.Task) -> None:
+    # gather distinguishes cancellation of a child from cancellation of this waiter.
+    (result,) = await asyncio.gather(task, return_exceptions=True)
+    if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+        raise result
+
+
 def _configure_service_logging() -> None:
     configure_logging()
     service_logger = logging.getLogger("hypermesh_service")
@@ -283,74 +290,49 @@ def create_app(
             reconciliation_stop.set()
             if reconciliation_task is not None:
                 reconciliation_task.cancel()
-                try:
-                    await reconciliation_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(reconciliation_task)
             outcome_stop.set()
             if meter_relay is not None:
-                try:await meter_relay
-                except asyncio.CancelledError:pass
+                await _join_worker(meter_relay)
             if store.meter_sender is not None:store.meter_sender.close()
             if owner_event_relay is not None:
-                try:
-                    await owner_event_relay
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(owner_event_relay)
             if outcome_relay is not None:
-                try:
-                    await outcome_relay
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(outcome_relay)
 
             export_read_cache_samples(None)
             guard_stop.set()
             if guard_task is not None:
                 guard_task.cancel()
-                try:
-                    await guard_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(guard_task)
             fleet_stop = getattr(app.state, "fleet_health_stop", None)
             fleet_task = getattr(app.state, "fleet_health_task", None)
             if fleet_stop is not None:
                 fleet_stop.set()
             if fleet_task is not None:
                 fleet_task.cancel()
-                try:
-                    await fleet_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(fleet_task)
             safety_stop = getattr(app.state, "safety_retention_stop", None)
             safety_task = getattr(app.state, "safety_retention_task", None)
             if safety_stop is not None:
                 safety_stop.set()
             if safety_task is not None:
                 safety_task.cancel()
-                try:
-                    await safety_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(safety_task)
             offline_stop = getattr(app.state, "lease_offline_stop", None)
             offline_task = getattr(app.state, "lease_offline_task", None)
             if offline_stop is not None:
                 offline_stop.set()
             if offline_task is not None:
                 offline_task.cancel()
-                try:
-                    await offline_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(offline_task)
             listen_stop = getattr(app.state, "heartbeat_listen_stop", None)
             listen_task = getattr(app.state, "heartbeat_listen_task", None)
             if listen_stop is not None:
                 listen_stop.set()
             if listen_task is not None:
                 listen_task.cancel()
-                try:
-                    await listen_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(listen_task)
                 await close_heartbeat_notifications()
             pricing_stop = getattr(app.state, "pricing_round_stop", None)
             pricing_task = getattr(app.state, "pricing_round_task", None)
@@ -358,10 +340,7 @@ def create_app(
                 pricing_stop.set()
             if pricing_task is not None:
                 pricing_task.cancel()
-                try:
-                    await pricing_task
-                except asyncio.CancelledError:
-                    pass
+                await _join_worker(pricing_task)
             event_consumer = getattr(app.state, "event_consumer", None)
             if event_consumer is not None:
                 await event_consumer.stop()

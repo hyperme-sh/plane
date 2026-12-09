@@ -81,9 +81,11 @@ async def transaction(request: Request, response: Response):
     except RuntimeError:
         scoped = None
     if scoped is not None:
-        async with upload_unit(scoped, tenant_id, subject):
-            yield scoped, tenant_id, subject
-        await set_current_tenant_id_guc(scoped, tenant_id)
+        try:
+            async with upload_unit(scoped, tenant_id, subject):
+                yield scoped, tenant_id, subject
+        finally:
+            await set_current_tenant_id_guc(scoped, tenant_id)
     else:
         async with (
             get_session_maker()() as session,

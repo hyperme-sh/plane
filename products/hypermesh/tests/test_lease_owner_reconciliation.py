@@ -478,3 +478,10 @@ async def test_terminal_self_use_intents_do_not_create_permanent_scan_work(app, 
     from hypermesh_service.lease_transactions import recovery_candidates
     assert recovery_candidates(store, lease.tenant_id) == []
     await sweep(app)
+
+@pytest.mark.asyncio
+async def test_checkout_with_an_empty_override_and_no_owner_record_is_pending(payment_client):
+    tenant_id, billing_record_id = uuid.uuid4(), uuid.uuid4()
+    payment_client.delegate._checkout_rows[tenant_id, billing_record_id] = {}
+    status = await payment_client.payment_status(tenant_id=tenant_id, billing_record_id=billing_record_id)
+    assert status.status == "pending"

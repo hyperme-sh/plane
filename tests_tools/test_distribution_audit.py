@@ -52,6 +52,11 @@ def test_each_layer_is_scanned_even_if_later_layer_deletes_file(tmp_path):
     with pytest.raises(ValueError):audit.check_tree(root/'0'/'app')
 
 
+def test_unpack_requires_a_new_output_directory(tmp_path):
+    with pytest.raises(FileExistsError):
+        audit.unpack_image(tmp_path/'unused.tar', tmp_path)
+
+
 def test_layer_traversal_is_rejected(tmp_path):
     archive=tmp_path/'image.tar'
     archive.write_bytes(tar_bytes({'manifest.json':b'[{"Config":"c","Layers":["a"]}]',

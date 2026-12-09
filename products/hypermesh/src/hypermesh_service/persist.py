@@ -836,7 +836,6 @@ class MemoryPersistSession:
     ) -> bool:
         with self._lease_claim_mu:
             if recover_created_at is not None:
-                from datetime import timedelta
                 current = self.rows.get("leases", {}).get(str(tenant_id), {}).get(str(key))
                 if (current is None or current.get("billing_record_id") is not None
                         or _require_dt(current["created_at"]) != recover_created_at
@@ -876,7 +875,6 @@ class MemoryPersistSession:
             if device_id is not None and _is_provisional(payload):
                 # One provisional claim per host: a second checkout waits for
                 # the first to finish or expire instead of stacking claims.
-                from datetime import UTC, timedelta
                 cutoff = datetime.now(UTC) - timedelta(seconds=PROVISIONAL_CLAIM_SECONDS)
                 for row in self.rows.get("leases", {}).get(str(tenant_id), {}).values():
                     created = row.get("created_at")
@@ -890,7 +888,6 @@ class MemoryPersistSession:
                     ):
                         return False
             if _is_provisional(payload) and payload.get("renter_user_id") is not None:
-                from datetime import UTC, timedelta
                 cutoff = datetime.now(UTC) - timedelta(seconds=PROVISIONAL_CLAIM_SECONDS)
                 held = 0
                 for row in self.rows.get("leases", {}).get(str(tenant_id), {}).values():

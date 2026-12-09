@@ -1058,13 +1058,13 @@ class CertJob(BaseModel):
     )
 
     def to_event_payload(self) -> dict[str, object]:
-        EventJobKindV1(self.kind)
+        event_kind = EventJobKindV1(self.kind)
         return {
             "job_id": str(self.id),
             "tenant_id": str(self.tenant_id),
             "device_id": str(self.device_id),
             "suite_id": self.suite_id,
-            "kind": self.kind,
+            "kind": event_kind.value,
             "status": self.status,
             "image_hash": self.image_hash,
             "lease_id": str(self.lease_id) if self.lease_id else None,

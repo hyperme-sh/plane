@@ -202,12 +202,14 @@ def _over_budget(key, now, limit):
         for stale in [k for k, hits in _misses.items() if not hits or now - hits[-1] > MISS_WINDOW]:
             del _misses[stale]
     hits = _misses.get(key)
+    if hits is None:
+        return False
     while hits and now - hits[0] > MISS_WINDOW:
         hits.popleft()
-    if hits is not None and not hits:
+    if not hits:
         del _misses[key]
         return False
-    return bool(hits) and len(hits) >= limit
+    return len(hits) >= limit
 
 
 async def access_allowed(tenant_id, device_id, request_id, digest):
