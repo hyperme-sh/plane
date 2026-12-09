@@ -1,0 +1,37 @@
+name: Test bundles
+on:
+  workflow_run:
+    workflows: [Standalone plane integration]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: versioned-test-bundles
+  cancel-in-progress: false
+jobs:
+  bundle:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      packages: read
+    steps:
+      - name: Pull the exact qualified main test bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          REVISION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          digest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success" and (.name | startswith("Qualified runtime "))) | .name | sub("^Qualified runtime "; "")')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="ghcr.io/hyperme-sh/plane/runtime@$digest"
+          docker pull "$ref"
+          test "$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$REVISION"
+          echo "$ref" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "product": "hypermesh",
+  "edge_routes": [
+    {
+      "prefix": "/api/v1/hypermesh",
+      "service_id": "hypermesh",
+      "url_attr": "hypermesh_service_url"
+    },
+    {
+      "prefix": "/api/v1/auditor",
+      "service_id": "hypermesh",
+      "url_attr": "hypermesh_service_url"
+    },
+    {
+      "prefix": "/api/v1/grants",
+      "service_id": "hypermesh",
+      "url_attr": "hypermesh_service_url"
+    }
+  ]
+}

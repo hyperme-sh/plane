@@ -1,0 +1,123 @@
+name: Publish the protected Plane runtime to Azure
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact authorized stable release tag
+        required: true
+        type: string
+      registry:
+        description: Azure release registry destination
+        required: true
+        default: shared
+        type: choice
+        options: [shared]
+
+permissions: {}
+concurrency:
+  group: plane-azure-release
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_TAG: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve the independently qualified runtime for the stable tag
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          record=$(bash scripts/qualified-hosted-tag.sh "$VERSION_TAG")
+          read -r revision run attempt digest <<<"$record"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: qualify
+    if: github.ref == 'refs/heads/main'
+    environment: plane-azure-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_TAG: ${{ inputs.version }}
+      ACR_NAME: ${{ vars.ACR_NAME }}
+    steps:
+      - name: Verify the release inputs before Azure sign-in
+        env:
+          DIGEST: ${{ needs.qualify.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ACR_NAME:?Configure the designated release registry}"
+          [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+      - name: Scope the Azure CLI configuration to this job
+        shell: bash
+        run: printf 'AZURE_CONFIG_DIR=%s/plane-release-azure\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Copy the qualified image without rebuilding and verify the tag
+        env:
+          DIGEST: ${{ needs.qualify.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          registry="$ACR_NAME"
+          server="$registry.azurecr.io"
+          source="ghcr.io/hyperme-sh/plane/runtime"
+          repository=hypermesh-plane
+          target="$server/$repository:$VERSION_TAG"
+          az acr show --name "$registry" | jq -e --arg server "$server" '
+            .loginServer == $server and .roleAssignmentMode == "AbacRepositoryPermissions" and .adminUserEnabled == false
+          ' >/dev/null
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/plane-release-docker.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          az acr login --name "$registry" --expose-token --query accessToken -o tsv |
+            docker login "$server" --username 00000000-0000-0000-0000-000000000000 --password-stdin
+          manifest_digest() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+          test "$(manifest_digest "$source:$VERSION_TAG")" = "$DIGEST"
+          if docker manifest inspect "$target" >/dev/null 2>"$DOCKER_CONFIG/lookup.err"; then
+            test "$(manifest_digest "$target")" = "$DIGEST"
+          elif [[ "$(cat "$DOCKER_CONFIG/lookup.err")" == "no such manifest: $target" ||
+                    "$(cat "$DOCKER_CONFIG/lookup.err")" == "manifest unknown" ]]; then
+            docker buildx imagetools create --prefer-index=false --tag "$target" "$source@$DIGEST"
+          else
+            cat "$DOCKER_CONFIG/lookup.err" >&2
+            exit 1
+          fi
+          test "$(manifest_digest "$target")" = "$DIGEST"
+          az acr repository show --name "$registry" --image "$repository:$VERSION_TAG" |
+            jq -e --arg digest "$DIGEST" '.digest == $digest' >/dev/null
+          az acr repository show --name "$registry" --image "$repository@$DIGEST" |
+            jq -e --arg digest "$DIGEST" '.digest == $digest' >/dev/null
+          printf 'Verified %s at %s\n' "$target" "$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"

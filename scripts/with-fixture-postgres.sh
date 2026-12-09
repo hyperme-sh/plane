@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Give this job an isolated PostgreSQL socket without allocating a bridge.
+set -euo pipefail
+work=$(mktemp -d /tmp/plane-pg.XXXXXXXX)
+container=
+cleanup() {
+  if [[ -n "$container" ]]; then
+    docker stop "$container" >/dev/null
+    docker rm -v "$container" >/dev/null
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+mkdir "$work/socket"
+container=$(docker run -d --network none \
+  --mount "type=bind,src=$work/socket,dst=/var/run/postgresql" \
+  -e POSTGRES_PASSWORD=fixture-only \
+  postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1 \
+  -c listen_addresses='')
+for ((i=0; i<60; i++)); do
+  # The entrypoint briefly starts a temporary server during initdb.
+  if docker exec "$container" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q -U postgres'; then
+    export TEST_DATABASE_URL="postgresql+psycopg://postgres:fixture-only@/postgres?host=$work/socket"
+    "$@"
+    exit
+  fi
+  sleep 1
+done
+echo 'PostgreSQL fixture did not become ready' >&2
+exit 1

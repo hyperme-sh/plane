@@ -1,0 +1,149 @@
+name: Host binding contract
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - &prepare-release-output
+        name: Prepare release output
+        run: echo "RELEASE_ARTIFACT_DIR=$(mktemp -d "$RUNNER_TEMP/release-dist.XXXXXX")" >> "$GITHUB_ENV"
+      - &actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - &use-runner-disk-for-package-temporary-files
+        name: Use runner disk for package temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - &astral-sh-setup-uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - &build-locked-dependency-wheels
+        name: Build locked dependency wheels
+        run: python3 scripts/refresh_dependency_fixtures.py
+      - &validate-host-binding-contract
+        name: Validate host binding contract
+        env:
+          OWNER_COMPATIBILITY_CHECKOUT: ${{ github.workspace }}/tests_fixtures/legacy-deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/with-fixture-postgres.sh bash products/hypermesh/contracts/scripts/check-package.sh
+      - &clean-up-package-output
+        name: Clean up package output
+        if: always()
+        env:
+          HANDOFF_OUTCOME: ${{ steps.handoff.outcome }}
+        run: |
+          if [[ -n "${RELEASE_ARTIFACT_DIR:-}" ]]; then rm -rf -- "$RELEASE_ARTIFACT_DIR"; fi
+          if [[ "$HANDOFF_OUTCOME" == failure || "$HANDOFF_OUTCOME" == cancelled ]]; then
+            docker image rm "plane-contract:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" 2>/dev/null || true
+          fi
+
+  publish-contract:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      digest: ${{ steps.registry.outputs.digest }}
+    steps:
+      - *prepare-release-output
+      - *actions-checkout
+      - *use-runner-disk-for-package-temporary-files
+      - *astral-sh-setup-uv
+      - *build-locked-dependency-wheels
+      - *validate-host-binding-contract
+      - name: Bind qualified contract image
+        id: handoff
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          image="plane-contract:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          bash scripts/qualify-ci-image.sh "$RELEASE_ARTIFACT_DIR" "$image"
+          echo "image-id=$(docker image inspect "$image" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+          echo "local-image=$image" >> "$GITHUB_OUTPUT"
+      - *clean-up-package-output
+      - name: Publish exact tested distribution to GHCR
+        id: registry
+        env:
+          QUALIFIED_ID: ${{ steps.handoff.outputs.image-id }}
+          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/hyperme-sh/plane/runtime"
+          target="$repo:ci-contract-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          local_image="$QUALIFIED_REF"
+          [[ "$local_image" =~ ^plane-contract:ci-[0-9]+-[0-9]+$ ]]
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXX")
+          trap 'docker image rm "$target" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
+          test "$(docker image inspect "$local_image" --format '{{.Id}}')" = "$QUALIFIED_ID"
+          test "$(docker image inspect "$QUALIFIED_ID" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+          docker tag "$QUALIFIED_ID" "$target"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$target"
+          digest=$(docker buildx imagetools inspect "$target" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker pull "$repo@$digest"
+          test "$(docker image inspect "$repo@$digest" --format '{{.Id}}')" = "$QUALIFIED_ID"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker image rm "$local_image" >/dev/null 2>&1 || true
+
+  evidence:
+    name: Qualified OCI ${{ needs.publish-contract.outputs.digest }}
+    needs: publish-contract
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify qualified manifest identity
+        env:
+          DIGEST: ${{ needs.publish-contract.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]'
+
+  contract-fixture:
+    defaults:
+      run:
+        working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: source-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - name: Qualify binding contract without private dependencies
+        run: |
+          export RELEASE_ARTIFACT_DIR=$(mktemp -d "$RUNNER_TEMP/contract-dist.XXXXXX")
+          image="contract-candidate:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true; rm -rf -- "$RELEASE_ARTIFACT_DIR"' EXIT
+          bash scripts/with-fixture-postgres.sh bash products/hypermesh/contracts/scripts/check-contract-artifacts.sh
+          bash scripts/qualify-ci-image.sh "$RELEASE_ARTIFACT_DIR" "$image"
+      - name: Verify the fixture matches the owned binding DDL
+        run: |
+          python3 - <<'OWNER'
+          from pathlib import Path
+          baseline = Path('products/hypermesh/src/hypermesh_service/migrations/0001.sql').read_text()
+          expected = baseline[baseline.index('CREATE TABLE host_organization_bindings'):baseline.index('CREATE TABLE hypermesh_auditor_tickets')].strip() + '\n'
+          assert Path('products/hypermesh/contracts/tests/owner-binding.sql').read_text() == expected
+          OWNER

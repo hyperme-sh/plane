@@ -1,0 +1,1 @@
+ALTER TABLE hypermesh_payment_callback_claims ADD COLUMN closure_lease_id uuid;

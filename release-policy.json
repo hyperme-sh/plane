@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "repository": "hyperme-sh/plane",
+  "component": "hypermesh-plane",
+  "line": "0.2",
+  "version_files": [
+    "products/hypermesh/pyproject.toml"
+  ]
+}

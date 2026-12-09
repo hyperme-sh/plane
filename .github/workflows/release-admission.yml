@@ -1,0 +1,41 @@
+name: Release admission
+# Validate the requested version against the checked-out package and candidate.
+on:
+  push:
+    # Version authority still checks TEST tags.
+    tags: ['**', '!core/**', '!test-*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact release version (for example 0.24.1)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  rollout-admission:
+    name: Rollout version admission
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: source-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify the checked-out Plane package and candidate version
+        working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+        env:
+          REQUESTED_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || '' }}
+        run: python3 scripts/check-version-policy.py --candidate-version "$REQUESTED_VERSION"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - name: Verify the whole tagged Plane wheel
+        working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+        env:
+          REQUESTED_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+        run: |
+          directory=$(mktemp -d "$RUNNER_TEMP/candidate-wheel.XXXXXX")
+          trap 'rm -rf -- "$directory"' EXIT
+          uv build --wheel --package hypermesh-service --out-dir "$directory"
+          python3 scripts/owner_artifact.py check-wheel "$directory"/hypermesh_service-*.whl "$REQUESTED_VERSION"

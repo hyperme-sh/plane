@@ -1,0 +1,14 @@
+Hypermesh Plane
+Copyright 2026 Fyber Labs
+
+Includes the Hypermesh service, host-binding contract and neutral accounting
+package. Licensed under the Apache License, Version 2.0. See LICENSE.
+
+Third-party dependencies retain their own licenses and notices.
+Python and Debian base-image notices remain at their system locations.
+
+History, image-review, source and notice tooling is adapted from
+Fyber Labs verification tooling and hyperme-sh/oracles (Apache-2.0). Their upstream
+notice/history tooling also credits hyperme-sh/product-template and hyperme-sh/turn.
+Copied dependency legal texts and their exact version/hash inventory are included
+under /usr/share/doc/hypermesh-plane/third-party.

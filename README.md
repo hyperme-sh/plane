@@ -1,0 +1,49 @@
+# Hypermesh plane
+
+The Plane owns host admission, leases, tenant-scoped accounting and host identity
+bindings. Runtime package `hypermesh-service` remains 0.2.0. The host-binding
+contract and neutral accounting package remain in the application workspace.
+
+## Validation and containers
+
+Use Python 3.13 and uv 0.11.26. `bash scripts/check-package.sh --fixtures` runs
+source, installed-wheel and rebuilt-source unit/contracts. The application lock
+selects reviewed dependencies; intermediate wheels are internal build inputs.
+CI uses the reviewed dependency fixtures in `tests_artifacts/dependencies/`
+without a repository-scoped read token.
+
+Both runtime variants use the configured Payment owner HTTP API for billing.
+Public dependencies are fetched without credentials. CI scans source and every
+final-image layer, verifies installed service bytes, and inventories licenses.
+Qualified main builds advance the moving TEST container channel. Published images
+use version or channel tags (`test`, semver releases, main qualification tags).
+Digests may record provenance but are never required for deploy; peers need not
+update together.
+
+Integration/e2e, durable stack checks and full owner/SDK/database suites belong
+to Infra's scheduled `plane-owner` lane. Do not execute or dispatch them manually.
+PR results do not establish shared TEST readiness.
+
+## Publication boundary
+
+The Plane, host-binding and neutral accounting Apache-2.0 licenses are preserved.
+Owner LICENSE/NOTICE bytes are checked in internal builds and runtime containers.
+Third-party notice texts now travel inside both container variants; see
+[dependency notices](docs/third-party-notices.md).
+Source and replacement obligations apply to public redistribution.
+
+See [the neutral boundary](docs/public-core-boundary.md),
+[release policy](docs/release-policy.md), and the
+[service contract](products/hypermesh/README.md).
+
+## Runtime distribution
+
+Runtime builds do not download or bundle third-party source archives. Owner
+LICENSE/NOTICE and dependency legal texts remain in the image. Source-bundle
+records describe earlier builds only; no separate source container is introduced.
+
+## Container image selection
+
+Container builds and CI select images by version or channel tag. CI checks
+Dockerfiles, Compose files, and workflow image declarations for digest selectors.
+A resolved digest may be recorded as provenance.

@@ -1,0 +1,276 @@
+name: Standalone plane integration
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  internal-offer-contract:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the canonical closure source inventory
+        run: python3 -m unittest discover -s tests_tools -p test_closure_source_contract.py -v
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - name: Build locked dependency wheels
+        run: python3 scripts/refresh_dependency_fixtures.py
+      - name: Install verified neutral test dependencies
+        env:
+          OWNER_TEST_FIXTURES: '1'
+        run: |
+          source scripts/fixture-options.sh --neutral
+          uv sync --frozen --all-packages "${sync_options[@]}"
+          uv pip install --no-config --python .venv/bin/python --no-deps "${fixture_wheels[@]}"
+      - name: Verify forum bot assignment and publication unit contracts
+        run: >-
+          .venv/bin/python -m unittest discover
+          -s products/hypermesh/tests -p test_bot_forum.py
+      - name: Verify Squad delegation and forum gate unit contracts
+        run: >-
+          .venv/bin/python -m unittest discover
+          -s products/hypermesh/tests -p 'test_squad_*.py'
+      - name: Verify database budget, hardware shape, and tunnel readiness contracts
+        run: >-
+          .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_database_budget.py
+          products/hypermesh/tests/test_certification_shape.py
+          products/hypermesh/tests/test_s3rch_forum_test_catalog.py
+          products/hypermesh/tests/test_ticket_key_custody.py::test_production_marketplace_selects_the_declared_gateway
+          products/hypermesh/tests/test_ticket_key_custody.py::test_invalid_production_gateway_configuration_is_refused
+          products/hypermesh/tests/test_onboarding_tunnel.py
+          products/hypermesh/tests/test_fleet_health.py::test_tunnel_recovery_does_not_change_hardware_shape_or_certification
+      - name: Verify remote-agent grant and operation unit contracts
+        run: >-
+          .venv/bin/python -m unittest discover
+          -s products/hypermesh/tests -p test_bot_remote_agent.py
+      - name: Verify update-channel retry accounting
+        run: >-
+          .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_agent_updates.py::test_failed_source_releases_only_its_reservation
+      - name: Verify certification progress and declared lab dispatch ordering
+        run: >-
+          .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_automatic_lab_bootstrap.py
+          products/hypermesh/tests/test_lab_queue.py
+          products/hypermesh/tests/test_host_certification_override.py
+          products/hypermesh/tests/test_certification_convergence.py
+          products/hypermesh/tests/test_native_certification.py
+          products/hypermesh/tests/test_recertification.py::test_age_does_not_invalidate_a_certificate_bound_to_current_inventory
+          products/hypermesh/tests/test_recertification.py::test_bound_failed_measurement_preserves_previously_current_environment
+          products/hypermesh/tests/test_recertification.py::test_private_eligibility_accepts_fresh_orm_state
+          products/hypermesh/tests/test_recertification.py::test_certified_pair_reads_refresh_another_replicas_new_measurement
+          products/hypermesh/tests/test_recertification.py::test_compact_assignment_retires_when_its_model_changes
+          products/hypermesh/tests/test_sustained_certification.py
+          products/hypermesh/tests/test_certification_admin.py::test_series_calibration_is_bounded_to_current_job_and_environment
+      - name: Verify benchmark outcomes and private job retry unit contracts
+        run: >-
+          .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_envelope_band.py
+          products/hypermesh/tests/test_private_agent_job_retries.py::test_invalid_private_start_is_retired_and_stop_can_dispatch
+          products/hypermesh/tests/test_private_agent_job_retries.py::test_one_authenticated_device_cannot_overlap_model_polls
+      - name: Verify owner PostgreSQL contracts
+        env:
+          PLANE_INTERNAL_OFFER_CONTRACT: '1'
+        run: >-
+          bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_neutral_accounting.py::test_internal_offer_defaults_to_renter_without_authorization
+          products/hypermesh/tests/test_neutral_accounting.py::test_competing_internal_offers_claim_host_once
+          products/hypermesh/tests/test_quota_grants.py
+          products/hypermesh/tests/test_mixed_lease_contract.py
+          products/hypermesh/tests/test_event_cutover_contract.py
+          products/hypermesh/tests/test_lease_outcome_delivery.py
+          products/hypermesh/tests/test_host_registration_postgres.py::test_device_code_setup_contract_reaches_first_onboarding_heartbeat
+          products/hypermesh/tests/test_host_registration_postgres.py::test_unknown_profile_enrolls_as_one_unadvertised_bronze_host
+          products/hypermesh/tests/test_fleet_management.py
+          products/hypermesh/tests/test_account_lifecycle_close_owner.py
+          products/hypermesh/tests/test_sql_hydration_scopes.py
+          products/hypermesh/tests/test_lease_health_postgres.py
+          products/hypermesh/tests/test_network_health_postgres.py
+          products/hypermesh/tests/test_public_network_health_postgres.py
+          products/hypermesh/tests/test_reboot_hold_contract.py
+          products/hypermesh/tests/test_squad_model_postgres.py
+          products/hypermesh/tests/test_native_closure_fences_postgres.py
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_financial_upgrade_preserves_legacy_lease_and_tenant_scope
+
+  package:
+    # Untrusted fork PRs never run this package job.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    # Native PostgreSQL coverage runs from source and both installed artifacts.
+    timeout-minutes: 60
+    steps:
+      - &actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - &use-runner-disk-for-package-temporary-files
+        name: Use runner disk for package temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - &astral-sh-setup-uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - &check-source-installed-wheels-and-rebuilt-source-distributions
+        name: Check source, installed wheels and rebuilt source distributions
+        env:
+          OWNER_COMPATIBILITY_CHECKOUT: ${{ github.workspace }}/tests_fixtures/legacy-deployment
+          OWNER_TEST_FIXTURES: "1"
+        run: bash scripts/check-package.sh
+      - &check-registry-publication-failure-handling
+        name: Check registry publication failure handling
+        run: python3 scripts/test-image-publication.py
+      - &build-standalone-runtime
+        name: Build standalone runtime
+        run: |
+          docker build \
+            --build-arg SOURCE_SHA="$GITHUB_SHA" \
+            --build-arg BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -f products/hypermesh/Dockerfile -t hypermesh-plane:ci-${{ github.run_id }}-${{ github.run_attempt }} .
+          docker run --rm --entrypoint /app/.venv/bin/python hypermesh-plane:ci-${{ github.run_id }}-${{ github.run_attempt }} \
+            -c 'from hypermesh_service.owner_version import expected_versions,expected_digest; assert expected_versions(expected_digest()); from hypermesh_service.app import create_app; assert "/api/v1/hypermesh/host-registrations" in create_app(enable_db_middleware=False).openapi()["paths"]'
+
+      - &check-recipient-library-replacement-without-network-or-service-startup
+        name: Check recipient library replacement without network or service startup
+        run: bash scripts/check-library-replacement.sh "hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+      - name: Clean up qualification without a publisher
+        if: always() && (github.event_name != 'push' || !success())
+        run: |
+          image="hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          present=$(docker image ls --quiet --filter "reference=$image")
+          if [[ -n "$present" ]]; then docker image rm "$image"; fi
+
+  publish-test-image:
+    concurrency:
+      group: hypermesh-moving-test-image
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      digest: ${{ steps.registry.outputs.digest }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - *actions-checkout
+      - *use-runner-disk-for-package-temporary-files
+      - *astral-sh-setup-uv
+      - *check-source-installed-wheels-and-rebuilt-source-distributions
+      - *check-registry-publication-failure-handling
+      - *build-standalone-runtime
+      - *check-recipient-library-replacement-without-network-or-service-startup
+      - name: Bind qualified image
+        id: handoff
+        if: github.event_name == 'push'
+        run: |
+          image="hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "image-id=$(docker image inspect "$image" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+          echo "local-image=$image" >> "$GITHUB_OUTPUT"
+      - name: Publish the qualified main runtime and record its digest
+        id: registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          QUALIFIED_ID: ${{ steps.handoff.outputs.image-id }}
+          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/runtime-login.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          local_image="$QUALIFIED_REF"
+          [[ "$local_image" =~ ^hypermesh-plane:ci-[0-9]+-[0-9]+$ ]]
+          config=$(docker image inspect "$local_image" --format '{{.Id}}')
+          test "$config" = "$QUALIFIED_ID"
+          revision=$(docker image inspect "$config" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
+          test "$revision" = "$GITHUB_SHA"
+          image="ghcr.io/hyperme-sh/plane/runtime:test-${GITHUB_SHA}"
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then image="$image-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; fi
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # Existing candidates cannot silently change on a rerun.
+          cd "$DOCKER_CONFIG"
+          if docker manifest inspect "$image" > /dev/null 2>manifest.err; then
+            echo 'Test image already exists; refusing to replace its content' >&2
+            exit 1
+          elif [[ "$(cat manifest.err)" != "no such manifest: $image" && "$(cat manifest.err)" != "manifest unknown" ]]; then
+            cat manifest.err >&2
+            echo 'Registry lookup did not establish an absent manifest; refusing publication' >&2
+            exit 1
+          fi
+          docker tag "$config" "$image"
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
+          docker push "$image"
+          repo="ghcr.io/hyperme-sh/plane/runtime"
+          ref=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -v repo="$repo@" 'index($0,repo)==1')
+          [[ "$ref" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker pull "$ref"
+          test "$(docker image inspect "$ref" --format '{{.Id}}')" = "$QUALIFIED_ID"
+          echo "digest=${ref##*@}" >> "$GITHUB_OUTPUT"
+          echo "$image → $ref" >> "$GITHUB_STEP_SUMMARY"
+      - name: Advance moving TEST channel from qualified current main
+        env:
+          QUALIFIED_ID: ${{ steps.handoff.outputs.image-id }}
+          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Serialized publishers must never let an older queued main replace newer TEST.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo 'Superseded qualified build retained as evidence; moving TEST is unchanged'
+            exit 0
+          fi
+          test "$(docker image inspect "$QUALIFIED_REF" --format '{{.Id}}')" = "$QUALIFIED_ID"
+          test "$(docker image inspect "$QUALIFIED_REF" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/test-channel-login.XXXXXX")
+          channel="ghcr.io/hyperme-sh/plane/runtime:test"
+          trap 'docker image rm "$channel" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$QUALIFIED_ID" "$channel"
+          docker push "$channel"
+          # GHCR can briefly return the previous tag after acknowledging a push.
+          for delay in 0 2 4 8 16; do
+            sleep "$delay"
+            if docker pull "$channel" &&
+              [[ "$(docker image inspect "$channel" --format '{{.Id}}')" == "$QUALIFIED_ID" ]]; then
+              echo "$channel tracks qualified main $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo 'Moving TEST channel did not resolve to the qualified image' >&2
+          exit 1
+      - name: Remove job-owned runtime aliases after successful publication
+        if: success()
+        env:
+          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
+        run: |
+          image="$QUALIFIED_REF"
+          present=$(docker image ls --quiet --filter "reference=$image")
+          if [[ -n "$present" ]]; then docker image rm "$image"; fi
+
+  evidence:
+    needs: publish-test-image
+    name: Qualified runtime ${{ needs.publish-test-image.outputs.digest }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          DIGEST: ${{ needs.publish-test-image.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]'

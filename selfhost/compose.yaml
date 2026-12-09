@@ -1,0 +1,129 @@
+services:
+  postgres:
+    image: postgres:17.6-bookworm
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        install -d -o postgres -g postgres -m 0700 /run/selfhost-postgres-tls
+        install -o postgres -g postgres -m 0600 /run/secrets/postgres-tls-key /run/selfhost-postgres-tls/server.key
+        exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/postgres-tls-cert
+      - -c
+      - ssl_key_file=/run/selfhost-postgres-tls/server.key
+    environment:
+      POSTGRES_DB: hypermesh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run configure.py first}
+    secrets: [postgres-tls-cert, postgres-tls-key]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, hypermesh]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  bootstrap:
+    build:
+      context: ..
+      dockerfile: products/hypermesh/Dockerfile.core
+    entrypoint: [/app/.venv/bin/python, /bootstrap.py]
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/hypermesh
+      RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?Run configure.py first}
+    secrets: [authority-database-url, authority-migration-url]
+    volumes:
+      - ./bootstrap.py:/bootstrap.py:ro
+      - plane-state:/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+  authority-migrate:
+    # start.py verifies the publisher before supplying the local image alias.
+    image: ${SELFHOST_VERIFIED_AUTHORITY_IMAGE:-unverified.invalid/plane-selfhost-authority:verification-required}
+    pull_policy: never
+    entrypoint: [/app/.venv/bin/hypermesh-contract-authority-migrate]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CONTRACT_AUTHORITY_MIGRATION_URL_FILE: /run/secrets/authority-migration-url
+    secrets: [authority-migration-url, postgres-tls-cert]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+  authority:
+    image: ${SELFHOST_VERIFIED_AUTHORITY_IMAGE:-unverified.invalid/plane-selfhost-authority:verification-required}
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CONTRACT_AUTHORITY_TOKEN_FILE: /run/secrets/authority-token
+      CONTRACT_AUTHORITY_DATABASE_URL_FILE: /run/secrets/authority-database-url
+    secrets: [authority-token, authority-database-url, postgres-tls-cert]
+    depends_on:
+      authority-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  plane:
+    build:
+      context: ..
+      dockerfile: products/hypermesh/Dockerfile.core
+    # Explicit bootstrap owns migrations; the runtime never has schema-admin rights.
+    entrypoint: [/app/.venv/bin/python, -m, hypermesh_service.main]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://plane_runtime:${RUNTIME_DB_PASSWORD}@postgres:5432/hypermesh
+      SELF_USE_CONTRACT_AUTHORITY_URL: http://authority:8080
+      SELF_USE_CONTRACT_AUTHORITY_TOKEN_FILE: /run/secrets/authority-token
+      HYPERMESH_TICKET_ED25519_PRIVATE_KEY_FILE: /run/secrets/ticket-signing-key
+      HYPERMESH_ENROLLMENT_MARKER_PATH: /state/enrollment.json
+    secrets: [authority-token, ticket-signing-key]
+    volumes:
+      - plane-state:/state
+    ports:
+      - "127.0.0.1:${PLANE_PORT:-18080}:8000"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      authority:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/hypermesh/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 20
+secrets:
+  ticket-signing-key:
+    file: ./secrets/ticket-signing-key
+  authority-token:
+    file: ./secrets/authority-token
+  authority-database-url:
+    file: ./secrets/authority-database/dsn
+  authority-migration-url:
+    file: ./secrets/authority-database/migration-dsn
+  postgres-tls-cert:
+    file: ./secrets/postgres-tls/server.crt
+  postgres-tls-key:
+    file: ./secrets/postgres-tls/server.key
+volumes:
+  postgres-data:
+  plane-state:

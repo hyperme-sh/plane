@@ -1,0 +1,70 @@
+name: Owner unit and contract checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Use runner disk for package temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - name: Select preparation-only artifact output
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "PREPARED_OWNER_DIR=$(mktemp -d "$RUNNER_TEMP/prepared-owner.XXXXXX")" >> "$GITHUB_ENV"
+      - name: Verify source and installed unit contracts using verified fixtures
+        env:
+          OWNER_TEST_FIXTURES: "1"
+        run: bash scripts/check-package.sh --fixtures
+      - name: Check complete owner artifact inspection
+        run: .venv/bin/python -m pytest -q tests_tools
+      - name: Require prepared owner files before retention
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mapfile -t files < <(find "$PREPARED_OWNER_DIR" -type f | sort)
+          (( ${#files[@]} > 0 ))
+          printf '%s\n' "${files[@]}"
+  neutral-tools:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - name: Build locked dependency wheels
+        run: python3 scripts/refresh_dependency_fixtures.py
+      - name: Check neutral distribution and packaging contracts without private access
+        run: >-
+          uv run --isolated --no-project --with pytest==8.4.2 --with pyyaml==6.0.3 --with sqlalchemy==2.0.44 --with httpx==0.28.1 python -m pytest -q
+          tests_tools/test_accounting_snapshot.py tests_tools/test_distribution_audit.py
+          tests_tools/test_meter_storage_contract.py tests_tools/test_meter_sender_contract.py
+          tests_tools/test_owner_artifact.py tests_tools/test_public_dependency_wheels.py
+          tests_tools/test_runtime_image_artifacts.py tests_tools/test_take_rate_docs.py
+          tests_tools/test_selfhost_config.py tests_tools/test_dependency_command.py tests_tools/test_owner_legal.py tests_tools/test_notices.py tests_tools/test_sources.py tests_tools/test_source_findings.py tests_tools/test_v0_design_drift_346_packaging.py tests_tools/test_owner_schema_docker_contract.py
+      - name: Verify the whole Plane wheel against the source package version
+        run: |
+          directory=$(mktemp -d "$RUNNER_TEMP/candidate-wheel.XXXXXX")
+          trap 'rm -rf -- "$directory"' EXIT
+          uv build --wheel --package hypermesh-service --out-dir "$directory"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("products/hypermesh/pyproject.toml","rb"))["project"]["version"])')
+          python3 scripts/owner_artifact.py check-wheel "$directory"/hypermesh_service-*.whl "$version"

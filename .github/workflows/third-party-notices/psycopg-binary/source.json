@@ -1,0 +1,17 @@
+{
+  "distribution": "psycopg-binary",
+  "version": "3.3.8",
+  "repository": "https://github.com/spdx/license-list-data",
+  "commit": "31846481de7ea17d92f2f46fad76abe58b2e9bb0",
+  "files": {
+    "GPL-3.0.txt": "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0",
+    "libxcrypt-COPYING.LIB": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+    "libxcrypt-LICENSING": "9144e66d8140feb84f0e4e344906ac425378896320032e0248567ef195cf0135"
+  },
+  "purpose": "Full GPL-3.0 text incorporated by the upstream LGPL-3.0 terms",
+  "native_source": {
+    "url": "https://github.com/besser82/libxcrypt/releases/download/v4.5.2/libxcrypt-4.5.2.tar.xz",
+    "sha256": "71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071",
+    "version": "4.5.2"
+  }
+}

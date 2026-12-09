@@ -1,0 +1,80 @@
+"""HTTP delivery of committed device, job, and lease-boundary facts."""
+
+import asyncio
+import logging
+import os
+from pathlib import Path
+from sqlalchemy import bindparam, text
+from controlplane_events.contracts import validate_event_envelope
+from controlplane_events.envelope import ControlPlaneEventEnvelope
+from controlplane_events.http_relay import HttpEventSender
+from hypermesh_service import events
+from hypermesh_service.lease_outcome_relay import run_lease_outcome_relay
+
+logger = logging.getLogger(__name__)
+EVENT_TYPES = (
+    "plane.peer.handshaken.v1",
+    'plane.lease.usage.recorded.v1',
+    events.DEVICE_ENROLLED_V1,
+    events.DEVICE_DEENROLLED_V1,
+    events.CERT_PATH_B_PASSED_V1,
+    events.CERT_PATH_B_FAILED_V1,
+    events.INSTANCE_CHECK_FAILED_V1,
+    events.LEASE_STARTED_V1,
+    events.LEASE_ENDED_V1,
+    events.LEASE_FAILED_V1,
+)
+
+
+def relay_owner_batch(engine, tenant_id, sender, *, limit=100):
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("Invalid owner event batch limit")
+    with engine.begin() as db:
+        db.execute(
+            text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
+            {"tenant": str(tenant_id)},
+        )
+        rows = db.execute(
+            text(
+                """SELECT id,envelope FROM service_outbox
+            WHERE tenant_id=:tenant AND delivered_at IS NULL
+              AND envelope->>'event_type' IN :event_types
+            ORDER BY created_at,id LIMIT :limit FOR UPDATE SKIP LOCKED"""
+            ).bindparams(bindparam("event_types", expanding=True)),
+            {"tenant": tenant_id, "event_types": EVENT_TYPES, "limit": limit},
+        ).all()
+        for identifier, payload in rows:
+            envelope = ControlPlaneEventEnvelope.model_validate(payload)
+            validate_event_envelope(envelope)
+            if (
+                envelope.tenant_id != tenant_id
+                or envelope.event_type not in EVENT_TYPES
+            ):
+                raise ValueError("Owner event scope differs")
+            sender(identifier, envelope)
+            db.execute(
+                text("UPDATE service_outbox SET delivered_at=now() WHERE id=:id"),
+                {"id": identifier},
+            )
+        return len(rows)
+
+
+def start_owner_event_relay(database_url, stop, *, blocked=lambda: False, engine=None):
+    url = os.environ.get("HYPERMESH_EVENTS_INGEST_URL", "").strip()
+    path = os.environ.get("HYPERMESH_EVENTS_PRODUCER_TOKEN_FILE", "").strip()
+    token = (
+        Path(path).read_text().strip()
+        if path
+        else os.environ.get("HYPERMESH_EVENTS_PRODUCER_TOKEN", "").strip()
+    )
+    if not database_url or not url or not token:
+        logger.warning(
+            "Owner event HTTP delivery requires HYPERMESH_EVENTS_INGEST_URL and a producer token; queued rows remain pending"
+        )
+        return None
+    sender = HttpEventSender(url, token)
+    return asyncio.create_task(
+        run_lease_outcome_relay(
+            database_url, sender, stop, blocked=blocked, batch=relay_owner_batch, engine=engine
+        )
+    )

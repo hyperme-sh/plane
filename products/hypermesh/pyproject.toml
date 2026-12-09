@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hypermesh-service"
+version = "0.2.4"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+description = "Hypermesh control plane: certified hardware and loaded-model leases"
+dependencies = [
+    "controlplane-accounting @ git+https://github.com/hyperme-sh/controlplane-accounting.git@v0.6.0",
+    "host-binding-store",
+    "controlplane-api @ git+https://github.com/hyperme-sh/controlplane-api.git@v0.23.1",
+    "hypermesh-ticket @ git+https://github.com/hyperme-sh/ticket.git@v0.1.1",
+    "controlplane-tenancy @ git+https://github.com/hyperme-sh/controlplane-tenancy.git@v0.14.0",
+    "controlplane-identity @ git+https://github.com/hyperme-sh/controlplane-identity.git@v0.16.0",
+    "aiohttp>=3.10",
+    "eth-account>=0.13.0",
+    "cryptography>=46.0.0",
+    "azure-identity>=1.23.0",
+    "azure-storage-blob>=12.26.0",
+    "azure-storage-queue>=12.13.0",
+    "controlplane-core @ git+https://github.com/hyperme-sh/controlplane-core.git@v0.1.4",
+    "controlplane-db @ git+https://github.com/hyperme-sh/controlplane-db.git@v0.1.0",
+    "controlplane-events @ git+https://github.com/hyperme-sh/controlplane-events.git@v0.1.2",
+    "spanopticon-models @ git+https://github.com/hyperme-sh/controlplane-models.git@v0.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "spanopticon-tests @ git+https://github.com/hyperme-sh/controlplane-tests.git@v0.2.0",
+    "testcontainers>=4.9.0",
+    "asgi-lifespan>=2.1.0",
+    "httpx>=0.28.0",
+    "jsonschema>=4.24.0",
+    "pytest>=9.0.3",
+    "pytest-asyncio>=1.2.0",
+    "pytest-cov>=6.0.0",
+    "referencing>=0.36.0",
+]
+
+[tool.uv.sources]
+host-binding-store = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+# `only-include` copies `src/hypermesh_service` into the wheel at that
+# path, so `import hypermesh_service` fails after a non-editable install.
+# `packages` is the src layout: the wheel and the editable hook both
+# expose `hypermesh_service`.
+packages = ["src/hypermesh_service"]
+# Schema provisioning is an explicit image-local owner bundle.
+exclude = ["src/hypermesh_service/migrations/**", "src/hypermesh_service/migrate.py"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/hypermesh_service/data/20260924-v0.5.0-mode30w.json" = "hypermesh_service/data/20260924-v0.5.0-mode30w.json"
+
+[tool.hatch.build.targets.sdist]
+include = ["LICENSE", "NOTICE", "src", "tests", "nightly", "scripts", "pyproject.toml", "README.md"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+    "synthetic: Hypermesh synthetic first-dollar + gateway-ticket / instance-ready loop (in-process ASGI)",
+    "production_seed: call the deployable marketplace seed, with no lab placeholder fixture",
+    "catalog_gate: do not satisfy the lease catalog gate with a test fixture",
+]
+
+[tool.hatch.metadata]
+allow-direct-references = true

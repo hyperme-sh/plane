@@ -1,0 +1,3 @@
+FROM scratch
+COPY tested-dist.zip /qualified/tested-dist.zip
+CMD ["/qualified/tested-dist.zip"]

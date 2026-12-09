@@ -1,0 +1,525 @@
+"""Startup verifies its provisioned schema without inspecting foreign owners."""
+import hashlib
+import os
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ProgrammingError
+from controlplane_events.owner_schema import COMMON_DDL
+from hypermesh_service import schema_startup
+
+
+@pytest.fixture
+def owner_schema(postgres_sync_url, monkeypatch, tmp_path):
+    schema = 'plane_startup_' + uuid.uuid4().hex
+    engine = create_engine(postgres_sync_url)
+    with engine.begin() as db:
+        db.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+    url = make_url(postgres_sync_url).update_query_dict({'options': f'-csearch_path={schema}'}).render_as_string(hide_password=False)
+    bundle = tmp_path / '0001.sql'
+    bundle.write_text('CREATE TABLE fixture(id integer);')
+    monkeypatch.setenv('DATABASE_URL', url)
+    monkeypatch.setenv('HYPERMESH_OWNER_SCHEMA_FILE', str(bundle))
+    scoped = create_engine(url)
+    try:
+        yield scoped, bundle
+    finally:
+        scoped.dispose()
+        with engine.begin() as db:
+            db.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+        engine.dispose()
+
+
+def provision(engine, bundle, *, digest=None):
+    with engine.begin() as db:
+        db.exec_driver_sql('CREATE TABLE owner_schema_version(revision text PRIMARY KEY,sha256 text NOT NULL)')
+        db.execute(text('INSERT INTO owner_schema_version VALUES (:revision,:digest)'), {
+            'revision': '0001_owner_schema',
+            'digest': digest or hashlib.sha256((COMMON_DDL + bundle.read_text()).encode()).hexdigest(),
+        })
+
+
+def test_owner_startup_is_idempotent_and_ignores_foreign_revision(owner_schema):
+    engine, bundle = owner_schema
+    provision(engine, bundle)
+    with engine.begin() as db:
+        db.exec_driver_sql('CREATE TABLE alembic_version_payment_service(version_num text)')
+        db.exec_driver_sql("INSERT INTO alembic_version_payment_service VALUES ('future_foreign_revision')")
+    assert schema_startup.main() == schema_startup.main() == 0
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT version_num FROM alembic_version_payment_service')) == 'future_foreign_revision'
+
+
+def test_startup_refuses_unprovisioned_owner(owner_schema):
+    with pytest.raises(ValueError, match='provision the owner schema'):
+        schema_startup.main()
+
+
+def test_startup_refuses_changed_migration_bytes(owner_schema):
+    engine, bundle = owner_schema
+    provision(engine, bundle)
+    bundle.write_text(bundle.read_text() + '\n-- changed')
+    with pytest.raises(ValueError, match='migration identity differs'):
+        schema_startup.main()
+
+
+def test_startup_refuses_wrong_revision(owner_schema):
+    engine, bundle = owner_schema
+    provision(engine, bundle)
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE owner_schema_version SET revision='unknown_future'")
+    with pytest.raises(ValueError, match='migration identity differs'):
+        schema_startup.main()
+
+
+def test_startup_adopts_an_empty_owner_schema_the_guard_accepts(postgres_sync_url, monkeypatch, tmp_path):
+    schema = 'plane_adopt_' + uuid.uuid4().hex
+    bundle = tmp_path / '0001.sql'
+    bundle.write_text('CREATE TABLE fixture(id integer);\n')
+    admin = create_engine(postgres_sync_url)
+    autocommit = admin.execution_options(isolation_level='AUTOCOMMIT')
+    with autocommit.connect() as db:
+        try:
+            db.exec_driver_sql('CREATE ROLE plane_owner NOLOGIN NOSUPERUSER NOBYPASSRLS')
+        except ProgrammingError as exc:
+            if 'already exists' not in str(exc):
+                raise
+    with admin.begin() as db:
+        db.exec_driver_sql(f'CREATE SCHEMA "{schema}" AUTHORIZATION plane_owner')
+    url = make_url(postgres_sync_url).update_query_dict(
+        {'options': f'-csearch_path={schema} -crole=plane_owner'}
+    ).render_as_string(hide_password=False)
+    monkeypatch.setenv('DATABASE_URL', url)
+    monkeypatch.setenv('HYPERMESH_OWNER_SCHEMA_FILE', str(bundle))
+    scoped = create_engine(url)
+    try:
+        assert schema_startup.main() == 0
+        from sqlalchemy.orm import sessionmaker
+        from hypermesh_service.enrollment_guard import sql_version_present
+        assert sql_version_present(sessionmaker(bind=scoped)) is True
+    finally:
+        scoped.dispose()
+        with admin.begin() as db:
+            db.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+        admin.dispose()
+
+
+@pytest.mark.parametrize('installed_0026', [False, True])
+def test_software_control_owner_schema_has_no_foreign_tenant_dependency(
+    postgres_sync_url, monkeypatch, installed_0026,
+):
+    from hypermesh_service.owner_version import bundle_path
+
+    if owner_bundle := os.environ.get('HYPERMESH_TEST_OWNER_SCHEMA'):
+        monkeypatch.setenv('HYPERMESH_OWNER_SCHEMA_FILE', owner_bundle)
+    suffix = uuid.uuid4().hex
+    name = 'plane_software_' + suffix
+    role = 'plane_role_' + suffix
+    admin = create_engine(postgres_sync_url)
+    scoped = None
+    tenant, device, command = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with admin.begin() as db:
+        db.exec_driver_sql(f'CREATE ROLE "{role}" NOLOGIN NOSUPERUSER NOBYPASSRLS')
+        db.exec_driver_sql(f'CREATE SCHEMA "{name}" AUTHORIZATION "{role}"')
+    try:
+        url = make_url(postgres_sync_url).update_query_dict({
+            'options': f'-csearch_path={name} -crole={role}',
+        })
+        scoped = create_engine(url)
+        old = bundle_path().with_name('0026.sql').read_text()
+        legacy_hash = hashlib.sha256(old.encode()).hexdigest()
+        if installed_0026:
+            # This is the historically hosted shape that could see the identity
+            # table while applying 0026. Only the test supplies that predecessor.
+            def install_legacy(db):
+                db.exec_driver_sql(old)
+                db.execute(text(
+                    "INSERT INTO plane_feature_schema VALUES ('host_software_control', :sha)"
+                ), {'sha': legacy_hash})
+
+            with scoped.begin() as db:
+                db.exec_driver_sql('CREATE TABLE tenants (id uuid PRIMARY KEY)')
+                db.execute(text('INSERT INTO tenants VALUES (:id)'), {'id': tenant})
+            with monkeypatch.context() as historical:
+                historical.setattr(schema_startup, '_software_control_schema', install_legacy)
+                schema_startup.ensure_schema(scoped)
+            with scoped.begin() as db:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                           {'tenant': str(tenant)})
+                db.execute(text(
+                    'INSERT INTO hypermesh_software_commands '
+                    '(id, tenant_id, device_id, action, expected_sha256, target_sha256, '
+                    'status, created_at, expires_at) VALUES '
+                    "(:id, :tenant, :device, 'update', :before, :after, 'pending', now(), now() + interval '1 hour')"
+                ), {'id': command, 'tenant': tenant, 'device': device, 'before': 'a'*64, 'after': 'b'*64})
+
+        schema_startup.ensure_schema(scoped)
+        schema_startup.ensure_schema(scoped)
+        with scoped.begin() as db:
+            import sqlalchemy
+
+            assert db.scalar(text('select current_schema()')) == name
+            assert db.scalar(text(
+                'select rolsuper or rolbypassrls from pg_roles where rolname=current_user'
+            )) is False
+            assert db.scalar(text(
+                "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class "
+                "WHERE oid='hypermesh_software_commands'::regclass"
+            )) is True
+            assert sqlalchemy.inspect(db).get_foreign_keys('hypermesh_software_commands', schema=name) == []
+            assert db.scalar(text(
+                "SELECT sha256 FROM plane_feature_schema WHERE name='host_software_control'"
+            )) == legacy_hash
+            corrected = bundle_path().with_name('0028.sql').read_bytes()
+            assert db.scalar(text(
+                "SELECT sha256 FROM plane_feature_schema WHERE name='host_software_control_owner_schema'"
+            )) == hashlib.sha256(corrected).hexdigest()
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {'tenant': str(tenant)})
+            assert db.scalar(text('SELECT id FROM hypermesh_software_commands')) == (command if installed_0026 else None)
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                       {'tenant': str(uuid.uuid4())})
+            assert db.scalar(text('SELECT id FROM hypermesh_software_commands')) is None
+    finally:
+        if scoped is not None:
+            scoped.dispose()
+        with admin.begin() as db:
+            db.exec_driver_sql(f'DROP SCHEMA "{name}" CASCADE')
+            db.exec_driver_sql(f'DROP ROLE "{role}"')
+        admin.dispose()
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_enrollment_guard_verifies_external_owner_bundle(owner_schema, changed):
+    from sqlalchemy.orm import sessionmaker
+    from hypermesh_service.enrollment_guard import sql_version_present
+    engine, bundle = owner_schema
+    provision(engine, bundle)
+    if changed:
+        bundle.write_text(bundle.read_text() + '\n-- changed')
+    assert sql_version_present(sessionmaker(bind=engine)) is (not changed)
+
+
+@pytest.mark.parametrize("prior_upgrade", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+def test_existing_baseline_upgrades_atomically_and_preserves_receipt(owner_schema, monkeypatch, prior_upgrade):
+    from hypermesh_service import owner_version
+    engine, _ = owner_schema
+    import os
+    bundle = os.environ.get('HYPERMESH_TEST_OWNER_SCHEMA')
+    if bundle:
+        monkeypatch.setenv('HYPERMESH_OWNER_SCHEMA_FILE', bundle)
+    else:
+        monkeypatch.delenv('HYPERMESH_OWNER_SCHEMA_FILE', raising=False)
+    baseline = owner_version.bundle_text()
+    digest = owner_version.expected_digest(baseline)
+    with engine.begin() as db:
+        db.exec_driver_sql(COMMON_DDL)
+        db.exec_driver_sql(baseline)
+        db.execute(text('INSERT INTO owner_schema_version VALUES (:revision,:digest)'),
+                   {'revision': owner_version.REVISION, 'digest': digest})
+        prior_steps = [owner_version.upgrade_text, owner_version.admission_upgrade_text,
+                       owner_version.certification_upgrade_text, owner_version.order_fill_upgrade_text,
+                       owner_version.lease_upgrade_text, owner_version.lab_hosts_upgrade_text, owner_version.inactivity_upgrade_text, owner_version.token_attempt_upgrade_text, owner_version.renter_organization_upgrade_text]
+        for index, load_sql in enumerate(prior_steps[:prior_upgrade], start=1):
+            db.exec_driver_sql(load_sql())
+            revision, sha256 = owner_version.expected_versions(digest)[index]
+            db.execute(text("INSERT INTO owner_schema_version VALUES (:revision,:sha256)"),
+                       {"revision": revision, "sha256": sha256})
+        db.execute(text("INSERT INTO hypermesh_jobs(id,tenant_id,device_id,kind,status,created_at) "
+                        "VALUES (:id,:tenant,:device,'path_b','passed',now())"),
+                   {'id':uuid.UUID(int=700), 'tenant':uuid.UUID(int=701), 'device':uuid.UUID(int=702)})
+        db.exec_driver_sql('CREATE TABLE upgrade_sentinel(value text)')
+        db.exec_driver_sql("INSERT INTO upgrade_sentinel VALUES ('preserved')")
+    assert schema_startup.main() == schema_startup.main() == 0
+    with engine.connect() as db:
+        versions = db.execute(text('SELECT revision,sha256 FROM owner_schema_version ORDER BY revision')).all()
+        assert versions == owner_version.expected_versions(digest)
+        assert versions[0] == (owner_version.REVISION, digest)
+        assert db.scalar(text('SELECT value FROM upgrade_sentinel')) == 'preserved'
+        definition = db.scalar(text("SELECT pg_get_functiondef('hypermesh_private_lease_pin_immutable()'::regprocedure)"))
+        assert 'cleanup_ack' in definition
+        assert db.scalar(text('SELECT sandbox_result FROM hypermesh_jobs WHERE id=:id'),
+                         {'id':uuid.UUID(int=700)}) is None
+    with engine.begin() as db:
+        db.execute(text("UPDATE hypermesh_jobs SET sandbox_result = CAST(:evidence AS jsonb) WHERE id=:id"),
+                   {'id':uuid.UUID(int=700), 'evidence':'{"egress_ok":true}'})
+    engine.dispose()
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT sandbox_result FROM hypermesh_jobs WHERE id=:id'),
+                         {'id':uuid.UUID(int=700)}) == {'egress_ok':True}
+
+
+
+def test_concurrent_install_rechecks_the_completed_upgrade(owner_schema, monkeypatch):
+    from hypermesh_service import owner_version
+    engine, _ = owner_schema
+    monkeypatch.delenv('HYPERMESH_OWNER_SCHEMA_FILE', raising=False)
+    import os
+    if os.environ.get('HYPERMESH_TEST_OWNER_SCHEMA'):
+        monkeypatch.setenv('HYPERMESH_OWNER_SCHEMA_FILE', os.environ['HYPERMESH_TEST_OWNER_SCHEMA'])
+    def concurrent_install(engine, *, revision, ddl):
+        # A competing replica wins after this replica observed an empty schema.
+        with engine.begin() as db:
+            db.exec_driver_sql(COMMON_DDL)
+            db.exec_driver_sql(ddl)
+            db.execute(text('INSERT INTO owner_schema_version VALUES (:revision,:digest)'),
+                       {'revision': revision, 'digest': owner_version.expected_digest(ddl)})
+            assert schema_startup._ready(db, owner_version.expected_digest(ddl))
+        raise ValueError('Owner migration identity differs')
+    monkeypatch.setattr(schema_startup, 'migrate', concurrent_install)
+    schema_startup.ensure_schema(engine)
+    with engine.connect() as db:
+        assert owner_version.version_matches(db.execute(text('SELECT revision,sha256 FROM owner_schema_version')).all(), owner_version.expected_digest())
+
+
+def test_gateway_key_cleanup_crosses_forced_rls_only_as_table_owner(owner_schema):
+    engine, _ = owner_schema
+    role = 'ticket_migrator_' + uuid.uuid4().hex
+    # Installed-artifact checks relocate SQL separately from the runtime wheel.
+    bundle = os.environ.get('HYPERMESH_TEST_OWNER_SCHEMA')
+    migration_dir = (Path(bundle).parent if bundle else
+                     Path(__file__).resolve().parents[1] / 'src/hypermesh_service/migrations')
+    migration = (migration_dir / '0016.sql').read_text()
+    first, second, gateway = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with engine.begin() as db:
+        db.exec_driver_sql(f'CREATE ROLE "{role}" NOLOGIN NOSUPERUSER NOBYPASSRLS')
+    try:
+        with engine.begin() as db:
+            schema = db.scalar(text('SELECT current_schema()'))
+            db.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')
+            db.exec_driver_sql('CREATE TABLE hypermesh_gateways(id uuid, tenant_id uuid)')
+            db.exec_driver_sql('CREATE TABLE hypermesh_tunnels(tenant_id uuid, assigned_gateway_id uuid, '
+                               'status text, server_public_key text, server_private_key text, peer_private_key text)')
+            for tenant, public in ((first,'retained-one'),(second,'retained-two')):
+                db.execute(text('INSERT INTO hypermesh_gateways VALUES (:gateway,:tenant)'),{'gateway':gateway,'tenant':tenant})
+                db.execute(text("INSERT INTO hypermesh_tunnels VALUES (:tenant,:gateway,'allocated',:public,'old-server','old-peer')"),
+                           {'tenant':tenant,'gateway':gateway,'public':public})
+            for table in ('hypermesh_gateways','hypermesh_tunnels'):
+                db.exec_driver_sql(f'ALTER TABLE {table} OWNER TO "{role}"')
+                db.exec_driver_sql(f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
+                db.exec_driver_sql(f'ALTER TABLE {table} FORCE ROW LEVEL SECURITY')
+                db.exec_driver_sql(f"CREATE POLICY tenant ON {table} USING (tenant_id = nullif(current_setting('app.current_tenant_id',true),'')::uuid)")
+            db.exec_driver_sql(f'SET LOCAL ROLE "{role}"')
+            assert db.scalar(text('SELECT count(*) FROM hypermesh_tunnels')) == 0
+            db.exec_driver_sql(migration)
+            assert db.scalar(text('SELECT count(*) FROM hypermesh_tunnels')) == 0
+            db.exec_driver_sql('RESET ROLE')
+            assert db.scalar(text('SELECT count(*) FROM hypermesh_tunnels WHERE server_private_key IS NOT NULL OR peer_private_key IS NOT NULL')) == 0
+            assert set(db.execute(text('SELECT wg_public_key FROM hypermesh_gateways')).scalars()) == {'retained-one','retained-two'}
+            assert db.scalar(text("SELECT count(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname IN ('hypermesh_gateways','hypermesh_tunnels') AND relrowsecurity AND relforcerowsecurity")) == 2
+    finally:
+        with engine.begin() as db:
+            db.exec_driver_sql(f'DROP OWNED BY "{role}"')
+            db.exec_driver_sql(f'DROP ROLE "{role}"')
+
+
+def test_admission_runtime_tag_upgrade_preserves_authority_hash(owner_schema):
+    engine, _ = owner_schema
+    bundle = os.environ.get('HYPERMESH_TEST_OWNER_SCHEMA')
+    migrations = (Path(bundle).parent if bundle else
+                  Path(__file__).resolve().parents[1] / 'src/hypermesh_service/migrations')
+    migration = (migrations / '0040.sql').read_text()
+    tag = 'registry.test/runtime:test'
+    legacy = 'registry.test/runtime@sha256:' + 'a' * 64
+    with engine.begin() as db:
+        db.exec_driver_sql('CREATE TABLE hypermesh_model_validations(target jsonb, evidence jsonb, target_sha256 text)')
+        db.exec_driver_sql('CREATE TABLE hypermesh_leases(private_model jsonb)')
+        db.execute(text("""
+            INSERT INTO hypermesh_model_validations
+            VALUES (jsonb_build_object('runtime_image_digest', CAST(:tag AS text)),
+                    jsonb_build_object('runtime_image_digest', CAST(:tag AS text)), 'tag-hash'),
+                   (jsonb_build_object('runtime_image_digest', CAST(:legacy AS text)), NULL, 'legacy-hash')
+        """), {'tag': tag, 'legacy': legacy})
+        db.execute(text("""
+            INSERT INTO hypermesh_leases VALUES
+            (jsonb_build_object('target', jsonb_build_object('runtime_image_digest', CAST(:tag AS text)),
+                                'target_sha256', 'tag-hash'))
+        """), {'tag': tag})
+        for _ in range(2):
+            db.exec_driver_sql(migration)
+        rows = db.execute(text('SELECT target, evidence, target_sha256 FROM hypermesh_model_validations ORDER BY target_sha256')).all()
+        assert rows == [
+            ({'runtime_image_digest': legacy}, None, 'legacy-hash'),
+            ({'runtime_image': tag}, {'runtime_image': tag}, 'tag-hash'),
+        ]
+        assert db.scalar(text('SELECT private_model FROM hypermesh_leases')) == {
+            'target': {'runtime_image': tag}, 'target_sha256': 'tag-hash',
+        }
+
+
+def test_runtime_image_ref_upgrade_renames_columns_and_keeps_values(owner_schema):
+    engine, _ = owner_schema
+    bundle = os.environ.get('HYPERMESH_TEST_OWNER_SCHEMA')
+    migrations = (Path(bundle).parent if bundle else
+                  Path(__file__).resolve().parents[1] / 'src/hypermesh_service/migrations')
+    migration = (migrations / '0041.sql').read_text()
+    tag = 'registry.test/runtime:test'
+    tables = ('hypermesh_catalog', 'hypermesh_jobs', 'hypermesh_scorecards')
+    with engine.begin() as db:
+        for table in tables:
+            db.exec_driver_sql(f'CREATE TABLE {table}(id int PRIMARY KEY, image_digest VARCHAR(256))')
+            db.execute(text(f'INSERT INTO {table} VALUES (1, :tag), (2, NULL)'), {'tag': tag})
+        db.exec_driver_sql(migration)
+        for table in tables:
+            columns = set(db.execute(text(
+                'SELECT column_name FROM information_schema.columns '
+                'WHERE table_schema = current_schema() AND table_name = :table'
+            ), {'table': table}).scalars())
+            assert columns == {'id', 'image_ref'}
+            assert db.execute(text(f'SELECT id, image_ref FROM {table} ORDER BY id')).all() == [(1, tag), (2, None)]
+
+
+def test_financial_upgrade_preserves_legacy_lease_and_tenant_scope(owner_schema, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.exc import DBAPIError
+    from hypermesh_service import owner_version
+
+    engine, _ = owner_schema
+    bundle = os.environ.get("HYPERMESH_TEST_OWNER_SCHEMA")
+    if bundle:
+        monkeypatch.setenv("HYPERMESH_OWNER_SCHEMA_FILE", bundle)
+    else:
+        monkeypatch.delenv("HYPERMESH_OWNER_SCHEMA_FILE", raising=False)
+    baseline = owner_version.bundle_text()
+    digest = owner_version.expected_digest(baseline)
+    tenant, foreign = uuid.uuid4(), uuid.uuid4()
+    original, imported, foreign_lease, renter = (uuid.uuid4() for _ in range(4))
+    clock = datetime(2026, 11, 1, tzinfo=UTC)
+    retention = clock + timedelta(days=30)
+    base_insert = """
+        INSERT INTO hypermesh_leases (
+            id, tenant_id, kind, status, renter_user_id, class_id, reserved_hours,
+            created_at, purpose, token_count, loaded_hours, activated_at, gross_cents
+            {extra_columns}
+        ) VALUES (
+            :id, :tenant, 'p1_hardware', 'ended', :renter, 'agx-large', 1,
+            :clock, 'renter', 0, 0, :clock, 1200 {extra_values}
+        )
+    """
+
+    with engine.begin() as db:
+        db.exec_driver_sql(COMMON_DDL)
+        db.exec_driver_sql(baseline)
+        db.execute(text("INSERT INTO owner_schema_version VALUES (:revision,:digest)"),
+                   {"revision": owner_version.REVISION, "digest": digest})
+        db.execute(text(base_insert.format(extra_columns="", extra_values="")),
+                   {"id": original, "tenant": tenant, "renter": renter, "clock": clock})
+    assert schema_startup.main() == 0
+
+    role = "financial_reader_" + uuid.uuid4().hex
+    with engine.begin() as db:
+        assert db.execute(text("""
+            SELECT activated_at, gross_cents, financial_activity_at, financial_retain_until
+            FROM hypermesh_leases WHERE id=:id
+        """), {"id": original}).one() == (clock, 1200, None, None)
+        db.execute(text(base_insert.format(
+            extra_columns=", financial_activity_at, financial_retain_until, payout_terms",
+            extra_values=", :clock, :retention, CAST(:terms AS jsonb)",
+        )), [
+            {"id": identifier, "tenant": scope, "renter": renter, "clock": clock,
+             "retention": retention, "terms": '{"historical":true}'}
+            for identifier, scope in ((imported, tenant), (foreign_lease, foreign))
+        ])
+        schema = db.scalar(text("SELECT current_schema()"))
+        db.exec_driver_sql(f'CREATE ROLE "{role}" NOLOGIN NOBYPASSRLS')
+        db.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')
+        db.exec_driver_sql(f'GRANT SELECT ON hypermesh_leases TO "{role}"')
+
+    try:
+        assert schema_startup.main() == 0
+        with engine.begin() as db:
+            with pytest.raises(DBAPIError, match="Frozen payout terms cannot change"):
+                with db.begin_nested():
+                    db.execute(text("UPDATE hypermesh_leases SET payout_terms='{}' WHERE id=:id"), {"id": imported})
+            db.exec_driver_sql(f'SET LOCAL ROLE "{role}"')
+            for scope, expected in ((tenant, {original, imported}), (foreign, {foreign_lease})):
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                           {"tenant": str(scope)})
+                rows = db.execute(text("""
+                    SELECT id, financial_activity_at, financial_retain_until, payout_terms
+                    FROM hypermesh_leases
+                """)).all()
+                assert {row.id for row in rows} == expected
+                for row in rows:
+                    if row.id != original:
+                        assert row[1:] == (clock, retention, {"historical": True})
+    finally:
+        with engine.begin() as db:
+            db.exec_driver_sql(f'DROP OWNED BY "{role}"')
+            db.exec_driver_sql(f'DROP ROLE "{role}"')
+
+
+def test_retired_checkout_column_cleanup_preserves_leases(owner_schema):
+    from hypermesh_service.models import HypermeshLease
+
+    engine, _ = owner_schema
+    bundle = os.environ.get("HYPERMESH_TEST_OWNER_SCHEMA")
+    migrations = (Path(bundle).parent if bundle else
+                  Path(__file__).resolve().parents[1] / "src/hypermesh_service/migrations")
+    migration = (migrations / "0043.sql").read_text()
+    assert "checkout_session_id" not in HypermeshLease.__table__.columns
+    with engine.begin() as db:
+        db.exec_driver_sql(
+            "CREATE TABLE hypermesh_leases(id int PRIMARY KEY, checkout_session_id varchar(255))"
+        )
+        db.exec_driver_sql("INSERT INTO hypermesh_leases VALUES (1, 'retired')")
+        for _ in range(2):
+            db.exec_driver_sql(migration)
+        assert list(db.execute(text("SELECT * FROM hypermesh_leases")).keys()) == ["id"]
+        assert db.scalar(text("SELECT id FROM hypermesh_leases")) == 1
+
+
+@pytest.mark.parametrize("installed_0044", [False, True])
+def test_startup_upgrades_existing_owner_schema_for_host_drain(
+    owner_schema, monkeypatch, installed_0044,
+):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+    from hypermesh_service.models import HypermeshDevice
+    from hypermesh_service.owner_version import bundle_path
+
+    engine, _ = owner_schema
+    if bundle := os.environ.get("HYPERMESH_TEST_OWNER_SCHEMA"):
+        monkeypatch.setenv("HYPERMESH_OWNER_SCHEMA_FILE", bundle)
+    else:
+        monkeypatch.delenv("HYPERMESH_OWNER_SCHEMA_FILE")
+
+    with monkeypatch.context() as previous:
+        previous.setattr(schema_startup, "_owner_host_drain_schema", lambda connection: None)
+        assert schema_startup.main() == 0
+
+    device, tenant, owner = (uuid.uuid4() for _ in range(3))
+    requested_at = datetime(2026, 11, 1, tzinfo=UTC)
+    marker = HypermeshDevice.owner_close_requested_at
+    pending_close = select(marker).where(HypermeshDevice.id == device)
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO hypermesh_devices (
+                id, tenant_id, host_org_id, class_id, serial, path_a, path_b_state,
+                loaded_instance_state, enrolled, created_at, sell_state, role
+            ) VALUES (
+                :device, :tenant, :owner, 'agx-large', 'existing-host', '{}', 'pending',
+                'none', true, :created, 'off', 'renter'
+            )
+        """), {"device": device, "tenant": tenant, "owner": owner, "created": requested_at})
+        if installed_0044:
+            db.exec_driver_sql(bundle_path().with_name("0044.sql").read_text())
+            db.execute(text(
+                "UPDATE hypermesh_devices SET owner_close_requested_at=:clock WHERE id=:device"
+            ), {"clock": requested_at, "device": device})
+        else:
+            with pytest.raises(ProgrammingError, match="owner_close_requested_at"):
+                with db.begin_nested():
+                    db.execute(pending_close)
+
+    assert schema_startup.main() == schema_startup.main() == 0
+    with engine.connect() as db:
+        assert db.execute(pending_close).scalar_one() == (requested_at if installed_0044 else None)
+        assert db.scalar(text("SELECT to_regclass('ix_hm_devices_pending_owner_close')"))
+        assert db.scalar(text(
+            "SELECT sha256 FROM plane_feature_schema WHERE name='owner_host_drain'"
+        )) == hashlib.sha256(bundle_path().with_name("0046.sql").read_bytes()).hexdigest()

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "edgeOrigin": "https://edge.example",
+  "crossApplicationPairs": [],
+  "clients": [
+    {"application": "hyperme.sh", "origin": "https://portal.example", "tenant": "00000000-0000-0000-0000-000000000001", "audience": "test-portal", "provider": null},
+    {"application": "s3r.ch", "origin": "https://s3r.example", "tenant": "00000000-0000-0000-0000-000000000002", "audience": "test-s3rch", "provider": "existing-provider"}
+  ],
+  "ownerFiles": {
+    "authEnvironment": "/private/auth.env",
+    "aclPrivateDirectory": "/private/acl-device-transfer",
+    "s3rchEnvironment": "/private/s3rch.env"
+  }
+}

@@ -1,0 +1,245 @@
+name: Public dependency core qualification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-core:
+    if: github.event_name != 'push'
+    defaults:
+      run:
+        working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - &actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: source-${{ github.run_id }}-${{ github.run_attempt }}
+      - &astral-sh-setup-uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - &install-python-for-isolated-qualification
+        name: Install Python for isolated qualification
+        run: uv python install 3.13
+      - &use-runner-disk-for-qualification-temporary-files
+        name: Use runner disk for qualification temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - &check-self-host-compose-and-generated-authority-secrets
+        name: Check self-host Compose and generated authority secrets
+        run: python3 selfhost/check-stack.py --contract
+      - &qualify-the-core-with-public-dependencies-and-an-empty-credential-environment
+        name: Qualify the core with public dependencies and an empty credential environment
+        run: python3 scripts/check-core-package.py "$RUNNER_TEMP/plane-core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - &build-core-image-without-a-dependency-token
+        name: Build core image without a dependency token
+        run: |
+          image="hypermesh-plane:core-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker build -f products/hypermesh/Dockerfile.core \
+            --build-arg SOURCE_SHA="$GITHUB_SHA" --build-arg BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "$image" .
+      - name: Prepare the exact OCI candidate for qualification
+        id: archive
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+        run: |
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/plane-core-candidate.XXXXXX")
+          echo "directory=$directory" >> "$GITHUB_OUTPUT"
+          image="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          archive="oci-archive:$directory/core.oci.tar:core"
+          skopeo copy --format oci "docker-daemon:$image" "$archive"
+          skopeo copy "$archive" "docker-daemon:$image"
+      - &check-the-core-runtime-in-the-prepared-image
+        name: Check the Core runtime in the prepared image
+        run: |
+          image="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ticket_key=$(mktemp "$RUNNER_TEMP/ticket-unit.XXXXXX")
+          trap 'rm -f "$ticket_key"' EXIT
+          python3 -c 'import base64,os,sys; open(sys.argv[1],"wb").write(base64.b64encode(os.urandom(32)))' "$ticket_key"
+          chmod 444 "$ticket_key"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            -e CORE_LICENSE_SHA256="$(sha256sum products/hypermesh/LICENSE | cut -d ' ' -f 1)" \
+            -e HYPERMESH_TICKET_ED25519_PRIVATE_KEY_FILE=/run/secrets/ticket-key \
+            --mount "type=bind,src=$ticket_key,dst=/run/secrets/ticket-key,readonly" \
+            --mount "type=bind,src=$PWD/products/hypermesh/scripts/check-core-runtime.py,dst=/tmp/check-core-runtime.py,readonly" \
+            --entrypoint /app/.venv/bin/python "$image" -I /tmp/check-core-runtime.py
+      - &audit-neutral-source-and-final-image-layers
+        name: Audit neutral source and final image layers
+        run: bash scripts/check-distribution.sh --image "hypermesh-plane:core-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Record the tested Core candidate for approval
+        id: candidate
+        if: steps.archive.outputs.directory != ''
+        env:
+          CANDIDATE_DIRECTORY: ${{ steps.archive.outputs.directory }}
+        run: |
+          set -euo pipefail
+          image="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(sed -n 's/^ARG CORE_VERSION=//p' products/hypermesh/Dockerfile.core)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          archive="oci-archive:$CANDIDATE_DIRECTORY/core.oci.tar:core"
+          layers=$(docker image inspect "$image" --format '{{json .RootFS.Layers}}')
+          skopeo inspect --config "$archive" | jq -e --arg source "$GITHUB_SHA" --arg version "$version" --argjson layers "$layers" '
+            .rootfs.diff_ids == $layers and
+            .config.Labels["org.opencontainers.image.revision"] == $source and
+            .config.Labels["org.opencontainers.image.version"] == $version
+          ' >/dev/null
+          digest=$(skopeo inspect --raw "$archive" | sha256sum | cut -d ' ' -f 1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          jq -n --arg version "v$version" --arg revision "$GITHUB_SHA" --arg digest "sha256:$digest" \
+            '{version:$version,revision:$revision,digest:$digest}' > "$CANDIDATE_DIRECTORY/candidate.json"
+          printf 'Core v%s from %s: sha256:%s\n' "$version" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the on-demand Core candidate
+        if: steps.candidate.outputs.digest != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: core-candidate-${{ steps.candidate.outputs.digest }}
+          path: ${{ steps.archive.outputs.directory }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean up the on-demand candidate files
+        if: always() && steps.archive.outputs.directory != ''
+        env:
+          CANDIDATE_DIRECTORY: ${{ steps.archive.outputs.directory }}
+        run: rm -rf -- "${CANDIDATE_DIRECTORY:?}"
+      - &remove-job-owned-qualified-core-image
+        name: Remove job-owned qualified core image
+        if: always()
+        run: |
+          image="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          present=$(docker image ls --quiet --filter "reference=$image")
+          if [[ -n "$present" ]]; then docker image rm "$image"; fi
+      - &report-core-qualification-checksums
+        name: Report core qualification checksums
+        run: |
+          dir="${RUNNER_TEMP}/plane-core-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mapfile -t files < <(find "$dir" -type f | sort)
+          (( ${#files[@]} > 0 ))
+          sha256sum "${files[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-core:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    defaults:
+      run:
+        working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+    concurrency:
+      group: plane-moving-test-core
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.registry.outputs.tag }}
+      digest: ${{ steps.registry.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - *actions-checkout
+      - *astral-sh-setup-uv
+      - *install-python-for-isolated-qualification
+      - *use-runner-disk-for-qualification-temporary-files
+      - *check-self-host-compose-and-generated-authority-secrets
+      - *qualify-the-core-with-public-dependencies-and-an-empty-credential-environment
+      - *build-core-image-without-a-dependency-token
+      - *check-the-core-runtime-in-the-prepared-image
+      - *audit-neutral-source-and-final-image-layers
+      - name: Bind the exact audited core image
+        id: bind
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          base="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          candidate="hypermesh-plane:core-evidence-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "$base" "$candidate"
+          test "$(docker image inspect "$base" --format '{{.Id}}')" = "$(docker image inspect "$candidate" --format '{{.Id}}')"
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          echo "image-id=$(docker image inspect "$candidate" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+      - *remove-job-owned-qualified-core-image
+      - *report-core-qualification-checksums
+      - name: Publish and verify the exact qualified core
+        id: registry
+        env:
+          CANDIDATE: ${{ steps.bind.outputs.candidate }}
+          EXPECTED_ID: ${{ steps.bind.outputs.image-id }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^hypermesh-plane:core-evidence-[0-9]+-[0-9]+$ && "$EXPECTED_ID" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(docker image inspect "$CANDIDATE" --format '{{.Id}}')" = "$EXPECTED_ID"
+          test "$(docker image inspect "$EXPECTED_ID" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+          repo="ghcr.io/hyperme-sh/plane/core"
+          tag="$repo:ci-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXX")
+          trap 'docker image rm "$tag" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
+          docker tag "$EXPECTED_ID" "$tag"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for attempt in 1 2 3; do
+            if docker push "$tag"; then break; fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker pull "$tag"
+          test "$(docker image inspect "$tag" --format '{{.Id}}')" = "$EXPECTED_ID"
+          printf 'tag=%s\ndigest=%s\n' "${tag##*:}" "$digest" >> "$GITHUB_OUTPUT"
+          printf '%s resolved to %s\n' "$tag" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Advance and anonymously pull the moving core TEST channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ steps.registry.outputs.tag }}
+          EXPECTED_DIGEST: ${{ steps.registry.outputs.digest }}
+          EXPECTED_ID: ${{ steps.bind.outputs.image-id }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo 'Superseded qualified build retained; moving core TEST is unchanged' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          repo=ghcr.io/hyperme-sh/plane/core
+          channel="$repo:test"
+          scratch=$(mktemp -d "$RUNNER_TEMP/core-channel.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir "$scratch/publish" "$scratch/anonymous"
+          export DOCKER_CONFIG="$scratch/publish"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --prefer-index=false --tag "$channel" "$repo:$SOURCE_TAG"
+          export DOCKER_CONFIG="$scratch/anonymous"
+          # An explicit empty auth entry prevents Docker from choosing a default credential helper.
+          printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$DOCKER_CONFIG/config.json"
+          for delay in 0 2 4 8 16; do
+            sleep "$delay"
+            if [[ "$(docker buildx imagetools inspect "$channel" --format '{{.Manifest.Digest}}')" == "$EXPECTED_DIGEST" ]] &&
+              docker pull "$channel" &&
+              [[ "$(docker image inspect "$channel" --format '{{.Id}}')" == "$EXPECTED_ID" ]]; then
+              printf '%s pulled anonymously at %s\n' "$channel" "$EXPECTED_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo 'The public core TEST tag did not pull anonymously as the qualified image' >&2
+          exit 1
+      - name: Remove job-owned qualified core alias after publication
+        if: success()
+        env:
+          CANDIDATE: ${{ steps.bind.outputs.candidate }}
+        run: docker image rm "$CANDIDATE"
+
+  qualified-core:
+    needs: publish-core
+    name: Qualified core ${{ needs.publish-core.outputs.tag }} ${{ needs.publish-core.outputs.digest }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          TAG: ${{ needs.publish-core.outputs.tag }}
+          DIGEST: ${{ needs.publish-core.outputs.digest }}
+        run: '[[ "$TAG" =~ ^ci-${GITHUB_SHA}-[0-9]+-[0-9]+$ && "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]'

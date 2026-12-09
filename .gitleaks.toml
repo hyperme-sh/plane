@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Public signing fingerprint from the official Python base image"
+condition = "AND"
+paths = ['image-config\.json$']
+regexTarget = "line"
+regexes = ['GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305']

@@ -1,0 +1,311 @@
+"""Fleet API contracts for tenant, network, owner, and artifact bindings."""
+
+import secrets
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import httpx
+import jwt
+import pytest
+from fastapi import FastAPI, HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from api.core.config import settings
+from api.infrastructure.security.tenant_session_jwt import mint_tenant_session_jwt
+from hypermesh_service import fleet_benchmarks as execution
+from hypermesh_service import fleet_management as fleet
+from hypermesh_service import lab_hosts
+from hypermesh_service.cert_workload import agent_workload
+from hypermesh_service.models import HypermeshDevice, HypermeshJob, HypermeshModelRevision, HypermeshModelValidation
+from sqlalchemy import select
+from hypermesh_service.persist import SqlPersistSession
+from hypermesh_service.store import HypermeshStore
+from test_host_registration_postgres import account, headers
+
+BASE = "/api/v1/hypermesh/fleet"
+IMAGE = "ghcr.io/hyperme-sh/fleet-test-runtime:test"
+ENVIRONMENT = "sha256:" + "e" * 64
+
+
+def admin_headers(person, *, network="hyperme.sh"):
+    token = mint_tenant_session_jwt(
+        claims={"sub": person["subject"], "azp": "controlplane-frontend",
+                "realm_access": {"roles": ["network:admin"]}, "amr": ["pwd"]},
+        tenant_id=person["tenant_id"],
+    )
+    secret = settings.usable_api_key_exchange_secret()
+    claims = jwt.decode(token, secret, algorithms=["HS256"])
+    claims.update(scope_kind="network", scope_version=1, network_id=network)
+    token = jwt.encode(claims, secret, algorithm="HS256")
+    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": str(person["tenant_id"])}
+
+
+@pytest.fixture
+async def endpoint(async_engine, monkeypatch):
+    monkeypatch.setenv("HYPERMESH_NETWORK_ID", "hyperme.sh")
+    monkeypatch.setenv("HYPERMESH_RUNTIME_IMAGE_REPOSITORIES", '["ghcr.io/hyperme-sh/fleet-test-runtime"]')
+    monkeypatch.setattr(settings, "api_key_exchange_jwt_secret", secrets.token_urlsafe(32))
+    maker = async_sessionmaker(async_engine, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(lab_hosts, "get_session_maker", lambda: maker)
+
+    authorized = set()
+
+    async def current(request, tenant, subject, *, network):
+        if (tenant, subject, network) not in authorized:
+            raise HTTPException(403, "Network administration was revoked")
+
+    monkeypatch.setattr(fleet, "require_current_network_operator", current)
+    app = FastAPI()
+    app.include_router(fleet.router, prefix="/api/v1")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://plane.test") as client:
+        yield client, maker, authorized
+
+
+async def device_for(maker, person):
+    row = HypermeshDevice(
+        id=uuid4(), tenant_id=person["tenant_id"], host_org_id=person["org_id"],
+        class_id="agx-large", host_name="synthetic-" + uuid4().hex[:8], serial="fixture:" + str(uuid4()),
+        path_a={"sku": "AGX", "vendor": "NVIDIA", "module": "Orin", "intake_result": "accepted", "identity": "synthetic"},
+        path_b_state="green", loaded_instance_state="none", enrolled=True, sell_state="selling",
+        role="host", host_type="model", lab=False, created_at=datetime.now(UTC),
+        observed_environment_hash=ENVIRONMENT, certified_environment_hash=ENVIRONMENT,
+        last_path_b_at=datetime.now(UTC),
+    )
+    async with maker() as session, session.begin():
+        session.add(row)
+    return row
+
+
+async def change(client, role, auth, selector, action, *, request_id=None):
+    body = {"selector": selector, "action": action}
+    preview = await client.post(f"{BASE}/{role}/actions/preview", headers=auth, json=body)
+    assert preview.status_code == 200, preview.text
+    body.update(request_id=str(request_id or uuid4()), target_digest=preview.json()["target_digest"])
+    response = await client.put(f"{BASE}/{role}/actions", headers=auth, json=body)
+    assert response.status_code == 200, response.text
+    return response.json(), body
+
+
+def model():
+    return {
+        "revision_id": str(uuid4()), "model_id": "fixture-model", "title": "Synthetic fixture model",
+        "file_hash": "sha256:" + "a" * 64, "source_ref": "FyberLabs/synthetic@" + "b" * 40 + "/test.gguf",
+        "size_bytes": 1024, "context_tokens": 4096, "runtime": "nvidia",
+        "runtime_image": IMAGE, "classes": ["agx-large"], "bundles": ["thin-v1", "pack-v1"],
+    }
+
+
+@pytest.mark.integration
+async def test_admin_and_leaser_scope_and_idempotence(endpoint):
+    client, maker, authorized = endpoint
+    first = await account(maker)
+    other = await account(maker, tenant_id=first["tenant_id"])
+    foreign = await account(maker)
+    own, sibling, external = [await device_for(maker, person) for person in (first, other, foreign)]
+    owner_auth = headers(first, "controlplane-frontend")
+    admin = admin_headers(first)
+    authorized.add((first["tenant_id"], first["subject"], "hyperme.sh"))
+    selector = {"class_id": "agx-large"}
+    pause = {"kind": "pause", "held": True}
+    for forbidden in (sibling.id, external.id):
+        response = await client.post(f"{BASE}/leaser/actions/preview", headers=owner_auth, json={
+            "selector": {"device_ids": [str(own.id), str(forbidden)]}, "action": pause,
+        })
+        assert response.status_code == 404
+    refused = await client.post(f"{BASE}/admin/actions/preview", headers=admin_headers(first, network="another.test"),
+                                json={"selector": selector, "action": pause})
+    assert refused.status_code == 403
+    refused = await client.post(f"{BASE}/admin/actions/preview", headers=owner_auth,
+                                json={"selector": selector, "action": pause})
+    assert refused.status_code == 403
+    denied = await client.post(f"{BASE}/leaser/actions/preview", headers=owner_auth,
+                               json={"selector": selector, "action": {"kind": "benchmark", "revision_id": str(uuid4()), "bundle": "pack-v1"}})
+    assert denied.status_code == 403
+    denied = await client.post(f"{BASE}/admin/actions/preview", headers=admin,
+                               json={"selector": selector, "action": {"kind": "retire"}})
+    assert denied.status_code == 403
+    leaser, body = await change(client, "leaser", owner_auth, selector, pause)
+    assert [row["device_id"] for row in leaser["targets"]] == [str(own.id)]
+    retry = await client.put(f"{BASE}/leaser/actions", headers=owner_auth, json=body)
+    assert retry.json() == leaser
+    conflicting = await client.put(f"{BASE}/leaser/actions", headers=owner_auth,
+                                   json=body | {"action": {"kind": "pause", "held": False}})
+    assert conflicting.status_code == 409
+    for outsider in (other, foreign):
+        hidden = await client.get(f"{BASE}/leaser/actions/{leaser['request_id']}",
+                                  headers=headers(outsider, "controlplane-frontend"))
+        assert hidden.status_code == 404
+    group, _ = await change(client, "admin", admin, selector, pause)
+    assert {row["device_id"] for row in group["targets"]} == {str(own.id), str(sibling.id)}
+    view = await client.get(f"{BASE}/leaser/actions/{group['request_id']}", headers=owner_auth)
+    assert view.status_code == 200
+    assert "selector" not in view.json()["terms"]
+    assert [target["device_id"] for target in view.json()["targets"]] == [str(own.id)]
+    await change(client, "leaser", owner_auth, selector, {"kind": "pause", "held": False})
+    async with maker() as session:
+        stored = await session.get(HypermeshDevice, own.id)
+        assert not stored.admin_selling_hold and not stored.leaser_selling_hold
+        resume_jobs = await session.scalars(select(HypermeshJob).where(
+            HypermeshJob.tenant_id == first["tenant_id"], HypermeshJob.device_id == own.id,
+            HypermeshJob.kind == "sell_pause",
+        ))
+        assert any(job.status == "pending" and job.until is not None for job in resume_jobs.all())
+        assert not (await session.get(HypermeshDevice, external.id)).admin_selling_hold
+    failed, body = await change(client, "leaser", owner_auth, selector, {"kind": "pause", "held": True})
+    job_id = next(UUID(row["job_id"]) for row in failed["targets"] if row["job_id"])
+    now = datetime.now(UTC)
+    async with maker() as session, session.begin():
+        job = await session.get(HypermeshJob, job_id)
+        job.status = "failed"
+        job.completed_at = now
+        job.dispatch_skip_reason = "host-reported failure"
+    view = await client.get(f"{BASE}/leaser/actions/{failed['request_id']}", headers=owner_auth)
+    target = next(row for row in view.json()["targets"] if row["device_id"] == str(own.id))
+    assert target["state"] == "retryable"
+    assert target["reason"] == "host-reported failure"
+    authorized.clear()
+    denied = await client.get(f"{BASE}/admin/actions/{group['request_id']}", headers=admin)
+    assert denied.status_code == 403
+
+
+@pytest.mark.integration
+async def test_benchmark_honors_model_block_and_freezes_pins(endpoint, migrated_postgres):
+    client, maker, authorized = endpoint
+    first = await account(maker)
+    second = await account(maker, tenant_id=first["tenant_id"])
+    blocked, eligible = await device_for(maker, first), await device_for(maker, second)
+    validating = await device_for(maker, second)
+    authorized.add((first["tenant_id"], first["subject"], "hyperme.sh"))
+    admin, leaser = admin_headers(first), headers(first, "controlplane-frontend")
+    item = model()
+    invalid = await client.put(f"{BASE}/admin/models", headers=admin, json=item | {
+        "runtime_image": "ghcr.io/other/untrusted:test",
+    })
+    assert invalid.status_code == 422
+    forbidden = await client.put(f"{BASE}/admin/models", headers=leaser, json=item)
+    assert forbidden.status_code == 403
+    preview = await client.post(f"{BASE}/admin/models/preview", headers=admin, json=item)
+    assert preview.status_code == 200, preview.text
+    assert len(preview.json()["affected_hosts"]["agx-large"]) == 3
+    assert (await client.put(f"{BASE}/admin/models", headers=admin, json=item)).status_code == 200
+    changed = await client.put(f"{BASE}/admin/models", headers=admin,
+                               json=item | {"file_hash": "sha256:" + "c" * 64})
+    assert changed.status_code == 409
+    selector = {"class_id": "agx-large"}
+    await change(client, "leaser", leaser, selector,
+                 {"kind": "model-block", "model_id": item["model_id"], "blocked": True})
+    plan, _ = await change(client, "admin", admin, selector, {
+        "kind": "benchmark", "revision_id": item["revision_id"], "bundle": "pack-v1",
+        "interval_seconds": 3600,
+    })
+    assert all(target["state"] == "queued" for target in plan["targets"])
+    assert await execution.claim_next(blocked) is None
+    validation_now = datetime.now(UTC)
+    revision = uuid4()
+    async with maker() as session, session.begin():
+        session.add(HypermeshModelRevision(
+            id=revision, tenant_id=first["tenant_id"], owner_sub=first["subject"], request_id=uuid4(),
+            name="Synthetic private model", license="fixture", size_bytes=1024, state="sealed",
+            manifest=[], storage_account="fixture", storage_container="fixture",
+            created_at=validation_now, expires_at=validation_now + timedelta(hours=1),
+        ))
+        await session.flush()
+        session.add(HypermeshModelValidation(
+            id=uuid4(), tenant_id=first["tenant_id"], owner_sub=first["subject"], revision_id=revision,
+            request_id=uuid4(), profile_id="fixture", target={}, target_sha256="a" * 64,
+            lab_job_id=uuid4(), lab_device_id=validating.id, state="planned", created_at=validation_now,
+            expires_at=validation_now + timedelta(hours=1),
+        ))
+    assert await execution.claim_next(validating) is None
+    job = await execution.claim_next(eligible)
+    assert job.file_hash == item["file_hash"] and job.lab_binding["model_revision"] == item["revision_id"]
+    assert (await execution.claim_next(eligible)).id == job.id
+    store = HypermeshStore(SqlPersistSession.from_url(migrated_postgres))
+    assert eligible.id in store._persist.reserved_lab_devices(first["tenant_id"])
+    host = store.devices_for(first["tenant_id"])[eligible.id]
+    workload = agent_workload(store, host, job)
+    assert workload.file_hash == item["file_hash"] and workload.certification_context_tokens == 4096
+    assert workload.image_ref == IMAGE and workload.suite_id == "pack-v1"
+    assert fleet.benchmark_state(job, job.until)[0] == "retryable"
+    assert await execution.dispatchable(host, job)
+    history = await client.get(f"{BASE}/admin/actions/{plan['request_id']}/runs", headers=admin)
+    assert history.json()[0]["artifact"]["model_revision"] == item["revision_id"]
+    hidden = await client.get(f"{BASE}/leaser/actions/{plan['request_id']}/runs", headers=leaser)
+    assert hidden.status_code == 200 and hidden.json() == []
+    now = datetime.now(UTC)
+    from hypermesh_service.leases import apply_job_result
+    from hypermesh_service.scorecard import record_scorecard
+
+    record_scorecard(store, first["tenant_id"], host, catalog_id=item["model_id"], image_hash=item["file_hash"],
+                     runtime="nvidia", prompt_pack="pack-v1", sample_ms=1000, decode_tok_s=23,
+                     sustained=True, thermal_c=None, image_ref=IMAGE, environment_hash=ENVIRONMENT,
+                     certification_job_id=job.id)
+    result = await apply_job_result(store, first["tenant_id"], job, passed=True,
+                                    image_hash=item["file_hash"], environment_hash=ENVIRONMENT)
+    assert result.status.value == "passed"
+    assert result.certification_evidence["decode_tok_s"] == 23
+    assert store.devices_for(first["tenant_id"])[eligible.id].last_path_b_at == host.last_path_b_at
+    assert await execution.claim_next(eligible, now=now + timedelta(seconds=1)) is None
+    second_owner = headers(second, "controlplane-frontend")
+    targeted = {"device_ids": [str(eligible.id)]}
+    await change(client, "leaser", second_owner, targeted,
+                 {"kind": "model-block", "model_id": item["model_id"], "blocked": True})
+    assert await execution.claim_next(eligible, now=now + timedelta(hours=1, seconds=2)) is None
+    status = await client.get(f"{BASE}/admin/actions/{plan['request_id']}", headers=admin)
+    current = next(row for row in status.json()["targets"] if row["device_id"] == str(eligible.id))
+    assert current["state"] == "queued" and current["reason"] == "model-blocked-by-leaser"
+    assert current["measurement"]["decode_tok_s"] == 23
+    await change(client, "leaser", second_owner, targeted,
+                 {"kind": "model-block", "model_id": item["model_id"], "blocked": False})
+    follow_up = await execution.claim_next(eligible, now=now + timedelta(hours=2, seconds=3))
+    assert follow_up is not None and follow_up.id != job.id
+    cancelled = await client.put(f"{BASE}/admin/actions/{plan['request_id']}/cancel", headers=admin)
+    assert cancelled.status_code == 200
+
+
+@pytest.mark.integration
+async def test_leaser_software_and_retirement_use_owned_target(endpoint, monkeypatch, migrated_postgres):
+    client, maker, _ = endpoint
+    first = await account(maker)
+    second = await account(maker, tenant_id=first["tenant_id"])
+    own, other = await device_for(maker, first), await device_for(maker, second)
+    auth = headers(first, "controlplane-frontend")
+    selector = {"class_id": "agx-large"}
+    await change(client, "leaser", auth, selector, {"kind": "pause", "held": True})
+    software, _ = await change(client, "leaser", auth, selector, {"kind": "software", "command": {
+        "action": "update", "expected_sha256": "a" * 64, "target_sha256": "b" * 64,
+        "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+    }})
+    assert len(software["targets"]) == 1 and software["targets"][0]["state"] == "queued"
+    from hypermesh_service import deenroll
+    from hypermesh_service.interfaces.api import routes
+    from hypermesh_service.models import HypermeshSoftwareCommand
+
+    async with maker() as session:
+        command = await session.get(HypermeshSoftwareCommand, UUID(software["targets"][0]["job_id"]))
+        assert command.device_id == own.id and command.status == "pending"
+    store = HypermeshStore(SqlPersistSession.from_url(migrated_postgres))
+    monkeypatch.setattr(routes, "_store", lambda request: store)
+    monkeypatch.setattr(routes, "_payment", lambda request: None)
+    calls = []
+
+    async def retire(_store, tenant, device_id, *, payment, actor, reason):
+        calls.append((tenant, device_id, actor, reason))
+        async with maker() as session, session.begin():
+            row = await session.get(HypermeshDevice, device_id)
+            row.archived_at, row.enrolled = datetime.now(UTC), False
+
+    monkeypatch.setattr(deenroll, "deenroll_device", retire)
+    retired, body = await change(client, "leaser", auth, selector, {"kind": "retire"})
+    assert retired["targets"][0]["state"] == "completed"
+    retry = await client.put(f"{BASE}/leaser/actions", headers=auth, json=body)
+    assert retry.status_code == 200
+    assert calls == [(first["tenant_id"], own.id, f"session:{first['subject']}", "fleet_retirement")]
+    async with maker() as session:
+        assert (await session.get(HypermeshDevice, other.id)).enrolled
+
+
+def test_selector_requires_a_single_bounded_scope():
+    for fields in ({}, {"class_id": "agx-large", "device_ids": [uuid4()]}, {"device_ids": [UUID(int=1)] * 2}):
+        with pytest.raises(ValueError):
+            fleet.Selector.model_validate(fields)

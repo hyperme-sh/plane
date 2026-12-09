@@ -1,0 +1,22 @@
+name: Version authority
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version-policy:
+    defaults:
+      run:
+        working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: source-${{ github.run_id }}-${{ github.run_attempt }}
+      - run: python3 scripts/check-version-policy.py
+      - run: python3 -m unittest discover -s scripts -p test_rollout_version_policy.py

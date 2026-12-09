@@ -1,0 +1,57 @@
+{
+  "events": {
+    "hypermesh.cert.path_b.failed.v1": {
+      "method": "to_event_payload",
+      "model": "CertJobEventV1",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    },
+    "hypermesh.cert.path_b.passed.v1": {
+      "method": "to_event_payload",
+      "model": "CertJobEventV1",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    },
+    "hypermesh.device.deenrolled.v1": {
+      "method": "to_deenrolled_payload",
+      "model": "Device",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    },
+    "hypermesh.device.enrolled.v1": {
+      "method": "to_enrolled_payload",
+      "model": "Device",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    },
+    "hypermesh.instance.check.failed.v1": {
+      "method": "to_event_payload",
+      "model": "CertJobEventV1",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    },
+    "hypermesh.lease.ended.v1": {
+      "method": "to_event_payload",
+      "model": "Lease",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    },
+    "hypermesh.lease.failed.v1": {
+      "method": "to_event_payload",
+      "model": "Lease",
+      "module": "hypermesh_service.domain.models",
+      "optional_properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "owner": "hypermesh"
+    },
+    "hypermesh.lease.started.v1": {
+      "method": "to_event_payload",
+      "model": "Lease",
+      "module": "hypermesh_service.domain.models",
+      "owner": "hypermesh"
+    }
+  }
+}

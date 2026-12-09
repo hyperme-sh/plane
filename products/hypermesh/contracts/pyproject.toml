@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "host-binding-store"
+version = "0.1.0"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+description = "Hypermesh-owned host identity binding contract"
+dependencies = ["sqlalchemy[asyncio]>=2.0.43"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/host_binding_store"]
+
+[dependency-groups]
+dev = ["pytest>=9.0.3", "pytest-asyncio>=1.2.0", "asyncpg>=0.30.0", "psycopg[binary]>=3.3.3"]
+
+[tool.hatch.build.targets.sdist]
+include = ["LICENSE", "NOTICE", "/src", "/tests", "/scripts", "/pyproject.toml", "/uv.lock", "/README.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

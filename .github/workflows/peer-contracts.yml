@@ -1,0 +1,28 @@
+name: Peer inventory contracts
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  peer-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+      - name: Build locked dependency wheels
+        run: python3 scripts/refresh_dependency_fixtures.py
+      - name: Peer storage unit and isolated PostgreSQL contracts
+        run: >-
+          bash scripts/with-fixture-postgres.sh
+          uv run --isolated --no-project --with pytest==9.2.0
+          --with cryptography==50.0.2 --with httpx==0.28.1 --with sqlalchemy==2.1.8 --with 'psycopg[binary]==3.3.8'
+          --with ./tests_artifacts/dependencies/controlplane_events-0.1.2-py3-none-any.whl
+          python -m pytest -q tests_tools/test_peer_inventory.py tests_tools/test_peer_inventory_postgres.py tests_tools/test_peer_runtime.py

@@ -1,0 +1,48 @@
+# Opt-in profile. Use a reviewed API image digest, an Azure VM with the dedicated
+# inspection identity, and an externally constrained worker network (see docs).
+x-worker: &worker
+  image: ${HYPERMESH_MODEL_WORKER_IMAGE:?Set the reviewed image@sha256 digest}
+  entrypoint: [/app/.venv/bin/python, -m, hypermesh_service.private_models.worker]
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  mem_limit: 512m
+  cpus: 1
+  tmpfs: [/tmp:size=16m,noexec,nosuid,nodev]
+  restart: on-failure:5
+  networks: [model-workers]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+x-environment: &environment
+  AZURE_CLIENT_ID: ${HYPERMESH_MODEL_INSPECTION_CLIENT_ID:?Dedicated read-only identity required}
+  HYPERMESH_MODEL_STORAGE_ACCOUNT: ${HYPERMESH_MODEL_STORAGE_ACCOUNT:?Storage account required}
+  HYPERMESH_MODEL_QUARANTINE_CONTAINER: quarantine
+  HYPERMESH_MODEL_WORKER_API_URL: ${HYPERMESH_MODEL_WORKER_API_URL:?HTTPS internal model API required}
+services:
+  scan-ingress:
+    <<: *worker
+    command: [scan]
+    environment:
+      <<: *environment
+      HYPERMESH_MODEL_SCAN_TOKEN_FILE: /run/secrets/scan-token
+    secrets: [scan-token]
+  static-inspection:
+    <<: *worker
+    command: [inspection]
+    environment:
+      <<: *environment
+      HYPERMESH_MODEL_INSPECTION_TOKEN_FILE: /run/secrets/inspection-token
+      HYPERMESH_MODEL_INSPECTION_TENANTS: ${HYPERMESH_MODEL_INSPECTION_TENANTS:?Explicit tenant allowlist required}
+    secrets: [inspection-token]
+secrets:
+  scan-token:
+    file: ${HYPERMESH_MODEL_SCAN_TOKEN_FILE:?Scan credential file required}
+  inspection-token:
+    file: ${HYPERMESH_MODEL_INSPECTION_TOKEN_FILE:?Inspection credential file required}
+networks:
+  model-workers:
+    external: true
+    name: ${HYPERMESH_MODEL_WORKER_NETWORK:?Constrained worker network required}
