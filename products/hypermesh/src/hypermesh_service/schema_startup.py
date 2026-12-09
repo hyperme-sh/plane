@@ -62,6 +62,7 @@ def _ready(connection, digest: str) -> bool:
         _fleet_management_schema(connection)
         _gateway_control_schema(connection)
         _squad_forum_schema(connection)
+        _squad_p384_schema(connection)
         _quota_grant_schema(connection)
         _admission_runtime_tag_schema(connection)
         _runtime_image_ref_schema(connection)
@@ -604,6 +605,23 @@ def _tunnel_revoke_audit_schema(connection):
         ), {"digest": digest})
     elif found != digest:
         raise ValueError("Plane tunnel revoke audit migration identity differs")
+
+
+def _squad_p384_schema(connection):
+    from hypermesh_service.owner_version import bundle_path
+
+    ddl = bundle_path().with_name("0049.sql").read_text()
+    digest = hashlib.sha256(ddl.encode()).hexdigest()
+    found = connection.scalar(text(
+        "SELECT sha256 FROM plane_feature_schema WHERE name='squad_p384'"
+    ))
+    if found is None:
+        connection.exec_driver_sql(ddl)
+        connection.execute(text(
+            "INSERT INTO plane_feature_schema VALUES ('squad_p384', :digest)"
+        ), {"digest": digest})
+    elif found != digest:
+        raise ValueError("Plane Squad P-384 migration identity differs")
 
 
 if __name__ == '__main__':

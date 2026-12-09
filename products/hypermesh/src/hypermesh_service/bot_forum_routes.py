@@ -28,7 +28,7 @@ class Scope(BaseModel):
 
 class LocalTask(Scope):
     kind: Literal['local']
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     workspace: str = Field(min_length=2, max_length=4096)
     submission_base64: str = Field(min_length=1, max_length=64000)
     worker_grant: bot_worker_grants.Grant | None = None
@@ -36,7 +36,7 @@ class LocalTask(Scope):
 
 class RemoteTask(Scope):
     kind: Literal['remote-agent']
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     request_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
@@ -53,10 +53,10 @@ class ArtifactPublication(BaseModel):
     assignment_id: UUID
     session_id: UUID
     delivery_id: UUID
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     artifact_kind: Literal['brief', 'workbook', 'preview']
     digest: str = Field(pattern=r'^[a-f0-9]{64}$')
-    signature: str = Field(pattern=r'^[A-Za-z0-9_-]{86}$')
+    signature: str = Field(pattern=r'^[A-Za-z0-9_-]{128}$')
 
 
 @router.post('/{bot_id}/forum/tasks')
@@ -210,7 +210,7 @@ class ContainerBinding(BaseModel):
     version: Literal[1]
     forum_id: str = Field(min_length=1, max_length=256, pattern=r'^[!-~]+$')
     delegation_id: str = DELEGATION_ID
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     device_id: UUID | None = None
 
 

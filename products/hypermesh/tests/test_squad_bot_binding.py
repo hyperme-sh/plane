@@ -4,7 +4,7 @@ import unittest
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
-from cryptography.hazmat.primitives.asymmetric.ec import ECDSA, SECP256R1, generate_private_key
+from cryptography.hazmat.primitives.asymmetric.ec import ECDSA, SECP384R1, generate_private_key
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from fastapi import HTTPException
@@ -14,17 +14,17 @@ from hypermesh_service.squad_sociacl import bot_binding_signing_bytes, verify_se
 
 
 def _sea_keypair():
-    priv = generate_private_key(SECP256R1())
+    priv = generate_private_key(SECP384R1())
     nums = priv.public_key().public_numbers()
-    x = base64.urlsafe_b64encode(nums.x.to_bytes(32, 'big')).decode().rstrip('=')
-    y = base64.urlsafe_b64encode(nums.y.to_bytes(32, 'big')).decode().rstrip('=')
+    x = base64.urlsafe_b64encode(nums.x.to_bytes(48, 'big')).decode().rstrip('=')
+    y = base64.urlsafe_b64encode(nums.y.to_bytes(48, 'big')).decode().rstrip('=')
     return priv, f'{x}.{y}'
 
 
 def _sign(priv, message: bytes) -> str:
-    sig = priv.sign(message, ECDSA(hashes.SHA256()))
+    sig = priv.sign(message, ECDSA(hashes.SHA384()))
     r, s = decode_dss_signature(sig)
-    return base64.urlsafe_b64encode(r.to_bytes(32, 'big') + s.to_bytes(32, 'big')).decode().rstrip('=')
+    return base64.urlsafe_b64encode(r.to_bytes(48, 'big') + s.to_bytes(48, 'big')).decode().rstrip('=')
 
 
 class BotBindingTests(unittest.IsolatedAsyncioTestCase):
@@ -36,14 +36,14 @@ class BotBindingTests(unittest.IsolatedAsyncioTestCase):
             tenant_id='00000000-0000-0000-0000-000000000001',
             forum_id='forum-a', bot_id='00000000-0000-0000-0000-000000000002',
             owner_sea_pubkey=owner_pub,
-            agent_pubkey='A' * 43 + '.' + 'B' * 43,
+            agent_pubkey='A' * 64 + '.' + 'B' * 64,
             issued_at=issued_at,
         )
         other_bytes = bot_binding_signing_bytes(
             tenant_id='00000000-0000-0000-0000-000000000001',
             forum_id='forum-a', bot_id='00000000-0000-0000-0000-000000000002',
             owner_sea_pubkey=other_pub,
-            agent_pubkey='A' * 43 + '.' + 'B' * 43,
+            agent_pubkey='A' * 64 + '.' + 'B' * 64,
             issued_at=issued_at,
         )
         self.assertNotEqual(owner_bytes, other_bytes)
@@ -68,13 +68,13 @@ class BotBindingTests(unittest.IsolatedAsyncioTestCase):
                     owner_id='00000000-0000-0000-0000-000000000010',
                     owner_sea=owner_pub,
                     forum_id='forum-a', bot_id='00000000-0000-0000-0000-000000000002',
-                    agent_pubkey='C' * 43 + '.' + 'D' * 43,
+                    agent_pubkey='C' * 64 + '.' + 'D' * 64,
                     issued_at=100,
                     signature=_sign(owner_priv, bot_binding_signing_bytes(
                         tenant_id='00000000-0000-0000-0000-000000000001',
                         forum_id='forum-a', bot_id='00000000-0000-0000-0000-000000000002',
                         owner_sea_pubkey=owner_pub,
-                        agent_pubkey='C' * 43 + '.' + 'D' * 43,
+                        agent_pubkey='C' * 64 + '.' + 'D' * 64,
                         issued_at=100,
                     )),
                 )
@@ -86,7 +86,7 @@ class BotBindingTests(unittest.IsolatedAsyncioTestCase):
         tenant_id = '00000000-0000-0000-0000-000000000001'
         bot_id = '00000000-0000-0000-0000-000000000002'
         scope = dict(tenant_id=tenant_id, forum_id='forum-a', bot_id=bot_id,
-                     agent_pubkey='C' * 43 + '.' + 'D' * 43, issued_at=100)
+                     agent_pubkey='C' * 64 + '.' + 'D' * 64, issued_at=100)
         signature = _sign(private_key, bot_binding_signing_bytes(**scope, owner_sea_pubkey=owner_sea))
         link = {
             'owner_id': owner_id, 'sea_pubkey': owner_sea, 'revoked_at': None,

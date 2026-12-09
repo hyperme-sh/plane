@@ -55,7 +55,7 @@ class MachineRouteTests(IsolatedAsyncioTestCase):
             'forum': 'fixture-forum',
         }
         body = forums.ContainerBinding(version=1, forum_id=approved['forum'], delegation_id='a' * 64,
-            principal='A' * 43 + '.' + 'B' * 43, device_id=self.fixture.device)
+            principal='A' * 64 + '.' + 'B' * 64, device_id=self.fixture.device)
         host = AsyncMock()
 
         async def change(tenant, bot, transition, *, authorize):
@@ -89,7 +89,7 @@ class MachineRouteTests(IsolatedAsyncioTestCase):
         approved = {'tenant': self.fixture.auth['tenant_id'], 'owner': self.fixture.auth['owner_id'],
                     'forum': 'fixture-forum'}
         body = forums.ContainerBinding(version=1, forum_id=approved['forum'], delegation_id='a' * 64,
-                                       principal='A' * 43 + '.' + 'B' * 43)
+                                       principal='A' * 64 + '.' + 'B' * 64)
         current_state = None
 
         async def change(tenant, bot, transition, *, authorize):

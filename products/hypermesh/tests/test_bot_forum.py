@@ -271,10 +271,10 @@ class ForumRouteTests(unittest.IsolatedAsyncioTestCase):
         bot_id = UUID(state['bot_id'])
         scope = dict(version=1, forum_id='forum-fixture', delegation_id='a' * 64,
                      source_task_id=uid(), assignment_id=fixture.assignment, session_id=fixture.session)
-        first = routes.RemoteTask(**scope, principal='A' * 43 + '.' + 'B' * 43,
+        first = routes.RemoteTask(**scope, principal='A' * 64 + '.' + 'B' * 64,
                                   kind='remote-agent', request_sha256='b' * 64)
         scope = {**scope, 'source_task_id': uid(), 'delegation_id': 'c' * 64}
-        second = routes.RemoteTask(**scope, principal='C' * 43 + '.' + 'D' * 43,
+        second = routes.RemoteTask(**scope, principal='C' * 64 + '.' + 'D' * 64,
                                    kind='remote-agent', request_sha256='d' * 64)
 
         async def change(tenant, bot, transition, *, authorize, forum_intent=None):
@@ -345,7 +345,7 @@ class WorkerGrantFixture:
         self.request = dict(
             forum_id=self.project, source_task_id=self.source_task_id, delegation_id='d' * 64,
             assignment_id=fixture.assignment, session_id=fixture.session,
-            principal='a' * 43 + '.' + 'b' * 43, kind='local', workspace='/fixture',
+            principal='a' * 64 + '.' + 'b' * 64, kind='local', workspace='/fixture',
             submission_base64=base64.b64encode(json.dumps(body).encode()).decode(),
             worker_grant=self.scope,
         )

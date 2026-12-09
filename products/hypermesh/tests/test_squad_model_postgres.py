@@ -17,8 +17,8 @@ from test_host_registration_postgres import account, plane
 
 pytestmark = pytest.mark.integration
 
-_OWNER_SEA = 'A' * 43 + '.' + 'B' * 43
-_AGENT_SEA = 'C' * 43 + '.' + 'D' * 43
+_OWNER_SEA = 'A' * 64 + '.' + 'B' * 64
+_AGENT_SEA = 'C' * 64 + '.' + 'D' * 64
 _FORUM = 'squad-forum-contract'
 _DELEGATION_ID = 'a' * 64
 
@@ -29,7 +29,7 @@ async def _install_squad_schema(session, raw_connection) -> None:
     )
     if present is None:
         await raw_connection.driver_connection.execute(
-            bundle_path().with_name('0038.sql').read_text(),
+            bundle_path().with_name('0038.sql').read_text() + '\n' + bundle_path().with_name('0049.sql').read_text(),
         )
 
 
