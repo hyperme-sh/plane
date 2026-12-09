@@ -4,14 +4,19 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /usr/local/bin/uv
 WORKDIR /app
 RUN apk add --no-cache git ca-certificates
 COPY pyproject.toml uv.lock .python-version LICENSE NOTICE ./
-COPY scripts/dependency-command.py scripts/dependency-command.py
 COPY products/hypermesh/pyproject.toml products/hypermesh/pyproject.toml
 COPY products/hypermesh/LICENSE products/hypermesh/NOTICE products/hypermesh/
 COPY products/hypermesh/src products/hypermesh/src
 COPY products/hypermesh/contracts/pyproject.toml products/hypermesh/contracts/pyproject.toml
 COPY products/hypermesh/contracts/LICENSE products/hypermesh/contracts/NOTICE products/hypermesh/contracts/
 COPY products/hypermesh/contracts/src products/hypermesh/contracts/src
-RUN UV_HTTP_TIMEOUT=120 uv sync --frozen --no-dev --no-editable --package hypermesh-service
+COPY scripts/public-dependency-wheels.py /tmp/public-dependency-wheels.py
+RUN uv export --frozen --no-dev --package hypermesh-service --no-emit-workspace --output-file /tmp/requirements.txt \
+ && python /tmp/public-dependency-wheels.py /tmp/requirements.txt /tmp/public-dependencies /usr/local/bin/uv \
+ && uv venv .venv \
+ && UV_HTTP_TIMEOUT=120 uv pip sync --no-build --require-hashes --python .venv/bin/python /tmp/public-dependencies/requirements.txt \
+ && uv build --all-packages --out-dir /tmp/owner-dist \
+ && uv pip install --no-build --no-deps --python .venv/bin/python /tmp/owner-dist/*.whl
 RUN rm -rf /app/.venv/share/jupyter
 RUN --network=none .venv/bin/python -c "import hypermesh_service.app"
 COPY products/hypermesh/scripts/check-runtime-licenses.py /tmp/check-runtime-licenses.py
