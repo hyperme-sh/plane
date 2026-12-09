@@ -1,4 +1,5 @@
 import unittest
+from collections import deque
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -9,6 +10,19 @@ from hypermesh_service import bot_forum_routes as routes, bot_routes
 from hypermesh_service.squad_sociacl import lp_encode
 from test_bot_machine import MachineOperationTests, uid
 from test_squad_bot_binding import _sea_keypair, _sign
+
+
+class PublicationCapacityTests(unittest.TestCase):
+    def test_worker_budget_expires_at_the_window_boundary(self):
+        with patch.object(routes, '_publication_attempts', deque()), \
+             patch.object(routes, '_PUBLICATIONS_PER_SECOND', 1), \
+             patch.object(routes.time, 'monotonic', side_effect=[10, 10.5, 11]):
+            routes.reserve_publication_verification()
+            with self.assertRaises(HTTPException) as error:
+                routes.reserve_publication_verification()
+            self.assertEqual(error.exception.status_code, 429)
+            self.assertEqual(error.exception.headers['Retry-After'], '1')
+            routes.reserve_publication_verification()
 
 
 class ForumIntentTests(unittest.TestCase):

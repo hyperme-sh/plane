@@ -1,5 +1,6 @@
 """Forum intent ingress with Squad account link, ACL delegation and bot bindings."""
 import time
+from collections import deque
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -150,6 +151,20 @@ def _forum_principal(state, task_id, scope):
     return None
 
 
+# Per worker. A single bounded window also covers requests with unknown principals.
+_publication_attempts: deque[float] = deque()
+_PUBLICATIONS_PER_SECOND = 64
+
+
+def reserve_publication_verification():
+    now = time.monotonic()
+    while _publication_attempts and _publication_attempts[0] <= now - 1:
+        _publication_attempts.popleft()
+    if len(_publication_attempts) >= _PUBLICATIONS_PER_SECOND:
+        raise HTTPException(429, 'Publication verifier busy', headers={'Retry-After': '1'})
+    _publication_attempts.append(now)
+
+
 @router.post('/{bot_id}/forum/publications', openapi_extra={'security': []})
 async def publish_artifact(bot_id: UUID, body: ArtifactPublication, request: Request, response: Response):
     from hypermesh_service import bot_routes as bots
@@ -158,6 +173,7 @@ async def publish_artifact(bot_id: UUID, body: ArtifactPublication, request: Req
     tenant = bots.tenant(request)
     bot = str(bot_id)
     publication = body.model_dump(mode='json', exclude={'version', 'signature'})
+    reserve_publication_verification()
     signed = publication_signing_bytes(tenant_id=tenant, bot_id=bot, **publication)
     if not verify_sea_signature(body.principal, body.signature, signed):
         raise HTTPException(403, 'Artifact publication signature differs')
