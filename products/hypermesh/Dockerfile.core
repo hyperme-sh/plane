@@ -12,7 +12,7 @@ COPY products/hypermesh/contracts/LICENSE products/hypermesh/contracts/NOTICE pr
 COPY products/hypermesh/contracts/src products/hypermesh/contracts/src
 COPY scripts/public-dependency-wheels.py /tmp/public-dependency-wheels.py
 RUN uv export --frozen --no-dev --package hypermesh-service --no-emit-workspace --output-file /tmp/requirements.txt \
- && python /tmp/public-dependency-wheels.py /tmp/requirements.txt /tmp/public-dependencies /usr/local/bin/uv \
+ && python /tmp/public-dependency-wheels.py /tmp/requirements.txt /tmp/public-dependencies \
  && uv venv .venv \
  && UV_HTTP_TIMEOUT=120 uv pip sync --no-build --require-hashes --python .venv/bin/python /tmp/public-dependencies/requirements.txt \
  && uv build --all-packages --out-dir /tmp/owner-dist \

@@ -11,13 +11,14 @@ spec.loader.exec_module(module)
 
 @pytest.mark.parametrize('source', [
     'owner @ git+https://github.com/hyperme-sh/owner.git@main',
+    '-owner @ git+https://github.com/hyperme-sh/owner.git@' + 'a'*40,
     'owner @ git+https://github.com/unreviewed/owner.git@' + 'a'*40,
     'owner @ git+https://token@github.com/hyperme-sh/owner.git@' + 'a'*40,
 ])
 def test_unpinned_or_foreign_sources_fail_before_fetch(tmp_path, monkeypatch, source):
     requirements = tmp_path / 'requirements.txt'; requirements.write_text(source + '\n')
     monkeypatch.setattr(subprocess, 'run', lambda *a, **k: pytest.fail('Unexpected fetch'))
-    with pytest.raises(ValueError): module.prepare(requirements, tmp_path / 'build', 'uv')
+    with pytest.raises(ValueError): module.prepare(requirements, tmp_path / 'build')
 
 
 def test_wrong_fetched_revision_never_builds(tmp_path, monkeypatch):
@@ -26,7 +27,7 @@ def test_wrong_fetched_revision_never_builds(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(subprocess, 'run', lambda command, **kw: calls.append(command))
     monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: 'b'*40 + '\n')
-    with pytest.raises(ValueError): module.prepare(requirements, tmp_path / 'build', 'uv')
+    with pytest.raises(ValueError): module.prepare(requirements, tmp_path / 'build')
     assert len(calls) == 2 and all(command[0] == 'git' for command in calls)
 
 
@@ -43,7 +44,7 @@ def test_preserves_registry_hashes_and_binds_built_wheel_bytes(tmp_path, monkeyp
                 wheel.writestr('owner-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\nName: owner\nVersion: 1.0\n')
     monkeypatch.setattr(subprocess, 'run', run)
     monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: 'a'*40+'\n')
-    result = module.prepare(requirements, tmp_path / 'build', 'uv').read_text()
+    result = module.prepare(requirements, tmp_path / 'build').read_text()
     wheel = next((tmp_path/'build/owner-dist').glob('*.whl'))
     assert result.startswith(registry)
     assert f'{wheel.as_uri()} --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}' in result

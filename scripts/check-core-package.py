@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='plane-public-core-', dir=os.environ.get
     assert 'controlplane-billing' not in requirements.read_text()
     run(uv, 'venv', '--python', python, scratch / 'venv')
     target = scratch / 'venv/bin/python'
-    run(python, root / 'scripts/public-dependency-wheels.py', requirements, scratch / 'public-dependencies', uv)
+    run(python, root / 'scripts/public-dependency-wheels.py', requirements, scratch / 'public-dependencies')
     run(uv, 'pip', 'sync', '--require-hashes', '--python', target, scratch / 'public-dependencies/requirements.txt')
     dist = scratch / 'dist'
     run(uv, 'build', '--all-packages', '--out-dir', dist)
