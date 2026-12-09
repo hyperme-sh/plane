@@ -7,6 +7,7 @@ import sys
 from fastapi.testclient import TestClient
 from hypermesh_service.app import create_app
 
+assert (os.getuid(), os.getgid()) == (65532, 65532)
 assert util.find_spec('controlplane_billing') is None
 for name in ('hypermesh-service', 'host-binding-store'):
     dist = metadata.distribution(name)

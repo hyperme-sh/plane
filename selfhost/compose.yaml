@@ -34,6 +34,8 @@ services:
       context: ..
       dockerfile: products/hypermesh/Dockerfile.core
     entrypoint: [/app/.venv/bin/python, /bootstrap.py]
+    # Bootstrap assigns the mounted state directory to the Plane service user.
+    user: "0:0"
     environment:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/hypermesh
       RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?Run configure.py first}

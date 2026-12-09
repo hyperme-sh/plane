@@ -44,5 +44,6 @@ LABEL org.opencontainers.image.source="https://github.com/hyperme-sh/plane" \
       org.opencontainers.image.revision="${SOURCE_SHA}" \
       io.hypermesh.plane.halo-vulkan-test-fixture="1"
 ENV HYPERMESH_SOURCE_SHA=${SOURCE_SHA} HYPERMESH_REVISION=${SOURCE_SHA} GIT_SHA=${SOURCE_SHA} BUILT_AT=${BUILT_AT}
+USER 65532:65532
 ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["/app/.venv/bin/python", "-m", "hypermesh_service.main"]

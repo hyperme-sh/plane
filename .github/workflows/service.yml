@@ -140,7 +140,7 @@ jobs:
             --build-arg BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -f products/hypermesh/Dockerfile -t hypermesh-plane:ci-${{ github.run_id }}-${{ github.run_attempt }} .
           docker run --rm --entrypoint /app/.venv/bin/python hypermesh-plane:ci-${{ github.run_id }}-${{ github.run_attempt }} \
-            -c 'from hypermesh_service.owner_version import expected_versions,expected_digest; assert expected_versions(expected_digest()); from hypermesh_service.app import create_app; assert "/api/v1/hypermesh/host-registrations" in create_app(enable_db_middleware=False).openapi()["paths"]'
+            -c 'import os; assert (os.getuid(), os.getgid()) == (65532, 65532); from hypermesh_service.owner_version import expected_versions,expected_digest; assert expected_versions(expected_digest()); from hypermesh_service.app import create_app; assert "/api/v1/hypermesh/host-registrations" in create_app(enable_db_middleware=False).openapi()["paths"]'
 
       - &check-recipient-library-replacement-without-network-or-service-startup
         name: Check recipient library replacement without network or service startup

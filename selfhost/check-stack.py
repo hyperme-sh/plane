@@ -94,6 +94,8 @@ def check_config_contract():
         assert 'CONTRACT_AUTHORITY_DB' not in authority['environment']
         assert migration['entrypoint'] == ['/app/.venv/bin/hypermesh-contract-authority-migrate']
         assert migration['depends_on']['bootstrap']['condition'] == 'service_completed_successfully'
+        assert services['bootstrap']['user'] == '0:0'
+        assert services['plane']['user'] == '10001:10001'
         assert authority['depends_on']['authority-migrate']['condition'] == 'service_completed_successfully'
 
         passwords = set()
