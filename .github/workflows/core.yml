@@ -8,6 +8,9 @@ permissions:
   contents: read
 jobs:
   public-core:
+    outputs:
+      version: ${{ steps.candidate.outputs.version }}
+      digest: ${{ steps.candidate.outputs.digest }}
     if: github.event_name != 'push'
     defaults:
       run:
@@ -91,7 +94,7 @@ jobs:
             .config.Labels["org.opencontainers.image.version"] == $version
           ' >/dev/null
           digest=$(skopeo inspect --raw "$archive" | sha256sum | cut -d ' ' -f 1)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'version=v%s\ndigest=%s\n' "$version" "$digest" >> "$GITHUB_OUTPUT"
           jq -n --arg version "v$version" --arg revision "$GITHUB_SHA" --arg digest "sha256:$digest" \
             '{version:$version,revision:$revision,digest:$digest}' > "$CANDIDATE_DIRECTORY/candidate.json"
           printf 'Core v%s from %s: sha256:%s\n' "$version" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
@@ -123,6 +126,17 @@ jobs:
           mapfile -t files < <(find "$dir" -type f | sort)
           (( ${#files[@]} > 0 ))
           sha256sum "${files[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+  qualified-archive:
+    needs: public-core
+    if: github.event_name == 'workflow_dispatch' && needs.public-core.outputs.digest != ''
+    name: Qualified core archive ${{ needs.public-core.outputs.version }} sha256:${{ needs.public-core.outputs.digest }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          DIGEST: ${{ needs.public-core.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]'
 
   publish-core:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

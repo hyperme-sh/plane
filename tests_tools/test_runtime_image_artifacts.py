@@ -191,39 +191,35 @@ def test_stable_core_reuses_the_authorized_release_and_its_qualified_tag():
     assert set(workflow['on']) == {'workflow_dispatch'}
     job = workflow['jobs']['publish']
     assert job['if'] == "github.ref == 'refs/heads/main'"
-    core_candidate, hosted_release, core_release = job['steps']
-    assert job['needs'] == 'qualify-hosted'
-    qualify = workflow['jobs']['qualify-hosted']
+    assert set(workflow['on']['workflow_dispatch']['inputs']) == {'version'}
+    hosted_release, core_release = job['steps']
+    assert job['needs'] == 'qualify'
+    qualify = workflow['jobs']['qualify']
     assert qualify['permissions']['packages'] == 'read'
-    assert 'actions/workflows/core.yml/runs' in core_candidate['run']
-    assert '-f branch=main -f event=push -f status=success -f head_sha="$revision"' in core_candidate['run']
-    assert 'git/ref/tags/$source_tag' in core_candidate['run']
-    assert 'source_tag="core/$VERSION_TAG"' in core_candidate['run']
+    checkout, resolver, hosted = qualify['steps']
+    assert checkout['with']['persist-credentials'] == 'false'
+    assert resolver['env']['SOURCE_TAG'] == '${{ inputs.version }}'
+    assert 'scripts/qualified-core-tag.py "$SOURCE_TAG" >> "$GITHUB_OUTPUT"' in resolver['run']
+    assert hosted_release['if'] == hosted['if'] == "${{ !startsWith(inputs.version, 'core/') }}"
     admission = yaml.load((WORKFLOWS / 'release-admission.yml').read_text(), Loader=yaml.BaseLoader)
     assert admission['on']['push']['tags'] == ['**', '!core/**', '!test-*']
-    assert '.head_sha == $revision' in core_candidate['run']
-    assert '.path == ".github/workflows/core.yml"' in core_candidate['run']
-    assert 'filter=all' in core_candidate['run']
-    assert core_candidate['env']['CORE_RUN'] == '${{ inputs.core_qualification_run }}'
-    assert 'Dockerfile.core?ref=$revision' in core_candidate['run']
-    assert 'CORE_EXPECTED_DIGEST' in core_candidate['run']
-    assert hosted_release['if'] == '${{ !inputs.core_only }}'
-    assert 'Qualified core ' in core_candidate['run']
-    assert 'bash scripts/qualified-hosted-tag.sh "$VERSION_TAG"' in qualify['steps'][1]['run']
-    assert 'needs.qualify-hosted.outputs.digest' in hosted_release['env']['digest']
+    assert 'bash scripts/qualified-hosted-tag.sh "$VERSION_TAG"' in hosted['run']
+    assert 'needs.qualify.outputs.digest' in hosted_release['env']['digest']
     assert not any('actions/checkout@' in step.get('uses', '') for step in job['steps'])
     hosted = (WORKFLOWS.parent.parent / 'scripts/qualified-hosted-tag.sh').read_text()
     assert '/packages/container/plane%2Fruntime/versions' in hosted
     assert 'commits/refs/tags/$tag' in hosted
     assert 'products/hypermesh/pyproject.toml?ref=$revision' in hosted
     assert '$published == "" or $digest == $published' in hosted
-    assert core_release['env']['VERSION_TAG'] == '${{ inputs.version }}'
-    assert core_release['env']['CORE_TAG'] == '${{ steps.core.outputs.tag }}'
+    assert core_release['env']['SOURCE_TAG'] == '${{ inputs.version }}'
+    assert core_release['env']['CORE_TAG'] == '${{ needs.qualify.outputs.core_tag }}'
     script = core_release['run']
     assert 'repository=ghcr.io/hyperme-sh/plane/core' in script
     assert 'source="$repository:$CORE_TAG"' in script
     assert '"docker://$source" "dir:$snapshot"' in script
-    assert '--name "core-candidate-${CORE_DIGEST#sha256:}"' in script
+    assert 'actions/artifacts/$CORE_ARTIFACT_ID/zip' in script
+    assert core_release['env']['CORE_ARTIFACT_ID'] == '${{ needs.qualify.outputs.core_artifact }}'
+    assert 'VERSION_TAG="${SOURCE_TAG#core/}"' in script
     assert 'oci-archive:$candidate/core.oci.tar:core' in script
     assert 'sha256sum --check --status' in script
     assert 'DOCKER_CONFIG="$anonymous" resolved_digest' in script
