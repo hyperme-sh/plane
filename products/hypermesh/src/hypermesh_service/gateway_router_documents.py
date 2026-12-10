@@ -73,11 +73,15 @@ async def purge_expired_sessions(store, stop, blocked):
         if not blocked():
             try:
                 tenants = await asyncio.to_thread(store.known_tenant_ids)
-                for tenant in tenants:
+            except Exception:
+                logging.getLogger(__name__).warning("Could not enumerate tenants for Gateway session expiry")
+                tenants = ()
+            for tenant in tenants:
+                try:
                     async with transaction(tenant) as db:
                         await db.execute(text("DELETE FROM gateway_router_documents WHERE tenant_id=:tenant AND expires_at <= now()"), {"tenant": tenant})
-            except Exception:
-                logging.getLogger(__name__).warning("Gateway session expiry sweep could not finish")
+                except Exception:
+                    logging.getLogger(__name__).warning("Could not expire Gateway sessions for tenant %s", tenant)
         try:
             await asyncio.wait_for(stop.wait(), timeout=300)
         except TimeoutError:

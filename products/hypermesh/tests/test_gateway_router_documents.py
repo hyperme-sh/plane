@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -38,3 +39,24 @@ async def test_caller_writes_require_gateway_scope_and_current_revision(monkeypa
         assert (await client.put(path, headers=headers, json=body)).status_code == 429
         body["document"] = {"text": "x" * (1024 * 1024)}
         assert (await client.put(path, headers=headers, json=body)).status_code == 413
+
+
+async def test_expiry_sweep_continues_past_one_failed_tenant(monkeypatch):
+    failed, healthy = uuid4(), uuid4()
+    stop = asyncio.Event()
+    session = AsyncMock()
+
+    @asynccontextmanager
+    async def transaction(scope):
+        if scope == failed:
+            raise RuntimeError("injected database failure")
+        assert scope == healthy
+        yield session
+        stop.set()
+
+    monkeypatch.setattr(documents, "transaction", transaction)
+    store = SimpleNamespace(known_tenant_ids=lambda: [failed, healthy])
+    await asyncio.wait_for(documents.purge_expired_sessions(store, stop, lambda: False), timeout=2)
+    query, params = session.execute.await_args.args
+    assert "expires_at <= now()" in str(query)
+    assert params == {"tenant": healthy}
