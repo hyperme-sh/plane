@@ -284,7 +284,7 @@ def test_ready_installs_admission_after_forward_schema(monkeypatch):
     monkeypatch.setattr(schema_startup, 'upgrade_required', lambda: True)
     names = ('accounting', 'bot', 'organization_accounting', 'lease_decision',
              'gateway_key', 'meter_reading', 'meter_forward', 'meter_admission', 'client_machine', 'peer_inventory', 'peer_status', 'safety_retention', 'software_control', 'sustained_certification', 'certification_protocol', 'benchmark_claim', 'certification_shape', 'certification_policy', 'certification_suggestion', 'peer_lease_request', 'device_reboot_hold', 'fleet_management', 'gateway_control', 'peer_owner', 'squad_forum', 'squad_p384', 'quota_grant', 'admission_runtime_tag', 'runtime_image_ref', 'lease_gateway_run',
-             'owner_host_drain', 'callback_lease', 'tunnel_revoke_audit')
+             'owner_host_drain', 'callback_lease', 'tunnel_revoke_audit', 'gateway_router_documents')
     for name in names:
         monkeypatch.setattr(schema_startup, f'_{name}_schema', lambda connection, name=name: calls.append(name))
     assert schema_startup._ready(Connection(), 'digest') is True
