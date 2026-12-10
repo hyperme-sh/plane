@@ -60,3 +60,30 @@ async def test_expiry_sweep_continues_past_one_failed_tenant(monkeypatch):
     query, params = session.execute.await_args.args
     assert "expires_at <= now()" in str(query)
     assert params == {"tenant": healthy}
+
+
+async def test_document_stream_is_bounded_before_parsing(monkeypatch):
+    tenant = uuid4()
+    app = FastAPI()
+    app.include_router(documents.router)
+    app.state.hm_store = SimpleNamespace(gateway_by_secret=lambda scope, token:
+        SimpleNamespace(tenant_id=tenant, id=uuid4()) if scope == tenant and token == "hm_gw_fixture" else None)
+    headers = {"X-Tenant-ID": str(tenant), "Authorization": "Bearer hm_gw_fixture"}
+    path = "/hypermesh/gateway/router-documents/caller-" + "a" * 64
+    consumed = []
+
+    async def stream():
+        consumed.append("first")
+        yield b" " * (1024 * 1024 + 65536)
+        consumed.append("second")
+        yield b"x"
+        raise AssertionError("oversized body was consumed further")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://plane.test") as client:
+        assert (await client.put(path, headers=headers | {"Authorization": "Bearer invalid"}, content=stream())).status_code == 401
+        assert not consumed
+        assert (await client.put(path, headers=headers | {"Content-Length": "3000000"}, content=stream())).status_code == 413
+        assert not consumed
+        assert (await client.put(path, headers=headers, content=stream())).status_code == 413
+        assert consumed == ["first", "second"]
+        assert (await client.put(path, headers=headers, content=b"{}")).status_code == 422

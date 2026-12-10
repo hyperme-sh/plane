@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import text
 
 from hypermesh_service.lab_hosts import transaction
@@ -36,13 +36,38 @@ async def get_document(request: Request, response: Response, key: DocumentKey):
     return dict(row) if row else {"revision": None, "document": {}}
 
 
-@router.put("/{key}")
-async def put_document(request: Request, response: Response, key: DocumentKey, body: DocumentUpdate):
+async def read_update(request: Request, limit: int) -> DocumentUpdate:
+    # Allow bounded JSON framing in addition to the document itself.
+    wire_limit = limit + 65536
+    size = request.headers.get("Content-Length")
+    if size is not None:
+        if not size.isascii() or not size.isdecimal() or len(size) > 20:
+            raise HTTPException(400, "Invalid Content-Length")
+        if int(size) > wire_limit:
+            raise HTTPException(413, "Router document is too large")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(chunk) > wire_limit - len(data):
+            raise HTTPException(413, "Router document is too large")
+        data.extend(chunk)
+    try:
+        return DocumentUpdate.model_validate_json(data)
+    except ValidationError:
+        raise HTTPException(422, "Invalid router document update") from None
+
+
+@router.put("/{key}", openapi_extra={"requestBody": {
+    "required": True, "content": {"application/json": {"schema": DocumentUpdate.model_json_schema()}},
+}})
+async def put_document(request: Request, response: Response, key: DocumentKey):
     gateway = _require_gateway(request)
     response.headers["Cache-Control"] = "no-store"
-    payload = json.dumps(body.document, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    # The shared tenant cache has up to 64 independent, bounded text entries.
     limit = 9 * 1024 * 1024 if key == "cache" else 1024 * 1024
+    body = await read_update(request, limit)
+    try:
+        payload = json.dumps(body.document, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Invalid router document update") from None
     if len(payload.encode()) > limit:
         raise HTTPException(413, "Router document is too large")
     params = {"tenant": gateway.tenant_id, "gateway": gateway.id, "key": key,
