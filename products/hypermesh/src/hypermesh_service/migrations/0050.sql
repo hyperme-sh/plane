@@ -1,6 +1,6 @@
 -- The gateway replica reports only the timestamp of a completed kernel handshake.
 CREATE TABLE gateway_peer_owners (
-    tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    tenant_id uuid NOT NULL,
     tunnel_id uuid PRIMARY KEY REFERENCES hypermesh_tunnels(id) ON DELETE CASCADE,
     gateway_id uuid NOT NULL,
     peer_public_key varchar(128) NOT NULL,
