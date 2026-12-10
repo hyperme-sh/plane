@@ -1,4 +1,5 @@
 import unittest
+from collections import deque
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -9,6 +10,28 @@ from hypermesh_service import bot_forum_routes as routes, bot_routes
 from hypermesh_service.squad_sociacl import lp_encode
 from test_bot_machine import MachineOperationTests, uid
 from test_squad_bot_binding import _sea_keypair, _sign
+
+
+class PublicationCapacityTests(unittest.TestCase):
+    def test_worker_budget_expires_at_the_window_boundary(self):
+        with patch.object(routes, '_publication_attempts', deque()), \
+             patch.object(routes, '_PUBLICATIONS_PER_SECOND', 1), \
+             patch.object(routes.time, 'monotonic', side_effect=[10, 10.5, 11]):
+            routes.reserve_publication_verification('source-a')
+            with self.assertRaises(HTTPException) as error:
+                routes.reserve_publication_verification('source-a')
+            self.assertEqual(error.exception.status_code, 429)
+            self.assertEqual(error.exception.headers['Retry-After'], '1')
+            routes.reserve_publication_verification('source-a')
+
+    def test_one_peer_cannot_use_the_entire_worker_budget(self):
+        with patch.object(routes, '_publication_attempts', deque()), \
+             patch.object(routes, '_PUBLICATIONS_PER_SOURCE', 1), \
+             patch.object(routes.time, 'monotonic', return_value=42):
+            routes.reserve_publication_verification('source-a')
+            with self.assertRaises(HTTPException):
+                routes.reserve_publication_verification('source-a')
+            routes.reserve_publication_verification('source-b')
 
 
 class ForumIntentTests(unittest.TestCase):
@@ -271,10 +294,10 @@ class ForumRouteTests(unittest.IsolatedAsyncioTestCase):
         bot_id = UUID(state['bot_id'])
         scope = dict(version=1, forum_id='forum-fixture', delegation_id='a' * 64,
                      source_task_id=uid(), assignment_id=fixture.assignment, session_id=fixture.session)
-        first = routes.RemoteTask(**scope, principal='A' * 43 + '.' + 'B' * 43,
+        first = routes.RemoteTask(**scope, principal='A' * 64 + '.' + 'B' * 64,
                                   kind='remote-agent', request_sha256='b' * 64)
         scope = {**scope, 'source_task_id': uid(), 'delegation_id': 'c' * 64}
-        second = routes.RemoteTask(**scope, principal='C' * 43 + '.' + 'D' * 43,
+        second = routes.RemoteTask(**scope, principal='C' * 64 + '.' + 'D' * 64,
                                    kind='remote-agent', request_sha256='d' * 64)
 
         async def change(tenant, bot, transition, *, authorize, forum_intent=None):
@@ -345,7 +368,7 @@ class WorkerGrantFixture:
         self.request = dict(
             forum_id=self.project, source_task_id=self.source_task_id, delegation_id='d' * 64,
             assignment_id=fixture.assignment, session_id=fixture.session,
-            principal='a' * 43 + '.' + 'b' * 43, kind='local', workspace='/fixture',
+            principal='a' * 64 + '.' + 'b' * 64, kind='local', workspace='/fixture',
             submission_base64=base64.b64encode(json.dumps(body).encode()).decode(),
             worker_grant=self.scope,
         )

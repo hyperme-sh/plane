@@ -1,4 +1,4 @@
-"""SociACL wire helpers for Squad delegations and SEA P-256 signatures."""
+"""SociACL wire helpers for Squad delegations and SEA P-384 signatures."""
 from __future__ import annotations
 
 import base64
@@ -7,13 +7,13 @@ import json
 import re
 from dataclasses import dataclass
 
-from cryptography.hazmat.primitives.asymmetric.ec import ECDSA, EllipticCurvePublicNumbers, SECP256R1
+from cryptography.hazmat.primitives.asymmetric.ec import ECDSA, EllipticCurvePublicNumbers, SECP384R1
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.exceptions import InvalidSignature
 
 AGENT_DELEGATION_DOMAIN = 'sociacl-agent-delegation-v1'
-SEA_PUB_RE = re.compile(r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+SEA_PUB_RE = re.compile(r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
 DELEGATION_ID_RE = re.compile(r'^[0-9a-f]{64}$')
 
 
@@ -46,13 +46,15 @@ def _pubkey_coordinates(pubkey: str) -> tuple[bytes, bytes]:
 def verify_sea_signature(pubkey: str, signature: str, message: bytes) -> bool:
     try:
         x, y = _pubkey_coordinates(pubkey)
-        numbers = EllipticCurvePublicNumbers(int.from_bytes(x, 'big'), int.from_bytes(y, 'big'), SECP256R1())
+        numbers = EllipticCurvePublicNumbers(int.from_bytes(x, 'big'), int.from_bytes(y, 'big'), SECP384R1())
         key = numbers.public_key()
-        sig = _b64url_decode(signature)
-        if len(sig) != 64:
+        if not isinstance(signature, str) or not re.fullmatch(r"[A-Za-z0-9_-]{128}", signature):
             return False
-        der = encode_dss_signature(int.from_bytes(sig[:32], 'big'), int.from_bytes(sig[32:], 'big'))
-        key.verify(der, message, ECDSA(hashes.SHA256()))
+        sig = _b64url_decode(signature)
+        if len(sig) != 96:
+            return False
+        der = encode_dss_signature(int.from_bytes(sig[:48], 'big'), int.from_bytes(sig[48:], 'big'))
+        key.verify(der, message, ECDSA(hashes.SHA384()))
         return True
     except (InvalidSignature, ValueError, TypeError):
         return False

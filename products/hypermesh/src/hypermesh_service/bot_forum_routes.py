@@ -1,5 +1,6 @@
 """Forum intent ingress with Squad account link, ACL delegation and bot bindings."""
 import time
+from collections import deque
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -28,7 +29,7 @@ class Scope(BaseModel):
 
 class LocalTask(Scope):
     kind: Literal['local']
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     workspace: str = Field(min_length=2, max_length=4096)
     submission_base64: str = Field(min_length=1, max_length=64000)
     worker_grant: bot_worker_grants.Grant | None = None
@@ -36,7 +37,7 @@ class LocalTask(Scope):
 
 class RemoteTask(Scope):
     kind: Literal['remote-agent']
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     request_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
@@ -53,10 +54,10 @@ class ArtifactPublication(BaseModel):
     assignment_id: UUID
     session_id: UUID
     delivery_id: UUID
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     artifact_kind: Literal['brief', 'workbook', 'preview']
     digest: str = Field(pattern=r'^[a-f0-9]{64}$')
-    signature: str = Field(pattern=r'^[A-Za-z0-9_-]{86}$')
+    signature: str = Field(pattern=r'^[A-Za-z0-9_-]{128}$')
 
 
 @router.post('/{bot_id}/forum/tasks')
@@ -150,6 +151,22 @@ def _forum_principal(state, task_id, scope):
     return None
 
 
+# Per worker. A single bounded window also covers requests with unknown principals.
+_publication_attempts: deque[tuple[float, str]] = deque()
+_PUBLICATIONS_PER_SECOND = 64
+_PUBLICATIONS_PER_SOURCE = 16
+
+
+def reserve_publication_verification(source: str):
+    now = time.monotonic()
+    while _publication_attempts and _publication_attempts[0][0] <= now - 1:
+        _publication_attempts.popleft()
+    if (len(_publication_attempts) >= _PUBLICATIONS_PER_SECOND
+            or sum(peer == source for _, peer in _publication_attempts) >= _PUBLICATIONS_PER_SOURCE):
+        raise HTTPException(429, 'Publication verifier busy', headers={'Retry-After': '1'})
+    _publication_attempts.append((now, source))
+
+
 @router.post('/{bot_id}/forum/publications', openapi_extra={'security': []})
 async def publish_artifact(bot_id: UUID, body: ArtifactPublication, request: Request, response: Response):
     from hypermesh_service import bot_routes as bots
@@ -158,6 +175,7 @@ async def publish_artifact(bot_id: UUID, body: ArtifactPublication, request: Req
     tenant = bots.tenant(request)
     bot = str(bot_id)
     publication = body.model_dump(mode='json', exclude={'version', 'signature'})
+    reserve_publication_verification(request.client.host if request.client else "unknown")
     signed = publication_signing_bytes(tenant_id=tenant, bot_id=bot, **publication)
     if not verify_sea_signature(body.principal, body.signature, signed):
         raise HTTPException(403, 'Artifact publication signature differs')
@@ -210,7 +228,7 @@ class ContainerBinding(BaseModel):
     version: Literal[1]
     forum_id: str = Field(min_length=1, max_length=256, pattern=r'^[!-~]+$')
     delegation_id: str = DELEGATION_ID
-    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     device_id: UUID | None = None
 
 

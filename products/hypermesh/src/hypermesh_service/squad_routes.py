@@ -21,7 +21,7 @@ class LinkSubmit(BaseModel):
     model_config = ConfigDict(extra='forbid')
     version: Annotated[int, Field(ge=1, le=1)]
     challenge: str = Field(min_length=32, max_length=4096)
-    sea_pubkey: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    sea_pubkey: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     signature: str = Field(min_length=32, max_length=128)
 
 
@@ -30,8 +30,8 @@ class BotBinding(BaseModel):
     version: Annotated[int, Field(ge=1, le=1)]
     forum_id: str = Field(min_length=1, max_length=256, pattern=r'^[!-~]+$')
     bot_id: UUID
-    owner_sea_pubkey: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
-    agent_pubkey: str = Field(pattern=r'^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$')
+    owner_sea_pubkey: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
+    agent_pubkey: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
     issued_at: int = Field(ge=0)
     sig: str = Field(min_length=32, max_length=128)
 
