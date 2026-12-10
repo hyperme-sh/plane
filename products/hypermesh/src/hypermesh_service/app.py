@@ -473,6 +473,8 @@ def create_app(
     app.include_router(protection_review_router, prefix="/api/v1")
     from hypermesh_service.gateway_control import router as gateway_control_router
     app.include_router(gateway_control_router, prefix="/api/v1")
+    from hypermesh_service.gateway_peer_owner import router as gateway_peer_router
+    app.include_router(gateway_peer_router, prefix="/api/v1")
     if billing_available():
         from hypermesh_service.billing_api import router as billing_router
 
