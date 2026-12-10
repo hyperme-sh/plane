@@ -70,6 +70,7 @@ def _ready(connection, digest: str) -> bool:
         _owner_host_drain_schema(connection)
         _callback_lease_schema(connection)
         _tunnel_revoke_audit_schema(connection)
+        _gateway_router_documents_schema(connection)
     return True
 
 
@@ -622,6 +623,23 @@ def _squad_p384_schema(connection):
         ), {"digest": digest})
     elif found != digest:
         raise ValueError("Plane Squad P-384 migration identity differs")
+
+
+def _gateway_router_documents_schema(connection):
+    from hypermesh_service.owner_version import bundle_path
+
+    ddl = bundle_path().with_name("0051.sql").read_text()
+    digest = hashlib.sha256(ddl.encode()).hexdigest()
+    found = connection.scalar(text(
+        "SELECT sha256 FROM plane_feature_schema WHERE name='gateway_router_documents'"
+    ))
+    if found is None:
+        connection.exec_driver_sql(ddl)
+        connection.execute(text(
+            "INSERT INTO plane_feature_schema VALUES ('gateway_router_documents', :digest)"
+        ), {"digest": digest})
+    elif found != digest:
+        raise ValueError("Plane Gateway router documents migration identity differs")
 
 
 if __name__ == '__main__':

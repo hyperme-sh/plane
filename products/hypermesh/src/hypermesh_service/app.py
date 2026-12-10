@@ -172,6 +172,9 @@ def create_app(
         if getattr(app.state, "safety_flag_store", None) is None:
             app.state.safety_flag_store = resolve_safety_flag_store(persist)
         safety_stop = asyncio.Event()
+        if not isinstance(persist, MemoryPersistSession):
+            from hypermesh_service.gateway_router_documents import purge_expired_sessions
+            app.state.router_expiry_task = asyncio.create_task(purge_expired_sessions(store, safety_stop, background_blocked))
         app.state.safety_retention_stop = safety_stop
         app.state.safety_retention_task = asyncio.create_task(
             run_safety_retention_loop(app.state.safety_flag_store, safety_stop, blocked=background_blocked)
@@ -316,6 +319,10 @@ def create_app(
             safety_task = getattr(app.state, "safety_retention_task", None)
             if safety_stop is not None:
                 safety_stop.set()
+            expiry_task = getattr(app.state, "router_expiry_task", None)
+            if expiry_task:
+                expiry_task.cancel()
+                await _join_worker(expiry_task)
             if safety_task is not None:
                 safety_task.cancel()
                 await _join_worker(safety_task)
@@ -473,6 +480,8 @@ def create_app(
     app.include_router(protection_review_router, prefix="/api/v1")
     from hypermesh_service.gateway_control import router as gateway_control_router
     app.include_router(gateway_control_router, prefix="/api/v1")
+    from hypermesh_service.gateway_router_documents import router as router_documents
+    app.include_router(router_documents, prefix="/api/v1")
     if billing_available():
         from hypermesh_service.billing_api import router as billing_router
 

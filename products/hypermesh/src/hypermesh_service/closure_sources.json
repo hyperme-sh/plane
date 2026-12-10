@@ -9,6 +9,7 @@
   "relations": {
     "accounting_scope_state": "other_owner_or_payload",
     "event_inbox": "other_owner_or_payload",
+    "gateway_router_documents": "native_subject",
     "host_organization_bindings": "native_subject",
     "hypermesh_accounting_grant_audit": "other_owner_or_payload",
     "hypermesh_auditor_tickets": "other_owner_or_payload",

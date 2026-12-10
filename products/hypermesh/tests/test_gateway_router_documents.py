@@ -1,0 +1,40 @@
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+from fastapi import FastAPI
+import httpx
+
+from hypermesh_service import gateway_router_documents as documents
+
+
+async def test_caller_writes_require_gateway_scope_and_current_revision(monkeypatch):
+    tenant, gateway = uuid4(), uuid4()
+    headers = {"X-Tenant-ID": str(tenant), "Authorization": "Bearer hm_gw_fixture"}
+    session = AsyncMock()
+    @asynccontextmanager
+    async def transaction(scope):
+        assert scope == tenant
+        yield session
+
+    app = FastAPI()
+    app.include_router(documents.router)
+    app.state.hm_store = SimpleNamespace(gateway_by_secret=lambda scope, token:
+        SimpleNamespace(tenant_id=tenant, id=gateway) if scope == tenant and token == "hm_gw_fixture" else None)
+    monkeypatch.setattr(documents, "transaction", transaction)
+    path = "/hypermesh/gateway/router-documents/caller-" + "a" * 64
+    body = {"revision": None, "document": {"style": "fixture"}}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://plane.test") as client:
+        assert (await client.put(path, headers=headers | {"X-Tenant-ID": str(uuid4())}, json=body)).status_code == 401
+        session.scalar.side_effect = [None, 0]
+        result = await client.put(path, headers=headers, json=body)
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert session.execute.await_args.args[1]["gateway"] == gateway
+        session.scalar.side_effect = [uuid4()]
+        assert (await client.put(path, headers=headers, json=body)).status_code == 409
+        session.scalar.side_effect = [None, documents.MAX_CALLERS]
+        assert (await client.put(path, headers=headers, json=body)).status_code == 429
+        body["document"] = {"text": "x" * (1024 * 1024)}
+        assert (await client.put(path, headers=headers, json=body)).status_code == 413
