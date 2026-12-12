@@ -103,6 +103,22 @@ async def _host_lookup(tenant, operation, **payload):
         raise HTTPException(503,'Host identity owner is unavailable') from None
 
 
+async def current_tenant_membership(
+    tenant_id: uuid.UUID, subject: str
+) -> tuple[bool, bool]:
+    """Read active tenant and member facts from the current identity owner."""
+    tenant = await _host_lookup(tenant_id, "tenant-active")
+    if tenant.active is not True:
+        return False, False
+    facts = await _host_lookup(tenant_id, "member", subject=subject)
+    member = facts.member
+    if member is None:
+        return True, False
+    if member.keycloak_sub != subject:
+        raise HTTPException(503, "Host identity owner binding differs")
+    return True, member.is_active
+
+
 async def _has_relation(session, name: str) -> bool:
     return await session.scalar(text("SELECT CASE WHEN current_schema()='public' THEN to_regclass(:name) ELSE NULL END"), {'name': name}) is not None
 

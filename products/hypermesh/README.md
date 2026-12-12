@@ -1245,3 +1245,26 @@ Existing schemas keep the nullable column during rollout because older Plane
 replicas still select it. The owner cleanup in `0043.sql` can drop it after all
 replicas and rollback candidates use a build without the mapping. Plane startup
 does not run this cleanup.
+
+## AIuditor tenancy authority
+
+AIuditor can call `GET /api/v1/hypermesh/aiuditor/tenant-authority` with the
+verified frontend tenant-session bearer and an optional matching `X-Tenant-ID`.
+The signed session selects the tenant and subject. The endpoint accepts no
+tenant or subject selectors in its URL or body. Exchange tokens and smoke
+sessions are refused.
+
+A version 1 response carries `tenant_id`, `subject`, `tenant_active`,
+`member_active`, and `approval_allowed`. User supplies the live tenant and
+membership facts and evaluates `approval.resolve` for active members.
+An absent, inactive, or unavailable-to-the-caller tenancy returns false for
+all three facts. A removed or disabled member cannot resolve approvals.
+An upstream failure returns 503. AIuditor still checks the human account and
+interactive authentication evidence before applying a decision. Clients must
+check the returned tenant and subject and fetch current facts for each decision.
+
+Plane uses its existing `HOST_IDENTITY_OWNER_URL`,
+`HOST_IDENTITY_OWNER_TOKEN_FILE`, and `USER_AUTHORITY_URL` configuration for
+these reads. The marketplace identifier is the `tenant_id` in Plane's existing
+`GET /api/v1/hypermesh/public/host-installation` response. Marketplace
+provisioning remains with the identity owner.
