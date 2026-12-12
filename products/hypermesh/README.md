@@ -1257,11 +1257,13 @@ sessions are refused.
 A version 1 response carries `tenant_id`, `subject`, `tenant_active`,
 `member_active`, and `approval_allowed`. User supplies the live tenant and
 membership facts and evaluates `approval.resolve` for active members.
-An absent, inactive, or unavailable-to-the-caller tenancy returns false for
-all three facts. A removed or disabled member cannot resolve approvals.
-An upstream failure returns 503. AIuditor still checks the human account and
-interactive authentication evidence before applying a decision. Clients must
-check the returned tenant and subject and fetch current facts for each decision.
+`approval_allowed` follows User's scoped approval policy. Verify that existing
+role-only auditor grants are represented in that policy before switching their
+callers to this endpoint. An absent or inactive tenancy returns false for all
+three facts. A removed or disabled member cannot resolve approvals. A failed
+or invalid owner lookup returns 503. AIuditor still checks the human account
+and interactive authentication evidence before applying a decision. Clients
+must check the returned tenant and subject and fetch current facts for each decision.
 
 Plane uses its existing `HOST_IDENTITY_OWNER_URL`,
 `HOST_IDENTITY_OWNER_TOKEN_FILE`, and `USER_AUTHORITY_URL` configuration for

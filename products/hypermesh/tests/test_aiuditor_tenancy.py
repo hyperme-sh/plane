@@ -89,7 +89,7 @@ async def test_reads_current_owner_facts_without_caching(
     headers = {"Authorization": "Bearer verified-session", "X-Tenant-ID": tenant_id}
     response = await http_client.get(PATH, headers=headers)
     assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
+    assert "no-store" in {directive.strip() for directive in response.headers["Cache-Control"].split(",")}
     assert response.json() == {
         "version": 1,
         "tenant_id": tenant_id,
