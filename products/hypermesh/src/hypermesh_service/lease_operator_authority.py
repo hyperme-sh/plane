@@ -33,7 +33,16 @@ async def require_current_network_operator(request, tenant, subject, *, network)
     return await _require_current(request, tenant, subject, network=network)
 
 
+async def can_resolve_approval(request, tenant, subject) -> bool:
+    return await _check_current(request, tenant, subject)
+
+
 async def _require_current(request, tenant, subject, *, network=None):
+    if not await _check_current(request, tenant, subject, network=network):
+        raise HTTPException(403, "Current network or tenant approval authority required")
+
+
+async def _check_current(request, tenant, subject, *, network=None) -> bool:
     action = "network.admin" if network is not None else "approval.resolve"
     target_context = {"network": network} if network is not None else {"tenant_id": str(tenant)}
     try:
@@ -88,9 +97,6 @@ async def _require_current(request, tenant, subject, *, network=None):
             or fact.subject != subject
         ):
             raise ValueError("Approval authority response binding differs")
-        if not fact.allowed:
-            raise HTTPException(
-                403, "Current network or tenant approval authority required"
-            )
+        return fact.allowed
     except (OSError, UnicodeError, ValueError, TypeError, httpx.HTTPError):
         raise HTTPException(503, "Approval authority is unavailable") from None

@@ -22,6 +22,7 @@ from controlplane_api.version import router as version_router
 from controlplane_db.session import normalize_database_url
 
 from hypermesh_service.interfaces.api.bootstrap_routes import router as bootstrap_router, installation_router
+from hypermesh_service.interfaces.api.aiuditor_tenancy import router as aiuditor_tenancy_router
 from hypermesh_service.interfaces.api.auditor_routes import router as auditor_router
 from hypermesh_service.interfaces.api.grant_routes import router as grant_router
 from hypermesh_service.interfaces.api.routes import router as hypermesh_gateway
@@ -558,6 +559,7 @@ def create_app(
     from hypermesh_service.lab_hosts import router as lab_hosts_router
     app.include_router(lab_hosts_router, prefix="/api/v1")
     app.include_router(auditor_router, prefix="/api/v1")
+    app.include_router(aiuditor_tenancy_router, prefix="/api/v1")
     app.include_router(grant_router, prefix="/api/v1")
     from hypermesh_service.interfaces.api.quota_grant_routes import router as quota_grant_router
     app.include_router(quota_grant_router, prefix="/api/v1")
