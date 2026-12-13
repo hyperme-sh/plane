@@ -1,28 +1,14 @@
 # Container release policy
 
-Plane service delivery uses container images. TEST follows the existing moving
-TEST channel. Service contract checks cover independently updated peers.
-Published runtime and core images are selected by **version or channel tags**
-(`test`, authorized semver releases, main qualification tags). Exact build revisions
-and image digests may appear in CI receipts or diagnostics; they are never deploy
-pins and peers are not required to run matching digests.
+Merges to main allocate the next patch in the frozen major.minor in
+`VERSION`. The hosted image publishes to GHCR and ACR under the immutable
+`vX.Y.Z` tag and advances `latest`. Infra resolves the TEST channel to a
+semver tag at deployment time. Core publishes the same version to GHCR and
+maintains its self-hosting aliases under the separate distribution policy.
 
-Existing main workflows may publish their tested TEST containers. This does not
-authorize public registry visibility, manual tags/releases, a stable version,
-or production promotion. Those actions require the owner's specific instruction.
-The public core uses the existing main TEST channel rules. For an authorized
-stable version, the same workflow publishes the qualified core under the exact
-version and advances its `vMAJOR.MINOR` line, preserving any newer patch already
-on that line.
-
-Versions below 0.24.0 label builds used to bring up TEST and production.
-Prepare those builds from current main, including deliberate contract changes,
-and qualify the current service contracts. Move toward 0.24 only after both
-environments are fully operational.
-The release tag identifies the hosted runtime and package version. Rollout
-admission builds the Plane wheel from the tagged source and checks its declared
-version against the tag. It computes a digest of the complete wheel. The stable
-runtime publisher verifies the qualified image digest and source revision.
+CI verifies published bytes and reports image digests for diagnostics. Source
+package versions and version-policy checks remain in place. Manual tag and
+release operations and production promotion require explicit owner authorization.
 
 Both runtime variants use the configured Payment owner HTTP API. Public
 image and source publication require dependency visibility and owner
@@ -39,5 +25,4 @@ branch-protection or deployment-approval gates must not be added without an
 explicit user request.
 
 Preparation records a digest for the complete owner archive and for each of
-its two workspace wheels. Release admission requires no checked-in per-file
-hash manifest.
+its two workspace wheels. The complete-archive hash verifies the downloadable artifact.

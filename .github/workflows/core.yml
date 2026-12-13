@@ -177,8 +177,10 @@ jobs:
           VERSION_TAG: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
-          [[ "$GITHUB_RUN_ATTEMPT" == 1 || "$(git rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]] || exit 0
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            [[ "$current" == "$GITHUB_SHA" ]] || exit 0
+          fi
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/core-docker.XXXXXX")
           trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
