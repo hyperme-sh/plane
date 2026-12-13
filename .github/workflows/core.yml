@@ -146,13 +146,25 @@ jobs:
     defaults:
       run:
         working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      digest: ${{ steps.recover.outputs.digest || steps.registry.outputs.digest }}
     permissions:
+      actions: read
       contents: read
       packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
       - *actions-checkout
+      - name: Recover the image published earlier in this run
+        id: recover
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHCR_IMAGE: ghcr.io/hyperme-sh/plane/core
+          VERSION_TAG: ${{ inputs.version }}
+          PUBLICATION_JOB_NAME: Qualified core
+        run: bash scripts/recover-version-image.sh
       - *astral-sh-setup-uv
       - *install-python-for-isolated-qualification
       - *use-runner-disk-for-qualification-temporary-files
@@ -163,6 +175,7 @@ jobs:
       - *audit-neutral-source-and-final-image-layers
       - name: Publish the immutable Core image
         id: registry
+        if: steps.recover.outputs.digest == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GHCR_IMAGE: ghcr.io/hyperme-sh/plane/core
@@ -170,10 +183,26 @@ jobs:
         run: |
           export LOCAL_IMAGE="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bash scripts/publish-version-image.sh
+  evidence:
+    needs: publish-core
+    name: Qualified core ${{ needs.publish-core.outputs.digest }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          DIGEST: ${{ needs.publish-core.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]'
+  advance-core:
+    needs: [publish-core, evidence]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
       - name: Advance Core aliases
         env:
           GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.registry.outputs.digest }}
+          DIGEST: ${{ needs.publish-core.outputs.digest }}
           VERSION_TAG: ${{ inputs.version }}
         run: |
           set -euo pipefail

@@ -176,7 +176,7 @@ jobs:
   publish-test-image:
     needs: tag
     outputs:
-      digest: ${{ steps.registry.outputs.digest }}
+      digest: ${{ steps.recover.outputs.digest || steps.registry.outputs.digest }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 80
@@ -186,6 +186,15 @@ jobs:
       packages: write
     steps:
       - *actions-checkout
+      - name: Recover the image published earlier in this run
+        id: recover
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHCR_IMAGE: ghcr.io/hyperme-sh/plane/runtime
+          VERSION_TAG: ${{ needs.tag.outputs.version }}
+          PUBLICATION_JOB_NAME: Qualified runtime
+        run: bash scripts/recover-version-image.sh
       - *use-runner-disk-for-package-temporary-files
       - *astral-sh-setup-uv
       - *check-source-installed-wheels-and-rebuilt-source-distributions
@@ -194,6 +203,7 @@ jobs:
       - *check-recipient-library-replacement-without-network-or-service-startup
       - name: Publish the immutable GHCR image
         id: registry
+        if: steps.recover.outputs.digest == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GHCR_IMAGE: ghcr.io/hyperme-sh/plane/runtime
@@ -201,16 +211,26 @@ jobs:
         run: |
           export LOCAL_IMAGE="hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bash scripts/publish-version-image.sh
+  evidence:
+    needs: publish-test-image
+    name: Qualified runtime ${{ needs.publish-test-image.outputs.digest }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          DIGEST: ${{ needs.publish-test-image.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]'
   publish-core:
     needs: tag
     permissions:
       contents: read
       packages: write
+      actions: read
     uses: ./.github/workflows/core.yml
     with:
       version: ${{ needs.tag.outputs.version }}
   mirror:
-    needs: [tag, publish-test-image]
+    needs: [tag, publish-test-image, evidence]
     permissions:
       contents: read
       packages: write

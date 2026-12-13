@@ -18,7 +18,7 @@ class AzureRuntimeContract(unittest.TestCase):
         self.assertNotIn("tags:", trigger)
         self.assertNotIn("workflow_run:", trigger)
         self.assertIn("queue: max", WORKFLOW)
-        self.assertIn("needs: [tag, publish-test-image]", WORKFLOW)
+        self.assertIn("needs: [tag, publish-test-image, evidence]", WORKFLOW)
         self.assertIn("needs: [tag, mirror]", WORKFLOW)
         self.assertIn("event_type=service-tag-published", WORKFLOW)
         self.assertIn("environment: plane-azure-release", PUBLISH)

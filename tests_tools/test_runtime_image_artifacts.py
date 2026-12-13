@@ -160,7 +160,7 @@ def test_core_is_published_by_the_same_main_workflow_using_the_allocated_tag():
     assert caller['jobs']['publish-core']['uses'] == './.github/workflows/core.yml'
     assert caller['jobs']['publish-core']['with']['version'] == '${{ needs.tag.outputs.version }}'
     assert core['jobs']['publish-core']['if'] == MAIN_HANDOFF.removeprefix('if: ')
-    assert core['jobs']['publish-core']['steps'][-2]['run'].endswith('bash scripts/publish-version-image.sh\n')
+    assert core['jobs']['publish-core']['steps'][-1]['run'].endswith('bash scripts/publish-version-image.sh\n')
 
 
 def test_core_is_selected_by_tag_in_templates_workflows_and_docs():
