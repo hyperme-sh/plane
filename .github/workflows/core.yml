@@ -48,7 +48,7 @@ jobs:
         run: |
           image="hypermesh-plane:core-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker build -f products/hypermesh/Dockerfile.core \
-            --build-arg SOURCE_SHA="$GITHUB_SHA" --build-arg BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg SOURCE_SHA="$GITHUB_SHA" --build-arg BUILT_AT="$(date -u -d "@$(git show -s --format=%ct HEAD)" +%Y-%m-%dT%H:%M:%SZ)" \
             -t "$image" .
       - name: Prepare the exact OCI candidate for qualification
         id: archive
