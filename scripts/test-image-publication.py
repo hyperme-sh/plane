@@ -36,6 +36,13 @@ class AzureRuntimeContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             select_tag("0.1", tags, ["v0.1.2", "v0.1.9"])
 
+    def test_archived_plane_versions_are_skipped_for_a_fresh_repository(self):
+        select_tag = runpy.run_path(ROOT / "scripts/allocate-test-tag.py")["select_tag"]
+        self.assertEqual(select_tag("0.2", [], []), ("v0.2.4", True))
+        self.assertEqual(select_tag("0.2", ["v0.2.3"], ["v0.2.3"]), ("v0.2.4", True))
+        self.assertEqual(select_tag("0.2", ["v0.2.4"], ["v0.2.4"]), ("v0.2.4", False))
+        self.assertEqual(select_tag("0.2", ["v0.2.4", "v0.2.7"], []), ("v0.2.8", True))
+
     def test_version_copy_distinguishes_missing_drift_and_provider_failure(self):
         script = (ROOT / "scripts/mirror-test-image.sh").read_text()
         definitions = script[script.index("digest_of()"):script.index('[[ "$(digest_of "$source_ref:$version")"')]

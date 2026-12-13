@@ -3,6 +3,10 @@ import re
 import subprocess
 
 
+# The archived Plane publisher already used these patches in the shared registry.
+ARCHIVED_PATCH_FLOORS = {"0.2": 3}
+
+
 def git(*args):
     return subprocess.check_output(("git", *args), text=True).strip()
 
@@ -13,12 +17,16 @@ def select_tag(line, tags, same_revision):
         raise ValueError(f"Invalid major.minor release line: {line!r}")
     pattern = re.compile(rf"v{re.escape(line)}\.({part})")
     matching = [tag for tag in tags if pattern.fullmatch(tag)]
-    already_tagged = sorted(set(matching).intersection(same_revision))
+    floor = ARCHIVED_PATCH_FLOORS.get(line, -1)
+    available = {tag: int(tag.rsplit(".", 1)[1]) for tag in matching}
+    already_tagged = sorted(
+        tag for tag in set(available).intersection(same_revision) if available[tag] > floor
+    )
     if already_tagged:
         if len(already_tagged) != 1:
             raise ValueError(f"Multiple release tags for this revision: {already_tagged}")
         return already_tagged[0], False
-    latest_patch = max((int(tag.rsplit(".", 1)[1]) for tag in matching), default=-1)
+    latest_patch = max(floor, max(available.values(), default=-1))
     return f"v{line}.{latest_patch + 1}", True
 
 
