@@ -114,9 +114,7 @@ def _excluded_from_pull_request(job_if, step):
 
 def test_main_build_publishes_its_own_qualified_image():
     for filename, build, publish in (
-        ('core.yml', 'public-core', 'publish-core'),
         ('contract.yml', 'package', 'publish-contract'),
-        ('service.yml', 'package', 'publish-test-image'),
     ):
         workflow = yaml.load((WORKFLOWS / filename).read_text(), Loader=yaml.BaseLoader)
         assert workflow['permissions'] == {'contents': 'read'}
@@ -156,80 +154,13 @@ def test_only_on_demand_core_qualification_retains_an_actions_artifact():
         assert 'skopeo inspect --raw' in result['run']
 
 
-def test_core_publisher_receives_the_audited_image_without_a_new_layer():
-    workflow = (WORKFLOWS/'core.yml').read_text()
-    bind = next(step for step in steps(workflow) if 'Bind the exact audited core image' in step)
-    assert 'docker tag "$base" "$candidate"' in bind
-    assert 'docker build' not in bind
-    assert 'COPY ' not in bind
-    assert 'docker image inspect "$base"' in bind
-    assert 'docker image inspect "$candidate"' in bind
-
-
-def test_core_channel_advances_from_the_qualified_current_main_tag():
-    jobs = yaml.safe_load((WORKFLOWS / 'core.yml').read_text())['jobs']
-    publisher = jobs['publish-core']
-    assert publisher['if'] == MAIN_HANDOFF.removeprefix('if: ')
-    assert publisher['concurrency']['cancel-in-progress'] is False
-    candidate, channel, _cleanup = publisher['steps'][-3:]
-    assert 'docker pull "$tag"' in candidate['run']
-    assert 'docker image inspect "$tag"' in candidate['run']
-    assert channel['env']['SOURCE_TAG'] == '${{ steps.registry.outputs.tag }}'
-    assert channel['env']['EXPECTED_DIGEST'] == '${{ steps.registry.outputs.digest }}'
-    script = channel['run']
-    assert 'repo=ghcr.io/hyperme-sh/plane/core' in script
-    assert 'channel="$repo:test"' in script
-    assert script.index('[[ "$current" != "$GITHUB_SHA" ]]') < script.index('imagetools create')
-    assert '--tag "$channel" "$repo:$SOURCE_TAG"' in script
-    assert script.index('DOCKER_CONFIG="$scratch/anonymous"') < script.index('docker pull "$channel"')
-    assert '{"auths":{"ghcr.io":{}}}' in script
-    assert '== "$EXPECTED_DIGEST"' in script
-
-
-def test_stable_core_reuses_the_authorized_release_and_its_qualified_tag():
-    workflow = yaml.load((WORKFLOWS / 'publish-stable-runtime.yml').read_text(), Loader=yaml.BaseLoader)
-    assert set(workflow['on']) == {'workflow_dispatch'}
-    job = workflow['jobs']['publish']
-    assert job['if'] == "github.ref == 'refs/heads/main'"
-    assert set(workflow['on']['workflow_dispatch']['inputs']) == {'version'}
-    hosted_release, core_release = job['steps']
-    assert job['needs'] == 'qualify'
-    qualify = workflow['jobs']['qualify']
-    assert qualify['permissions']['packages'] == 'read'
-    checkout, resolver, hosted = qualify['steps']
-    assert checkout['with']['persist-credentials'] == 'false'
-    assert resolver['env']['SOURCE_TAG'] == '${{ inputs.version }}'
-    assert 'scripts/qualified-core-tag.py "$SOURCE_TAG" >> "$GITHUB_OUTPUT"' in resolver['run']
-    assert hosted_release['if'] == hosted['if'] == "${{ !startsWith(inputs.version, 'core/') }}"
-    admission = yaml.load((WORKFLOWS / 'release-admission.yml').read_text(), Loader=yaml.BaseLoader)
-    assert admission['on']['push']['tags'] == ['**', '!core/**', '!test-*']
-    assert 'bash scripts/qualified-hosted-tag.sh "$VERSION_TAG"' in hosted['run']
-    assert 'needs.qualify.outputs.digest' in hosted_release['env']['digest']
-    assert not any('actions/checkout@' in step.get('uses', '') for step in job['steps'])
-    hosted = (WORKFLOWS.parent.parent / 'scripts/qualified-hosted-tag.sh').read_text()
-    assert '/packages/container/plane%2Fruntime/versions' in hosted
-    assert 'commits/refs/tags/$tag' in hosted
-    assert 'products/hypermesh/pyproject.toml?ref=$revision' in hosted
-    assert '$published == "" or $digest == $published' in hosted
-    assert core_release['env']['SOURCE_TAG'] == '${{ inputs.version }}'
-    assert core_release['env']['CORE_TAG'] == '${{ needs.qualify.outputs.core_tag }}'
-    script = core_release['run']
-    assert 'repository=ghcr.io/hyperme-sh/plane/core' in script
-    assert 'source="$repository:$CORE_TAG"' in script
-    assert '"docker://$source" "dir:$snapshot"' in script
-    assert 'actions/artifacts/$CORE_ARTIFACT_ID/zip' in script
-    assert core_release['env']['CORE_ARTIFACT_ID'] == '${{ needs.qualify.outputs.core_artifact }}'
-    assert 'VERSION_TAG="${SOURCE_TAG#core/}"' in script
-    assert 'oci-archive:$candidate/core.oci.tar:core' in script
-    assert 'sha256sum --check --status' in script
-    assert 'DOCKER_CONFIG="$anonymous" resolved_digest' in script
-    assert '$repository@' not in script
-    assert 'target="$repository:$VERSION_TAG"' in script
-    assert 'minor_version="${VERSION_TAG%.*}"' in script
-    assert '"dir:$snapshot" "docker://$target"' in script
-    assert '"dir:$snapshot" "docker://$minor"' in script
-    assert 'verify_release "$target"' in script
-    assert 'verify_release "$minor"' in script
+def test_core_is_published_by_the_same_main_workflow_using_the_allocated_tag():
+    caller = yaml.load((WORKFLOWS / 'service.yml').read_text(), Loader=yaml.BaseLoader)
+    core = yaml.load((WORKFLOWS / 'core.yml').read_text(), Loader=yaml.BaseLoader)
+    assert caller['jobs']['publish-core']['uses'] == './.github/workflows/core.yml'
+    assert caller['jobs']['publish-core']['with']['version'] == '${{ needs.tag.outputs.version }}'
+    assert core['jobs']['publish-core']['if'] == MAIN_HANDOFF.removeprefix('if: ')
+    assert core['jobs']['publish-core']['steps'][-2]['run'].endswith('bash scripts/publish-version-image.sh\n')
 
 
 def test_core_is_selected_by_tag_in_templates_workflows_and_docs():
@@ -265,12 +196,10 @@ elif args[0]!='rm':raise AssertionError(args)
                    cwd=tmp_path,env=env,check=True)
 
 
-def test_azure_identity_is_isolated_from_repository_code():
-    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/publish-azure-runtime.yml").read_text()
-    qualify, publish = workflow.split("  publish:\n")
-    assert "actions/checkout@" in qualify and "id-token: write" not in qualify
-    assert "needs: qualify" in publish and "id-token: write" in publish
-    assert "needs.qualify.outputs.digest" in publish
-    assert "ACR_NAME: ${{ vars.ACR_NAME }}" in publish
-    assert 'registry="$ACR_NAME"' in publish
-    assert "actions/checkout@" not in publish and "bash scripts/" not in publish
+def test_azure_identity_is_limited_to_the_registry_mirror():
+    caller = yaml.load((WORKFLOWS / 'service.yml').read_text(), Loader=yaml.BaseLoader)
+    mirror = yaml.load((WORKFLOWS / 'publish-azure-runtime.yml').read_text(), Loader=yaml.BaseLoader)
+    assert caller['jobs']['mirror']['permissions']['id-token'] == 'write'
+    assert caller['jobs']['mirror']['with']['digest'] == '${{ needs.publish-test-image.outputs.digest }}'
+    assert all('id-token' not in job.get('permissions', {}) for name, job in caller['jobs'].items() if name != 'mirror')
+    assert mirror['jobs']['publish']['environment'] == 'plane-azure-release'

@@ -6,7 +6,27 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: plane-service-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
 jobs:
+  tag:
+    if: github.repository == 'hyperme-sh/plane' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - id: tag
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/allocate-test-tag.py)
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
   internal-offer-contract:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -154,10 +174,7 @@ jobs:
           if [[ -n "$present" ]]; then docker image rm "$image"; fi
 
   publish-test-image:
-    concurrency:
-      group: hypermesh-moving-test-image
-      cancel-in-progress: false
-      queue: max
+    needs: tag
     outputs:
       digest: ${{ steps.registry.outputs.digest }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -175,102 +192,46 @@ jobs:
       - *check-registry-publication-failure-handling
       - *build-standalone-runtime
       - *check-recipient-library-replacement-without-network-or-service-startup
-      - name: Bind qualified image
-        id: handoff
-        if: github.event_name == 'push'
-        run: |
-          image="hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          echo "image-id=$(docker image inspect "$image" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
-          echo "local-image=$image" >> "$GITHUB_OUTPUT"
-      - name: Publish the qualified main runtime and record its digest
+      - name: Publish the immutable GHCR image
         id: registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
-          QUALIFIED_ID: ${{ steps.handoff.outputs.image-id }}
-          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
           GH_TOKEN: ${{ github.token }}
-        shell: bash
+          GHCR_IMAGE: ghcr.io/hyperme-sh/plane/runtime
+          VERSION_TAG: ${{ needs.tag.outputs.version }}
         run: |
-          set -euo pipefail
-          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/runtime-login.XXXXXX")
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          local_image="$QUALIFIED_REF"
-          [[ "$local_image" =~ ^hypermesh-plane:ci-[0-9]+-[0-9]+$ ]]
-          config=$(docker image inspect "$local_image" --format '{{.Id}}')
-          test "$config" = "$QUALIFIED_ID"
-          revision=$(docker image inspect "$config" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
-          test "$revision" = "$GITHUB_SHA"
-          image="ghcr.io/hyperme-sh/plane/runtime:test-${GITHUB_SHA}"
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then image="$image-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; fi
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          # Existing candidates cannot silently change on a rerun.
-          cd "$DOCKER_CONFIG"
-          if docker manifest inspect "$image" > /dev/null 2>manifest.err; then
-            echo 'Test image already exists; refusing to replace its content' >&2
-            exit 1
-          elif [[ "$(cat manifest.err)" != "no such manifest: $image" && "$(cat manifest.err)" != "manifest unknown" ]]; then
-            cat manifest.err >&2
-            echo 'Registry lookup did not establish an absent manifest; refusing publication' >&2
-            exit 1
-          fi
-          docker tag "$config" "$image"
-          trap 'docker image rm "$image" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
-          docker push "$image"
-          repo="ghcr.io/hyperme-sh/plane/runtime"
-          ref=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -v repo="$repo@" 'index($0,repo)==1')
-          [[ "$ref" =~ @sha256:[a-f0-9]{64}$ ]]
-          docker pull "$ref"
-          test "$(docker image inspect "$ref" --format '{{.Id}}')" = "$QUALIFIED_ID"
-          echo "digest=${ref##*@}" >> "$GITHUB_OUTPUT"
-          echo "$image → $ref" >> "$GITHUB_STEP_SUMMARY"
-      - name: Advance moving TEST channel from qualified current main
-        env:
-          QUALIFIED_ID: ${{ steps.handoff.outputs.image-id }}
-          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Serialized publishers must never let an older queued main replace newer TEST.
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [[ "$current" != "$GITHUB_SHA" ]]; then
-            echo 'Superseded qualified build retained as evidence; moving TEST is unchanged'
-            exit 0
-          fi
-          test "$(docker image inspect "$QUALIFIED_REF" --format '{{.Id}}')" = "$QUALIFIED_ID"
-          test "$(docker image inspect "$QUALIFIED_REF" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
-          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/test-channel-login.XXXXXX")
-          channel="ghcr.io/hyperme-sh/plane/runtime:test"
-          trap 'docker image rm "$channel" >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag "$QUALIFIED_ID" "$channel"
-          docker push "$channel"
-          # GHCR can briefly return the previous tag after acknowledging a push.
-          for delay in 0 2 4 8 16; do
-            sleep "$delay"
-            if docker pull "$channel" &&
-              [[ "$(docker image inspect "$channel" --format '{{.Id}}')" == "$QUALIFIED_ID" ]]; then
-              echo "$channel tracks qualified main $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          echo 'Moving TEST channel did not resolve to the qualified image' >&2
-          exit 1
-      - name: Remove job-owned runtime aliases after successful publication
-        if: success()
-        env:
-          QUALIFIED_REF: ${{ steps.handoff.outputs.local-image }}
-        run: |
-          image="$QUALIFIED_REF"
-          present=$(docker image ls --quiet --filter "reference=$image")
-          if [[ -n "$present" ]]; then docker image rm "$image"; fi
-
-  evidence:
-    needs: publish-test-image
-    name: Qualified runtime ${{ needs.publish-test-image.outputs.digest }}
+          export LOCAL_IMAGE="hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          bash scripts/publish-version-image.sh
+  publish-core:
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/core.yml
+    with:
+      version: ${{ needs.tag.outputs.version }}
+  mirror:
+    needs: [tag, publish-test-image]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/publish-azure-runtime.yml
+    with:
+      version: ${{ needs.tag.outputs.version }}
+      digest: ${{ needs.publish-test-image.outputs.digest }}
+  dispatch:
+    needs: [tag, mirror]
+    if: needs.mirror.outputs.advanced == 'true'
     runs-on: ubuntu-24.04
-    permissions: {}
     steps:
-      - env:
-          DIGEST: ${{ needs.publish-test-image.outputs.digest }}
-        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]'
+      - name: Notify Infra of the TEST publication
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_TEST_DISPATCH_TOKEN }}
+          VERSION_TAG: ${{ needs.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Configure the Infra TEST repository dispatch credential}"
+          gh api --method POST repos/FyberLabs/infra/dispatches \
+            -f event_type=service-tag-published \
+            -f "client_payload[repo]=$GITHUB_REPOSITORY" \
+            -f "client_payload[tag]=$VERSION_TAG"
