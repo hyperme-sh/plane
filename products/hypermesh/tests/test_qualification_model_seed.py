@@ -112,11 +112,9 @@ def test_nx_operator_pin_conflicts_are_not_backfilled_or_certified():
 
 @pytest.mark.parametrize("catalog_id", [CATALOG_LLAMA_8B, "llama-3.1-8b-q4-nx"])
 def test_existing_seed_runtime_fixes_forward_on_restart(catalog_id):
-    from hypermesh_service.seed import _LEGACY_LLAMA_DIGEST
-
     persist = MemoryPersistSession()
     catalog = new_seeded_store(persist).catalog_for(MARKETPLACE_TENANT_ID)
-    prior = catalog[catalog_id].model_copy(update={"image_ref": "registry.example/old-runtime@" + _LEGACY_LLAMA_DIGEST})
+    prior = catalog[catalog_id].model_copy(update={"image_ref": "ghcr.io/hyperme-sh/llama-runtime@sha256:" + "a" * 64})
     catalog[catalog_id] = prior
     assert not runtime_image_ok(prior.image_ref)
     for _ in range(2):
