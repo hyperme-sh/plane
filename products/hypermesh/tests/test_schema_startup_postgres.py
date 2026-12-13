@@ -523,3 +523,24 @@ def test_startup_upgrades_existing_owner_schema_for_host_drain(
         assert db.scalar(text(
             "SELECT sha256 FROM plane_feature_schema WHERE name='owner_host_drain'"
         )) == hashlib.sha256(bundle_path().with_name("0046.sql").read_bytes()).hexdigest()
+
+
+def test_peer_owner_uses_plane_tables_and_monotonic_observations(owner_schema):
+    from hypermesh_service.gateway_peer_owner import _READ, _REPORT
+
+    engine, _ = owner_schema
+    scope = {"tenant": uuid.uuid4(), "tunnel": uuid.uuid4(), "gateway": uuid.uuid4()}
+    directory = Path(schema_startup.__file__).parent / "migrations"
+    with engine.begin() as db:
+        db.exec_driver_sql("""CREATE TABLE hypermesh_tunnels (
+            id uuid PRIMARY KEY, tenant_id uuid, assigned_gateway_id uuid, status text, peer_public_key text)""")
+        db.exec_driver_sql((directory / "0050.sql").read_text())
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": str(scope["tenant"])})
+        db.execute(text("INSERT INTO hypermesh_tunnels VALUES (:tunnel, :tenant, :gateway, 'allocated', 'key')"), scope)
+        for replica, epoch in (("replica-a", 100), ("replica-b", 110), ("replica-a", 100)):
+            db.execute(_REPORT, scope | {"replica": replica, "epoch": epoch, "peer": "key"})
+        assert db.execute(_READ, scope | {"cutoff": 109}).mappings().one()["replica"] == "replica-b"
+        assert db.execute(_READ, scope | {"cutoff": 110}).first() is None
+        assert db.execute(_READ, scope | {"gateway": uuid.uuid4(), "cutoff": 99}).first() is None
+        db.execute(text("UPDATE hypermesh_tunnels SET status='revoked' WHERE id=:tunnel"), scope)
+        assert db.execute(_READ, scope | {"cutoff": 99}).first() is None

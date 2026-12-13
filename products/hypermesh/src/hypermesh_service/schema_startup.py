@@ -61,6 +61,7 @@ def _ready(connection, digest: str) -> bool:
         _device_reboot_hold_schema(connection)
         _fleet_management_schema(connection)
         _gateway_control_schema(connection)
+        _peer_owner_schema(connection)
         _squad_forum_schema(connection)
         _squad_p384_schema(connection)
         _quota_grant_schema(connection)
@@ -622,6 +623,23 @@ def _squad_p384_schema(connection):
         ), {"digest": digest})
     elif found != digest:
         raise ValueError("Plane Squad P-384 migration identity differs")
+
+
+def _peer_owner_schema(connection):
+    from hypermesh_service.owner_version import bundle_path
+
+    ddl = bundle_path().with_name("0050.sql").read_text()
+    digest = hashlib.sha256(ddl.encode()).hexdigest()
+    found = connection.scalar(text(
+        "SELECT sha256 FROM plane_feature_schema WHERE name='gateway_peer_owners'"
+    ))
+    if found is None:
+        connection.exec_driver_sql(ddl)
+        connection.execute(text(
+            "INSERT INTO plane_feature_schema VALUES ('gateway_peer_owners', :digest)"
+        ), {"digest": digest})
+    elif found != digest:
+        raise ValueError("Plane Gateway peer owner migration identity differs")
 
 
 if __name__ == '__main__':
