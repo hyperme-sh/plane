@@ -34,10 +34,10 @@
     }
   },
   "image": {
-    "ref": "registry.example/fixture/runtime@sha256:2d55427abb5fa0c5013985a7ef27a8821ae9046df165603219187c81923b2674",
+    "ref": "registry.example/fixture/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "local_tag": "registry.example/fixture/runtime:llama-v0.5.0",
-    "digest": "sha256:2d55427abb5fa0c5013985a7ef27a8821ae9046df165603219187c81923b2674",
-    "docker_image_inspect": "sha256:2d55427abb5fa0c5013985a7ef27a8821ae9046df165603219187c81923b2674 [\"registry.example/fixture/runtime@sha256:2d55427abb5fa0c5013985a7ef27a8821ae9046df165603219187c81923b2674\"]",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "docker_image_inspect": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa [\"registry.example/fixture/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
     "control_plane_image_digest_pinned": true
   },
   "llama_cpp": {
@@ -71,7 +71,7 @@
     "end_iso": "2026-09-25T00:03:11-04:00"
   },
   "commands": {
-    "docker_run": "docker run -d --name hm-bench-probe --runtime nvidia --network host -v /srv/workload/model.gguf:/models/model.gguf:ro -e LLAMA_ARG_JINJA=1 -e LLAMA_ARG_CTX_SIZE=16384 -e LLAMA_ARG_TIMEOUT=1800 --entrypoint /bin/sh registry.example/fixture/runtime@sha256:2d55427abb5fa0c5013985a7ef27a8821ae9046df165603219187c81923b2674 -c 'exec llama-server -m /models/model.gguf --host 127.0.0.1 --port 18080 --alias llama-3.1-8b-q4'",
+    "docker_run": "docker run -d --name hm-bench-probe --runtime nvidia --network host -v /srv/workload/model.gguf:/models/model.gguf:ro -e LLAMA_ARG_JINJA=1 -e LLAMA_ARG_CTX_SIZE=16384 -e LLAMA_ARG_TIMEOUT=1800 --entrypoint /bin/sh registry.example/fixture/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c 'exec llama-server -m /models/model.gguf --host 127.0.0.1 --port 18080 --alias llama-3.1-8b-q4'",
     "container_id": "ec0cf4533147bab2b5fa3dd0dd4ffa89074d5c3c584846f07715b7a9a3b10c55",
     "health_wait": "poll curl -s http://127.0.0.1:18080/health until {\"status\":\"ok\"} (healthy after ~8s)",
     "version": "docker run --rm --runtime nvidia --entrypoint /bin/sh <image> -c \"llama-server --version\"",

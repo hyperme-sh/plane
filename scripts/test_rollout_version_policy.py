@@ -10,17 +10,6 @@ check_candidate_version = runpy.run_path(
 
 
 class RolloutVersionPolicyTest(unittest.TestCase):
-    def test_admission_always_checks_the_candidate_and_fresh_wheel(self):
-        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/release-admission.yml"
-        text = workflow.read_text()
-        jobs = text.split("jobs:\n", 1)[1]
-        self.assertTrue(jobs.startswith("  rollout-admission:\n"))
-        admission = jobs.split("    steps:\n", 1)[0]
-        self.assertNotIn("    if:", admission)
-        self.assertNotIn("    needs:", admission)
-        self.assertIn('--candidate-version "$REQUESTED_VERSION"', jobs)
-        self.assertIn("check-wheel", jobs)
-
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

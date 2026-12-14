@@ -35,8 +35,7 @@ from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME, runtime_image
 CATALOG_LLAMA_8B = "llama-3.1-8b-q4"
 # Pinned GGUF artifact size supplied for the AGX64-1 gateway smoke.
 LLAMA_8B_SIZE_BYTES = 4_920_739_232
-# Match only the old built-in image when upgrading persisted seed rows.
-_LEGACY_LLAMA_DIGEST = "sha256:2d55427abb5fa0c5013985a7ef27a8821ae9046df165603219187c81923b2674"
+_LEGACY_LLAMA_REPOSITORY = "ghcr.io/hyperme-sh/llama-runtime"
 
 # Leftover alias. thin-v1 is the AGX host-class suite only.
 STUB_SUITE_ID = THIN_SUITE_ID
@@ -65,7 +64,8 @@ def _backfill_llama_8b_qualification(catalog, catalog_id=CATALOG_LLAMA_8B, class
     }
     if row.class_id != class_id:
         return
-    if row.origin == CatalogOrigin.SEED and (row.image_ref or "").endswith("@" + _LEGACY_LLAMA_DIGEST):
+    image = row.image_ref or ""
+    if row.origin == CatalogOrigin.SEED and image.startswith(_LEGACY_LLAMA_REPOSITORY + "@sha256:"):
         row = row.model_copy(update={"image_ref": SEEDED_LLAMA_RUNTIME})
         catalog[catalog_id] = row
     for key, expected in pins.items():

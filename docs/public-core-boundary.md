@@ -37,16 +37,16 @@ public dependencies from locked source revisions and builds temporary wheels und
 
 Publishing and moving TEST channel steps remain main-only and may keep their own
 environment or registry credentials where already defined; those are separate from
-package contract checks. Trusted main jobs build, verify and publish their own image on the same runner. Each checks the local image ID and source revision before pushing it.
+package contract checks. Trusted main jobs verify the source revision and image bytes before publishing
+the allocated semver.
 
 The audit scans committed source and every final-image layer, checks installed
 owner bytes, and inventories dependency licenses. Deleting a file in a later layer
-cannot hide it from the audit. Hosted TEST continues to follow the private
-`ghcr.io/hyperme-sh/plane/runtime:test`. For operator-managed deployments,
-`ghcr.io/hyperme-sh/plane/core:test` follows the qualified core from
-current `main`. Core CI verifies the moving tag with an anonymous pull and records
-the resolved digest. Owner-authorized stable publication also makes that release's
-core available on exact version and minor tags.
+cannot hide it from the audit. Hosted TEST uses the semver that Infra resolves from
+the hosted runtime's `latest` alias. The hosted runtime publishes that version
+to GHCR and ACR. Its ACR mirror must match before the workflow notifies Infra.
+Core publishes the same semver to GHCR and advances its self-hosting aliases
+from the audited build.
 
 Public access is configured on the existing `hypermesh-plane/core` GHCR package
 in its package settings. Visibility applies to the package. The hosted runtime
