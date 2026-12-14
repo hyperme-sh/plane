@@ -2,8 +2,8 @@
 
 Merges to main allocate the next patch in the frozen major.minor in
 `VERSION`. The hosted image publishes to GHCR and ACR under the immutable
-`vX.Y.Z` tag and advances `latest`. Infra resolves the TEST channel to a
-semver tag at deployment time. Core publishes the same version to GHCR and
+`vX.Y.Z` tag and advances `latest`. Infra's scheduled TEST rollout resolves the
+channel to a published semver tag. Core publishes the same version to GHCR and
 maintains its self-hosting aliases under the separate distribution policy.
 
 CI verifies published bytes and reports image digests for diagnostics. Source
