@@ -17,7 +17,7 @@ POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))
 container=$(docker run -d --network none \
   --mount "type=bind,src=$work/socket,dst=/var/run/postgresql" \
   -e POSTGRES_PASSWORD \
-  postgres:17@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1 \
+  postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49 \
   -c listen_addresses='')
 for ((i=0; i<60; i++)); do
   # The entrypoint briefly starts a temporary server during initdb.
