@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM python:3.13-alpine AS builder
-COPY --from=ghcr.io/astral-sh/uv:0.13.17 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
 WORKDIR /app
 RUN apk add --no-cache git ca-certificates
 COPY pyproject.toml uv.lock .python-version LICENSE NOTICE ./
