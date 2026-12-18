@@ -26,3 +26,10 @@ expected_generation and lowercase hexadecimal ciphertext (up to 8 MiB decoded).
 A generation conflict commits the newer verified floor and returns 409. Empty
 ciphertext retains a generation marker. Re-read and re-verify after a conflict
 or lost response. Never retry a signed write automatically.
+
+POST /api/v1/hypermesh/internal/payments/{tenant}/payer accepts a subject
+and requires PLANE_PAYMENT_PAYER_TOKEN. A single read-only snapshot resolves
+a user ID, issuer subject or recorded API key creator to user_id and subject.
+The response repeats actor and tenant_id. Missing bindings return two nulls.
+Conflicting identities return 409. This lookup attributes historical payments
+and grants no authority to initiate a charge or use a revoked key.

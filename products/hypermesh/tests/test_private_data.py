@@ -108,3 +108,25 @@ def test_keyring_conflict_commits_floor_before_rejection(peer, monkeypatch):
     assert response.json()["state"]["wraps"] == "ff"
     assert response.headers["cache-control"] == "no-store"
     assert client.post(path, json={**body, "ciphertext": "f"}).status_code == 422
+
+
+def test_payer_key_and_identity_share_one_snapshot(peer, monkeypatch):
+    client, tx = peer
+    monkeypatch.setenv(data.PAYER, data.PAYER)
+    tenant, user, key = uuid4(), uuid4(), uuid4()
+    path = f"payments/{tenant}/payer"
+    actor = "apikey:" + str(key)
+    client.headers["Authorization"] = "Bearer " + data.PAYMENT
+    assert client.post(path, json={"subject": actor}).status_code == 403
+    client.headers["Authorization"] = "Bearer " + data.PAYER
+    db = tx.__enter__.return_value
+    db.scalar.return_value = "person"
+    db.execute.return_value.all.return_value = [(user, "person")]
+    response = client.post(path, json={"subject": actor})
+    assert response.json() == dict(tenant_id=str(tenant), actor=actor, user_id=str(user), subject="person")
+    assert db.scalar.call_args.args[1] == {"key": key, "tenant": tenant}
+    assert db.execute.call_args.args[1] == {"tenant": tenant, "marker": "person", "id": None}
+    db.execute.return_value.all.return_value = [(user, "person"), (uuid4(), "person")]
+    assert client.post(path, json={"subject": actor}).status_code == 409
+    db.scalar.return_value = None
+    assert client.post(path, json={"subject": actor}).json()["subject"] is None
