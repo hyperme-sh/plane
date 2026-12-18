@@ -37,6 +37,53 @@ def test_plane_domain_ddl():
 
 
 @pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="isolated PostgreSQL fixture required")
+def test_cutover_as_non_bypass_owner():
+    root = Path(__file__).resolve().parents[1]
+    migrations = root / "products/hypermesh/src/hypermesh_service/migrations"
+    scripts = root / "scripts/cutover"
+    engine = create_engine(os.environ["TEST_DATABASE_URL"])
+    try:
+        with engine.connect() as db:
+            db.exec_driver_sql("CREATE ROLE cutover_owner NOLOGIN NOBYPASSRLS")
+            db.exec_driver_sql("CREATE SCHEMA cutover_fixture AUTHORIZATION cutover_owner")
+            db.exec_driver_sql("SET LOCAL ROLE cutover_owner")
+            db.exec_driver_sql("SET LOCAL search_path TO cutover_fixture")
+            for revision in (52, 53, 54, 57):
+                db.exec_driver_sql((migrations / f"{revision:04}.sql").read_text())
+            db.exec_driver_sql("""CREATE TABLE service_outbox (
+                id uuid PRIMARY KEY, tenant_id uuid NOT NULL, envelope jsonb NOT NULL,
+                created_at timestamptz NOT NULL, delivered_at timestamptz);
+                ALTER TABLE service_outbox ENABLE ROW LEVEL SECURITY;
+                ALTER TABLE service_outbox FORCE ROW LEVEL SECURITY;
+                CREATE POLICY tenant ON service_outbox
+                USING (tenant_id=nullif(current_setting('app.current_tenant_id',true),'')::uuid)""")
+            for script in ("stage_decisions", "stage_auth_events"):
+                db.exec_driver_sql((scripts / f"{script}.sql").read_text())
+            db.exec_driver_sql("INSERT INTO decision_counts VALUES (2,0)")
+            db.exec_driver_sql("INSERT INTO auth_event_counts VALUES (2,2)")
+            db.exec_driver_sql("""INSERT INTO auth_decisions SELECT gen_random_uuid(),
+                gen_random_uuid(), repeat('c',64), now() FROM generate_series(1,2)""")
+            db.exec_driver_sql("""INSERT INTO auth_sent SELECT id, tenant_id,
+                jsonb_build_object('service','auth-service','tenant_id',tenant_id), now(), now()
+                FROM auth_decisions""")
+            db.exec_driver_sql("INSERT INTO auth_received SELECT id,tenant_id,envelope,now() FROM auth_sent")
+            prior = str(uuid4())
+            db.execute(text("SELECT set_config('app.current_tenant_id',:id,true)"), {"id": prior})
+            for script in ("import_decisions", "import_auth_events"):
+                apply = (scripts / f"{script}.sql").read_text()
+                db.exec_driver_sql(apply)
+                db.exec_driver_sql(apply)
+                assert db.scalar(text("SELECT current_setting('app.current_tenant_id')")) == prior
+            assert db.scalar(text("SELECT count(*) FROM auth_token_issuance")) == 0
+            db.exec_driver_sql("RESET ROLE")
+            assert db.scalar(text("SELECT count(*) FROM auth_token_issuance")) == 2
+            assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 2
+            assert db.scalar(text("SELECT count(*) FROM consumer_event_inbox")) == 2
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="isolated PostgreSQL fixture required")
 def test_decision_import():
     from sqlalchemy.exc import DBAPIError
 

@@ -10,7 +10,9 @@ including the nil tenant, with row security set to off so a filtered export fail
 Use the column order below, preserve timestamp offsets and precision, and obtain
 independent counts from the same frozen sources. Protect snapshots like database
 backups. Use only the Plane migration connection with an owner-controlled search
-path and full row visibility. Do not grant these privileges to service clients.
+path. The destination import sets the tenant locally for each source partition,
+including the nil tenant, then restores the previous scope. Forced row security
+remains enabled. No service client needs migration privileges.
 
 In a single Plane migration transaction, execute `stage_decisions.sql`, populate
 the tables below via the migration connection's COPY FROM STDIN interface,
