@@ -130,3 +130,30 @@ def test_payer_key_and_identity_share_one_snapshot(peer, monkeypatch):
     assert client.post(path, json={"subject": actor}).status_code == 409
     db.scalar.return_value = None
     assert client.post(path, json={"subject": actor}).json()["subject"] is None
+
+
+def test_webhook_scope_and_paging(peer, monkeypatch):
+    client, tx = peer
+    monkeypatch.setenv(data.WEBHOOK, data.WEBHOOK)
+    path = "payments/webhook-settings"
+    tenant = uuid4()
+    client.headers["Authorization"] = "Bearer " + data.PAYMENT
+    assert client.get(path).status_code == 403
+    client.headers["Authorization"] = "Bearer " + data.WEBHOOK
+    db = tx.__enter__.return_value
+    db.execute.return_value.all.return_value = [("example",)]
+    response = client.get(path, params={"tenant": str(tenant)})
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"bindings": [{"tenant_id": str(tenant), "secret": "example"}], "next_after": None}
+    db.scalars.assert_not_called()
+    assert db.execute.call_args.args[1] == {"tenant": tenant}
+    assert client.get(path, params={"tenant": str(tenant), "after": str(tenant)}).status_code == 422
+    db.execute.return_value.all.return_value = [("one",), ("two",)]
+    assert client.get(path, params={"tenant": str(tenant)}).status_code == 409
+    tenants = sorted(uuid4() for _ in range(65))
+    db.scalars.return_value.all.return_value = tenants
+    db.execute.return_value.all.return_value = []
+    assert client.get(path).json() == {"bindings": [], "next_after": str(tenants[63])}
+    db.scalars.return_value.all.return_value = [tenants[-1]]
+    assert client.get(path, params={"after": str(tenants[63])}).json()["next_after"] is None
+    assert db.scalars.call_args.args[1] == {"after": tenants[63]}

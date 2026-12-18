@@ -16,12 +16,13 @@ PAYMENT = "PLANE_PAYMENT_SETTINGS_TOKEN"
 RESET = "PLANE_USER_RESET_TOKEN"
 KEYRING = "PLANE_ACL_KEYRING_TOKEN"
 PAYER = "PLANE_PAYMENT_PAYER_TOKEN"
+WEBHOOK = "PLANE_PAYMENT_WEBHOOK_TOKEN"
 
 
 def database(request, name):
     secret = os.environ.get(name, "").strip()
     if not secret or any(secret == os.getenv(other, "").strip()
-                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, PAYER) if other != name):
+                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, PAYER, WEBHOOK) if other != name):
         raise HTTPException(503, "Operation unavailable")
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), f"Bearer {secret}".encode()):
@@ -297,3 +298,44 @@ def payer(tenant: UUID, body: PayerLookup, request: Request):
         raise HTTPException(503, "Payer lookup unavailable") from None
     return result(tenant_id=str(tenant), actor=body.subject,
                   user_id=str(row[0]) if row else None, subject=row[1] if row else None)
+
+
+def _webhook_binding(db, tenant):
+    db.execute(text("SELECT set_config('app.current_tenant_id',:id,true)"), {"id": str(tenant)})
+    rows = db.execute(text("""
+        SELECT webhook_secret FROM payment_provider_settings
+        WHERE tenant_id=:tenant AND length(webhook_secret)>0 LIMIT 2
+    """), {"tenant": tenant}).all()
+    if len(rows) > 1:
+        raise HTTPException(409, "Ambiguous webhook settings")
+    if not rows:
+        return None
+    secret = rows[0][0]
+    if not secret.isascii() or not secret.isprintable() or secret != secret.strip() or len(secret) > 1024:
+        raise HTTPException(503, "Invalid webhook settings")
+    return {"tenant_id": str(tenant), "secret": secret}
+
+
+@router.get("/payments/webhook-settings")
+def webhook_settings(request: Request, tenant: UUID | None = None, after: UUID | None = None):
+    engine = database(request, WEBHOOK)
+    if (tenant and after) or (tenant and not tenant.int) or (after and not after.int):
+        raise HTTPException(422, "Invalid webhook scope")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            db.execute(text("SET LOCAL statement_timeout='2000ms'"))
+            if tenant:
+                tenants = [tenant]
+            else:
+                tenants = db.scalars(text("""
+                    SELECT id FROM tenants WHERE id > :after ORDER BY id LIMIT 65
+                """), {"after": after or UUID(int=0)}).all()
+            bindings = []
+            for identifier in tenants[:64]:
+                binding = _webhook_binding(db, identifier)
+                if binding:
+                    bindings.append(binding)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Webhook settings unavailable") from None
+    return result(bindings=bindings, next_after=str(tenants[63]) if len(tenants) > 64 else None)
