@@ -14,12 +14,13 @@ STATUS = "PLANE_USER_STATUS_TOKEN"
 REPLAY = "PLANE_ACL_CHECKPOINT_TOKEN"
 PAYMENT = "PLANE_PAYMENT_SETTINGS_TOKEN"
 RESET = "PLANE_USER_RESET_TOKEN"
+KEYRING = "PLANE_ACL_KEYRING_TOKEN"
 
 
 def database(request, name):
     secret = os.environ.get(name, "").strip()
     if not secret or any(secret == os.getenv(other, "").strip()
-                         for other in (STATUS, REPLAY, PAYMENT, RESET) if other != name):
+                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING) if other != name):
         raise HTTPException(503, "Operation unavailable")
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), f"Bearer {secret}".encode()):
@@ -161,3 +162,88 @@ def reset_target(request: Request, body: ResetTarget):
         raise HTTPException(409, "Reset target mismatch")
     return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id),
                   subject=row[0], email=row[1])
+
+
+class KeyringPrincipal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    principal: str = Field(pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")
+
+
+class Observation(KeyringPrincipal):
+    head: int = Field(ge=0, le=9007199254740991)
+
+
+class KeyringChange(Observation):
+    kind: str = Field(pattern="^(recovery|wraps)$")
+    expected_generation: int = Field(ge=0, le=9007199254740991)
+    ciphertext: str = Field(max_length=16777216, pattern="^([0-9a-f]{2})*$")
+
+
+def keyring_row(db, body):
+    args = {"principal": body.principal}
+    changing = isinstance(body, Observation)
+    if changing:
+        db.execute(text("""
+            INSERT INTO sociacl_keyring_state(principal) VALUES (:principal)
+            ON CONFLICT (principal) DO NOTHING
+        """), args)
+    columns = """
+        SELECT head_floor, recovery_generation, wrap_generation, recovery, wraps
+        FROM sociacl_keyring_state WHERE principal=:principal
+    """
+    row = db.execute(text(columns + (" FOR UPDATE" if changing else "")), args).mappings().one_or_none()
+    if not changing:
+        return row
+    if row is None or body.head < row["head_floor"]:
+        raise HTTPException(409, "Stale keyring head")
+    args["head"] = body.head
+    db.execute(text("""
+        UPDATE sociacl_keyring_state SET head_floor=:head WHERE principal=:principal
+    """), args)
+    if isinstance(body, KeyringChange):
+        generation = row["recovery_generation" if body.kind == "recovery" else "wrap_generation"]
+        if generation != body.expected_generation or generation == 9007199254740991:
+            # Return normally to commit the verified floor even on generation conflict.
+            return None
+        args["payload"] = bytes.fromhex(body.ciphertext)
+        statement = """
+            UPDATE sociacl_keyring_state SET recovery=:payload,
+                recovery_generation=recovery_generation+1 WHERE principal=:principal
+        """ if body.kind == "recovery" else """
+            UPDATE sociacl_keyring_state SET wraps=:payload,
+                wrap_generation=wrap_generation+1 WHERE principal=:principal
+        """
+        db.execute(text(statement), args)
+    return db.execute(text(columns), args).mappings().one()
+
+
+def keyring_operation(body, request):
+    engine = database(request, KEYRING)
+    try:
+        with engine.begin() as db:
+            row = keyring_row(db, body)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Keyring unavailable") from None
+    if row is None:
+        if isinstance(body, Observation):
+            raise HTTPException(409, "Keyring generation conflict")
+        return result(principal=body.principal, state=None)
+    state = dict(row)
+    for field in ("recovery", "wraps"):
+        state[field] = bytes(state[field]).hex()
+    return result(principal=body.principal, state=state)
+
+
+@router.post("/acl/keyring/read")
+def keyring_read(body: KeyringPrincipal, request: Request):
+    return keyring_operation(body, request)
+
+
+@router.post("/acl/keyring/observe")
+def keyring_observe(body: Observation, request: Request):
+    return keyring_operation(body, request)
+
+
+@router.post("/acl/keyring/change")
+def keyring_change(body: KeyringChange, request: Request):
+    return keyring_operation(body, request)

@@ -17,3 +17,12 @@ GET /api/v1/hypermesh/internal/user/reset-target/ready checks query access.
 POST /api/v1/hypermesh/internal/user/reset-target accepts tenant_id, user_id
 and email. Only an active matching identity in an active tenant returns its
 bound subject and canonical email. Plane never triggers a password action.
+
+Only the trusted ACL verifier receives PLANE_ACL_KEYRING_TOKEN. It verifies
+signatures, history and ciphertext before submitting any change. POST to
+/api/v1/hypermesh/internal/acl/keyring/read with a P-384 principal, observe
+with an additional verified head, or change with head, kind (wraps or recovery),
+expected_generation and lowercase hexadecimal ciphertext (up to 8 MiB decoded).
+A generation conflict commits the newer verified floor and returns 409. Empty
+ciphertext retains a generation marker. Re-read and re-verify after a conflict
+or lost response. Never retry a signed write automatically.
