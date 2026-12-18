@@ -266,6 +266,7 @@ def create_app(
         outcome_stop = asyncio.Event()
         outcome_relay = None
         owner_event_relay = None
+        auth_relay = None
         meter_relay = None
         if enable_db_middleware and test_event_sink is None:
             from hypermesh_service.lease_outcome_relay import start_lease_outcome_relay
@@ -273,7 +274,10 @@ def create_app(
             outcome_relay = start_lease_outcome_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
-            from hypermesh_service.owner_event_relay import start_owner_event_relay
+            from hypermesh_service.owner_event_relay import start_owner_event_relay, start_auth_relay
+            auth_relay = start_auth_relay(
+                settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
+            )
             owner_event_relay = start_owner_event_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
@@ -299,6 +303,8 @@ def create_app(
             if meter_relay is not None:
                 await _join_worker(meter_relay)
             if store.meter_sender is not None:store.meter_sender.close()
+            if auth_relay is not None:
+                await _join_worker(auth_relay)
             if owner_event_relay is not None:
                 await _join_worker(owner_event_relay)
             if outcome_relay is not None:
@@ -476,6 +482,8 @@ def create_app(
     from hypermesh_service.protection_routes import router as protection_review_router
     from controlplane_events.http_consumer import consumer_router
     from hypermesh_service.peer_routes import router as peer_router
+    from hypermesh_service.auth_issuance import router as issuance_router
+    app.include_router(issuance_router, prefix="/api/v1")
     app.include_router(peer_router, prefix='/api/v1')
     app.include_router(consumer_router(), prefix='/api/v1')
     app.include_router(protection_review_router, prefix="/api/v1")
