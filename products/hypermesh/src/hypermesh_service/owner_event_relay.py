@@ -26,7 +26,18 @@ EVENT_TYPES = (
 )
 
 
+AUTH_TYPES = ("auth.login.success.v1", "auth.token.issued.v1")
+
+
+def relay_auth_batch(engine, tenant_id, sender, *, limit=100):
+    return _relay(engine, tenant_id, sender, AUTH_TYPES, limit)
+
+
 def relay_owner_batch(engine, tenant_id, sender, *, limit=100):
+    return _relay(engine, tenant_id, sender, EVENT_TYPES, limit)
+
+
+def _relay(engine, tenant_id, sender, event_types, limit):
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError("Invalid owner event batch limit")
     with engine.begin() as db:
@@ -41,14 +52,14 @@ def relay_owner_batch(engine, tenant_id, sender, *, limit=100):
               AND envelope->>'event_type' IN :event_types
             ORDER BY created_at,id LIMIT :limit FOR UPDATE SKIP LOCKED"""
             ).bindparams(bindparam("event_types", expanding=True)),
-            {"tenant": tenant_id, "event_types": EVENT_TYPES, "limit": limit},
+            {"tenant": tenant_id, "event_types": event_types, "limit": limit},
         ).all()
         for identifier, payload in rows:
             envelope = ControlPlaneEventEnvelope.model_validate(payload)
             validate_event_envelope(envelope)
             if (
                 envelope.tenant_id != tenant_id
-                or envelope.event_type not in EVENT_TYPES
+                or envelope.event_type not in event_types
             ):
                 raise ValueError("Owner event scope differs")
             sender(identifier, envelope)
@@ -78,3 +89,13 @@ def start_owner_event_relay(database_url, stop, *, blocked=lambda: False, engine
             database_url, sender, stop, blocked=blocked, batch=relay_owner_batch, engine=engine
         )
     )
+
+def start_auth_relay(database_url, stop, *, blocked, engine):
+    url = os.getenv("HYPERMESH_EVENTS_INGEST_URL", "").strip()
+    token = os.getenv("AUTH_EVENTS_PRODUCER_TOKEN", "").strip()
+    if not database_url or not url or not token:
+        return None
+    return asyncio.create_task(run_lease_outcome_relay(
+        database_url, HttpEventSender(url, token), stop,
+        blocked=blocked, batch=relay_auth_batch, engine=engine,
+    ))

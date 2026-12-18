@@ -1270,3 +1270,21 @@ Plane uses its existing `HOST_IDENTITY_OWNER_URL`,
 these reads. The marketplace identifier is the `tenant_id` in Plane's existing
 `GET /api/v1/hypermesh/public/host-installation` response. Marketplace
 provisioning remains with the identity owner.
+
+## Auth issuance
+
+Auth sends a bearer credential dedicated to this operation
+(`PLANE_AUTH_ISSUANCE_TOKEN`) to
+`POST /api/v1/hypermesh/internal/auth/issuances` over private HTTPS.
+Send `token_sha256` (lowercase hex), `tenant_id` (nonzero UUID or null) and
+`events`. For a tenant, include one or both distinct Auth login success and
+token issued v1 events as `event_type` and `payload`. For unscoped tokens send
+an empty list. Never transmit the issued token. Plane derives the existing
+UUIDs and returns `issuance_id` and ordered `event_ids` after commit. Retry
+the identical request on uncertain delivery. A conflict returns 409 and
+rolls back the batch. Invalid requests return 422, unauthorized requests
+403 and missing configuration or storage 503.
+
+Configure a distinct Auth producer credential in `AUTH_EVENTS_PRODUCER_TOKEN`
+for Plane to forward these rows to `HYPERMESH_EVENTS_INGEST_URL`. Without it
+the events remain queued. Keep the Plane producer credential separate.
