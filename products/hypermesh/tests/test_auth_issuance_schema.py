@@ -33,10 +33,10 @@ def test_domain_migrations_install_in_order_and_refuse_drift():
     db.scalar.side_effect = lambda query, params: installed.get(params["name"])
     db.execute.side_effect = lambda query, params: installed.update({params["name"]: params["digest"]})
     _domain_schema(db)
-    assert list(installed) == ["identity_scope", "acl_policy", "payment_ledger", "storage_settings"]
+    assert list(installed) == ["identity_scope", "acl_policy", "payment_ledger", "storage_settings", "consumer_event_inbox"]
     _domain_schema(db)
-    assert db.exec_driver_sql.call_count == 4
+    assert db.exec_driver_sql.call_count == 5
     installed["acl_policy"] = "unexpected"
     with pytest.raises(ValueError, match="acl_policy"):
         _domain_schema(db)
-    assert db.exec_driver_sql.call_count == 4
+    assert db.exec_driver_sql.call_count == 5
