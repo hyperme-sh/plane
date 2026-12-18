@@ -476,6 +476,8 @@ def create_app(
     from hypermesh_service.protection_routes import router as protection_review_router
     from controlplane_events.http_consumer import consumer_router
     from hypermesh_service.peer_routes import router as peer_router
+    from hypermesh_service.private_data import router as private_data_router
+    app.include_router(private_data_router, prefix="/api/v1")
     app.include_router(peer_router, prefix='/api/v1')
     app.include_router(consumer_router(), prefix='/api/v1')
     app.include_router(protection_review_router, prefix="/api/v1")
