@@ -13,12 +13,13 @@ router = APIRouter(prefix="/hypermesh/internal")
 STATUS = "PLANE_USER_STATUS_TOKEN"
 REPLAY = "PLANE_ACL_CHECKPOINT_TOKEN"
 PAYMENT = "PLANE_PAYMENT_SETTINGS_TOKEN"
+RESET = "PLANE_USER_RESET_TOKEN"
 
 
 def database(request, name):
     secret = os.environ.get(name, "").strip()
     if not secret or any(secret == os.getenv(other, "").strip()
-                         for other in (STATUS, REPLAY, PAYMENT) if other != name):
+                         for other in (STATUS, REPLAY, PAYMENT, RESET) if other != name):
         raise HTTPException(503, "Operation unavailable")
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), f"Bearer {secret}".encode()):
@@ -116,3 +117,47 @@ def payment_settings(tenant: UUID, request: Request):
     except SQLAlchemyError:
         raise HTTPException(503, "Settings unavailable") from None
     return result(tenant_id=str(tenant), configured=bool(rows), key=rows[0][0] if rows else None)
+
+
+class ResetTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    user_id: UUID
+    email: str = Field(min_length=3, max_length=512)
+
+
+def reset_lookup(request, body):
+    engine = database(request, RESET)
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("SET LOCAL statement_timeout='2000ms'"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
+                       {"tenant": str(body.tenant_id)})
+            row = db.execute(text("""
+                SELECT u.keycloak_sub, u.email FROM users u
+                JOIN tenants t ON t.id = u.tenant_id
+                WHERE u.id=:user AND t.id=:tenant AND t.is_active
+                  AND u.is_active AND u.deleted_at IS NULL
+            """), {"user": body.user_id, "tenant": body.tenant_id}).one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(503, "Reset lookup unavailable") from None
+    return row
+
+
+@router.get("/user/reset-target/ready")
+def reset_ready(request: Request):
+    reset_lookup(request, ResetTarget(tenant_id=UUID(int=0), user_id=UUID(int=0), email="n/a"))
+    return result(ready=True)
+
+
+@router.post("/user/reset-target")
+def reset_target(request: Request, body: ResetTarget):
+    if not body.tenant_id.int or not body.user_id.int or not body.email.strip():
+        raise HTTPException(422, "Reset target required")
+    row = reset_lookup(request, body)
+    if (row is None or not row[0] or not row[0].strip()
+            or row[1].strip().casefold() != body.email.strip().casefold()):
+        raise HTTPException(409, "Reset target mismatch")
+    return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id),
+                  subject=row[0], email=row[1])
