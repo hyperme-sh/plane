@@ -68,3 +68,40 @@ def test_decision_import():
             assert db.scalar(text("SELECT consumed_at FROM sociacl_checkpoint_requests")) == 42
     finally:
         engine.dispose()
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="isolated PostgreSQL fixture required")
+def test_auth_event_import():
+    from sqlalchemy.exc import DBAPIError
+
+    root = Path(__file__).resolve().parents[1]
+    scripts = root / "scripts/cutover"
+    migrations = root / "products/hypermesh/src/hypermesh_service/migrations"
+    apply = (scripts / "import_auth_events.sql").read_text()
+    engine = create_engine(os.environ["TEST_DATABASE_URL"])
+    try:
+        with engine.connect() as db:
+            db.exec_driver_sql("CREATE SCHEMA event_fixture")
+            db.exec_driver_sql("SET LOCAL search_path TO event_fixture")
+            db.exec_driver_sql((migrations / "0057.sql").read_text())
+            db.exec_driver_sql("""CREATE TABLE service_outbox (
+                id uuid PRIMARY KEY, tenant_id uuid NOT NULL, envelope jsonb NOT NULL,
+                created_at timestamptz NOT NULL, delivered_at timestamptz)""")
+            db.exec_driver_sql((scripts / "stage_auth_events.sql").read_text())
+            db.exec_driver_sql("INSERT INTO auth_event_counts VALUES (1,1)")
+            db.exec_driver_sql("""INSERT INTO auth_sent SELECT gen_random_uuid(), tenant,
+                jsonb_build_object('service','auth-service','tenant_id',tenant), now(), now()
+                FROM (SELECT gen_random_uuid() AS tenant) t""")
+            with pytest.raises(DBAPIError), db.begin_nested():
+                db.exec_driver_sql("UPDATE auth_sent SET delivered_at=NULL")
+            db.exec_driver_sql("INSERT INTO auth_received SELECT id,tenant_id,envelope,now() FROM auth_sent")
+            db.exec_driver_sql("INSERT INTO consumer_event_inbox SELECT 'another', * FROM auth_received")
+            db.exec_driver_sql(apply)
+            db.exec_driver_sql(apply)
+            assert db.scalar(text("SELECT count(*) FROM consumer_event_inbox")) == 2
+            assert db.scalar(text("SELECT count(delivered_at) FROM service_outbox")) == 1
+            db.exec_driver_sql("UPDATE auth_received SET received_at=now()+interval '1 day'")
+            with pytest.raises(DBAPIError, match="Conflicting Auth"), db.begin_nested():
+                db.exec_driver_sql(apply)
+    finally:
+        engine.dispose()

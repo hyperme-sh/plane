@@ -25,3 +25,21 @@ then execute `import_decisions.sql` and commit only on success.
 The import locks both destinations against concurrent writes. Identical rows
 are accepted on retry. A missing row, duplicate source key or conflicting
 destination aborts the transaction. Unrelated destination rows remain intact.
+
+## Auth event history
+
+Install 0057 first. Stop Auth writers, drain the legacy relay, then stop the relay
+and freeze the source. Never omit pending events from the snapshot. The staging
+table rejects pending rows so that no import can implicitly acknowledge them.
+Use the same transaction and snapshot precautions as above. Execute
+`stage_auth_events.sql`, copy the following rows, then run `import_auth_events.sql`
+before committing. Both sets of scripts can share one transaction.
+
+| Temporary table | Frozen source | Columns |
+| --- | --- | --- |
+| auth_sent | Auth service_outbox | id, tenant_id, envelope, created_at, delivered_at |
+| auth_received | Auth event_inbox | event_id, tenant_id, envelope, received_at |
+| auth_event_counts | independent totals including all outbox rows | sent, received |
+
+Delivered events retain their original IDs and delivery times. Received event
+IDs are scoped to the Auth consumer and cannot suppress Plane delivery.
