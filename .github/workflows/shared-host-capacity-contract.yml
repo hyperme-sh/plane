@@ -23,3 +23,4 @@ jobs:
           uv run --isolated --no-project --with pytest==9.2.0
           --with sqlalchemy==2.1.8 --with 'psycopg[binary]==3.3.8'
           python -m pytest -q tests_tools/test_shared_host_capacity_postgres.py
+          tests_tools/test_domain_schema_postgres.py
