@@ -15,12 +15,13 @@ REPLAY = "PLANE_ACL_CHECKPOINT_TOKEN"
 PAYMENT = "PLANE_PAYMENT_SETTINGS_TOKEN"
 RESET = "PLANE_USER_RESET_TOKEN"
 KEYRING = "PLANE_ACL_KEYRING_TOKEN"
+PAYER = "PLANE_PAYMENT_PAYER_TOKEN"
 
 
 def database(request, name):
     secret = os.environ.get(name, "").strip()
     if not secret or any(secret == os.getenv(other, "").strip()
-                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING) if other != name):
+                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, PAYER) if other != name):
         raise HTTPException(503, "Operation unavailable")
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), f"Bearer {secret}".encode()):
@@ -247,3 +248,52 @@ def keyring_observe(body: Observation, request: Request):
 @router.post("/acl/keyring/change")
 def keyring_change(body: KeyringChange, request: Request):
     return keyring_operation(body, request)
+
+
+class PayerLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject: str = Field(min_length=1, max_length=512)
+
+
+def payer_binding(db, tenant, subject):
+    marker = subject
+    if subject.startswith("apikey:"):
+        try:
+            key_id = UUID(subject[7:])
+        except ValueError:
+            return None
+        marker = db.scalar(text("""
+            SELECT created_by_sub FROM api_keys WHERE id=:key AND tenant_id=:tenant
+        """), {"key": key_id, "tenant": tenant})
+        if not marker or "@" in marker or marker.startswith("apikey:"):
+            return None
+    try:
+        local_id = UUID(marker)
+    except ValueError:
+        local_id = None
+    rows = db.execute(text("""
+        SELECT id,keycloak_sub FROM users WHERE tenant_id=:tenant
+        AND (id=CAST(:id AS uuid) OR keycloak_sub=:marker) LIMIT 2
+    """), {"tenant": tenant, "id": local_id, "marker": marker}).all()
+    if not rows:
+        return None
+    if len(rows) != 1 or not rows[0][1] or not rows[0][1].strip() or rows[0][1].startswith("apikey:"):
+        raise HTTPException(409, "Ambiguous payer identity")
+    return rows[0]
+
+
+@router.post("/payments/{tenant}/payer")
+def payer(tenant: UUID, body: PayerLookup, request: Request):
+    engine = database(request, PAYER)
+    if not tenant.int or not body.subject.strip() or body.subject != body.subject.strip():
+        raise HTTPException(422, "Payer identity required")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
+                       {"tenant": str(tenant)})
+            row = payer_binding(db, tenant, body.subject)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Payer lookup unavailable") from None
+    return result(tenant_id=str(tenant), actor=body.subject,
+                  user_id=str(row[0]) if row else None, subject=row[1] if row else None)
