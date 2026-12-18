@@ -1,14 +1,13 @@
 """Payment reads committed lease state through a dedicated owner credential."""
 
 from datetime import datetime, timezone
-import hmac
-import os
-from pathlib import Path
 import uuid
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import text
 from hypermesh_service.lease_outcomes import outcome_from_row
 from hypermesh_service.persist import OWNER_TENANT_SQL
+
+from hypermesh_service.data_credentials import OUTCOMES, authorize_data
 
 router = APIRouter()
 
@@ -105,17 +104,7 @@ def checkout_quote(lease, readiness):
 
 
 def require_payment_read(request: Request) -> uuid.UUID:
-    expected = os.environ.get("PLANE_PAYMENT_READ_TOKEN", "")
-    token_file = os.environ.get("PLANE_PAYMENT_READ_TOKEN_FILE", "")
-    if token_file:
-        if expected:
-            raise HTTPException(503, "Configure one payment read token source")
-        expected = Path(token_file).read_text().strip()
-    supplied = request.headers.get("authorization", "")
-    if not expected or expected != expected.strip():
-        raise HTTPException(503, "Payment read authentication is not configured")
-    if not hmac.compare_digest(supplied.encode(), ("Bearer " + expected).encode()):
-        raise HTTPException(401, "Payment read credential required")
+    authorize_data(request, OUTCOMES, denied=401)
     try:
         return uuid.UUID(request.headers.get("X-Tenant-ID", ""))
     except ValueError:
