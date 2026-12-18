@@ -499,6 +499,8 @@ def create_app(
         app.include_router(billing_router, prefix="/api/v1")
     from hypermesh_service.bot_routes import router as bot_router
     from hypermesh_service.squad_routes import router as squad_router
+    from hypermesh_service.private_data import router as private_data_router
+    app.include_router(private_data_router, prefix="/api/v1")
     app.include_router(bot_router, prefix="/api/v1")
     app.include_router(squad_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")
