@@ -122,7 +122,7 @@
     "squad_account_links": "other_owner_or_payload",
     "squad_bot_bindings": "other_owner_or_payload",
     "storage_settings": "other_owner_or_payload",
-    "stripe_settings": "other_owner_or_payload",
+    "payment_provider_settings": "other_owner_or_payload",
     "subscription_plans": "other_owner_or_payload",
     "tenants": "other_owner_or_payload",
     "user_group_memberships": "other_owner_or_payload",

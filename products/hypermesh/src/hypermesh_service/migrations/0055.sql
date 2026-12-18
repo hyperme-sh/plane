@@ -17,17 +17,17 @@ CREATE TABLE billing_records (
     canceled_at TIMESTAMP WITH TIME ZONE,
     cancellation_reason TEXT,
     metadata JSONB DEFAULT '{}'::jsonb NOT NULL,
-    stripe_customer_id VARCHAR(255),
-    stripe_subscription_id VARCHAR(255),
-    stripe_session_id VARCHAR(255),
+    customer_reference VARCHAR(255),
+    subscription_reference VARCHAR(255),
+    checkout_reference VARCHAR(255),
     PRIMARY KEY (id)
 )
 
 ;
 
-CREATE INDEX ix_billing_session ON billing_records (stripe_session_id);
+CREATE INDEX ix_billing_session ON billing_records (checkout_reference);
 
-CREATE INDEX ix_billing_tenant_sub ON billing_records (tenant_id, stripe_subscription_id);
+CREATE INDEX ix_billing_tenant_sub ON billing_records (tenant_id, subscription_reference);
 
 ALTER TABLE "billing_records" ENABLE ROW LEVEL SECURITY; ALTER TABLE "billing_records" FORCE ROW LEVEL SECURITY; CREATE POLICY owner_tenant ON "billing_records" USING ((tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'') OR (tenant_id IS NULL AND nullif(current_setting('app.current_tenant_id',true),'') IS NULL))) WITH CHECK ((tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'') OR (tenant_id IS NULL AND nullif(current_setting('app.current_tenant_id',true),'') IS NULL)));
 
@@ -144,21 +144,21 @@ CREATE TABLE connect_recipient_accounts (
     state VARCHAR(2),
     adoption JSONB,
     adoption_result JSONB,
-    stripe_account_id VARCHAR(255),
+    provider_account_reference VARCHAR(255),
     creation_status VARCHAR(32) DEFAULT 'pending_creation' NOT NULL,
     capability_status VARCHAR(64),
     capability_observed_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     PRIMARY KEY (tenant_id, host_org_id),
-    CONSTRAINT ck_recipient_adoption_binding CHECK (adoption IS NULL OR stripe_account_id IS NULL OR stripe_account_id = adoption->>'account_id'),
+    CONSTRAINT ck_recipient_adoption_binding CHECK (adoption IS NULL OR provider_account_reference IS NULL OR provider_account_reference = adoption->>'account_id'),
     CONSTRAINT ck_connect_recipient_mode CHECK (NOT livemode),
     CONSTRAINT ck_connect_recipient_state CHECK ((country = 'US' AND state IS NOT NULL AND state IN ('AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY') AND (payout_method = 'fiat_bank' OR state NOT IN ('NY', 'HI'))) OR (country <> 'US' AND state IS NULL)),
     CONSTRAINT ck_connect_recipient_legal_type CHECK (legal_type IN ('individual', 'sole_proprietor') OR (payout_method = 'fiat_bank' AND legal_type = 'company')),
-    CONSTRAINT ck_connect_recipient_observation CHECK ((capability_status IS NULL AND capability_observed_at IS NULL) OR (stripe_account_id IS NOT NULL AND capability_status IS NOT NULL AND length(trim(capability_status)) > 0 AND capability_observed_at IS NOT NULL)),
-    CONSTRAINT ck_recipient_adoption_result CHECK (adoption_result IS NULL OR (adoption IS NOT NULL AND stripe_account_id IS NOT NULL AND creation_status = 'bound' AND jsonb_typeof(adoption_result) = 'object')),
-    CONSTRAINT uq_connect_recipient_account UNIQUE (stripe_account_id),
-    CONSTRAINT ck_connect_recipient_account CHECK (stripe_account_id IS NULL OR stripe_account_id ~ '^acct_[A-Za-z0-9]+$'),
-    CONSTRAINT ck_connect_recipient_binding CHECK ((creation_status = 'bound' AND stripe_account_id IS NOT NULL) OR (creation_status IN ('pending_creation', 'reconciliation_required') AND stripe_account_id IS NULL)),
+    CONSTRAINT ck_connect_recipient_observation CHECK ((capability_status IS NULL AND capability_observed_at IS NULL) OR (provider_account_reference IS NOT NULL AND capability_status IS NOT NULL AND length(trim(capability_status)) > 0 AND capability_observed_at IS NOT NULL)),
+    CONSTRAINT ck_recipient_adoption_result CHECK (adoption_result IS NULL OR (adoption IS NOT NULL AND provider_account_reference IS NOT NULL AND creation_status = 'bound' AND jsonb_typeof(adoption_result) = 'object')),
+    CONSTRAINT uq_connect_recipient_account UNIQUE (provider_account_reference),
+    CONSTRAINT ck_connect_recipient_account CHECK (provider_account_reference IS NULL OR provider_account_reference ~ '^acct_[A-Za-z0-9]+$'),
+    CONSTRAINT ck_connect_recipient_binding CHECK ((creation_status = 'bound' AND provider_account_reference IS NOT NULL) OR (creation_status IN ('pending_creation', 'reconciliation_required') AND provider_account_reference IS NULL)),
     CONSTRAINT ck_connect_recipient_country CHECK (country ~ '^[A-Z]{2}$'),
     CONSTRAINT ck_recipient_adoption_plan CHECK (adoption IS NULL OR (jsonb_typeof(adoption) = 'object' AND adoption ?& ARRAY['account_id','owner_sub','mapping','ownership','original'] AND jsonb_typeof(adoption->'account_id') = 'string' AND jsonb_typeof(adoption->'owner_sub') = 'string' AND jsonb_typeof(adoption->'mapping') = 'object' AND jsonb_typeof(adoption->'ownership') = 'object' AND jsonb_typeof(adoption->'original') = 'object' AND adoption->>'account_id' ~ '^acct_[A-Za-z0-9]+$' AND length(adoption->>'owner_sub') BETWEEN 1 AND 512)),
     CONSTRAINT uq_connect_recipient_attempt UNIQUE (attempt_id),
@@ -167,7 +167,7 @@ CREATE TABLE connect_recipient_accounts (
 
 ;
 
-CREATE UNIQUE INDEX uq_recipient_reserved_account ON connect_recipient_accounts (COALESCE(stripe_account_id, adoption->>'account_id'));
+CREATE UNIQUE INDEX uq_recipient_reserved_account ON connect_recipient_accounts (COALESCE(provider_account_reference, adoption->>'account_id'));
 
 ALTER TABLE "connect_recipient_accounts" ENABLE ROW LEVEL SECURITY; ALTER TABLE "connect_recipient_accounts" FORCE ROW LEVEL SECURITY; CREATE POLICY owner_tenant ON "connect_recipient_accounts" USING (tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'')) WITH CHECK (tenant_id::text = nullif(current_setting('app.current_tenant_id',true),''));
 
@@ -235,22 +235,22 @@ CREATE TABLE payer_mismatch_accounts (
 ;
 
 
-CREATE TABLE stripe_settings (
+CREATE TABLE payment_provider_settings (
     id UUID NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     tenant_id UUID,
     default_currency VARCHAR(8) NOT NULL,
-    stripe_webhook_secret TEXT NOT NULL,
+    webhook_secret TEXT NOT NULL,
     mode VARCHAR(32) NOT NULL,
     trial_period_days INTEGER NOT NULL,
-    stripe_secret_key TEXT,
+    provider_secret_key TEXT,
     PRIMARY KEY (id)
 )
 
 ;
 
-ALTER TABLE "stripe_settings" ENABLE ROW LEVEL SECURITY; ALTER TABLE "stripe_settings" FORCE ROW LEVEL SECURITY; CREATE POLICY owner_tenant ON "stripe_settings" USING ((tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'') OR (tenant_id IS NULL AND nullif(current_setting('app.current_tenant_id',true),'') IS NULL))) WITH CHECK ((tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'') OR (tenant_id IS NULL AND nullif(current_setting('app.current_tenant_id',true),'') IS NULL)));
+ALTER TABLE "payment_provider_settings" ENABLE ROW LEVEL SECURITY; ALTER TABLE "payment_provider_settings" FORCE ROW LEVEL SECURITY; CREATE POLICY owner_tenant ON "payment_provider_settings" USING ((tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'') OR (tenant_id IS NULL AND nullif(current_setting('app.current_tenant_id',true),'') IS NULL))) WITH CHECK ((tenant_id::text = nullif(current_setting('app.current_tenant_id',true),'') OR (tenant_id IS NULL AND nullif(current_setting('app.current_tenant_id',true),'') IS NULL)));
 
 
 CREATE TABLE billing_tax_calculations (

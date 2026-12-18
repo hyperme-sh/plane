@@ -80,3 +80,9 @@ private-test delete restriction and fails closed without test authority.
 Import tenants before dependent rows. Reconcile identities, pending events and
 tenant counts before moving any writer. Additional stores and data APIs are
 tracked in #28.
+
+The payment import must map the legacy Stripe customer, subscription, session
+and account identifiers to `customer_reference`, `subscription_reference`,
+`checkout_reference` and `provider_account_reference`. The settings table is
+`payment_provider_settings`, with `webhook_secret` and `provider_secret_key`.
+Keep the provider-specific wire format in Payment.
