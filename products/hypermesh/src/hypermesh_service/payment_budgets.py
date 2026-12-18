@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.private_data import BUDGET, database, result
+from hypermesh_service.data_credentials import BUDGET
+from hypermesh_service.private_data import database, result
 
 router = APIRouter(prefix="/hypermesh/internal/payments/{tenant}/budgets")
 EVENT = "budget.allocated.v1"

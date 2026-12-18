@@ -2,9 +2,7 @@
 import base64
 import hashlib
 import json
-import os
 import re
-import secrets
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -15,19 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from hypermesh_service.data_credentials import ADMIN, DEPLOY, READ, authorize_data
+
 router = APIRouter(prefix="/hypermesh/internal/storage")
 NO_STORE = {"Cache-Control": "no-store"}
-
-
-def authorize(request, name):
-    credential = os.getenv(name, "").strip()
-    if not credential:
-        raise HTTPException(503, "Storage operation unavailable")
-    headers = request.headers.getlist("authorization")
-    if len(headers) != 1 or not secrets.compare_digest(
-        headers[0].encode(), f"Bearer {credential}".encode()
-    ):
-        raise HTTPException(403, "Storage credential required")
 
 
 class Provider(BaseModel):
@@ -194,7 +183,7 @@ def configure(db, tenant, provider, deployment, previous):
 async def write_provider(tenant: UUID, mode: Literal["configure", "deploy"], request: Request,
                          previous: str | None = None):
     deployment = mode == "deploy"
-    authorize(request, "PLANE_STORAGE_DEPLOY_TOKEN" if deployment else "PLANE_STORAGE_ADMIN_TOKEN")
+    authorize_data(request, DEPLOY if deployment else ADMIN)
     # Do not let request validation errors echo credentials.
     try:
         provider = Provider.model_validate_json(await request.body())
@@ -208,7 +197,7 @@ async def write_provider(tenant: UUID, mode: Literal["configure", "deploy"], req
 
 @router.get("/{tenant}/providers")
 def providers(tenant: UUID, request: Request, active: bool = False):
-    authorize(request, "PLANE_STORAGE_READ_TOKEN" if active else "PLANE_STORAGE_ADMIN_TOKEN")
+    authorize_data(request, READ if active else ADMIN)
 
     def read(db):
         rows = db.execute(text("""
@@ -228,7 +217,7 @@ def providers(tenant: UUID, request: Request, active: bool = False):
 
 @router.delete("/{tenant}/providers/{identifier}")
 def reset_provider(tenant: UUID, identifier: UUID, request: Request):
-    authorize(request, "PLANE_STORAGE_ADMIN_TOKEN")
+    authorize_data(request, ADMIN)
     actor = request.headers.get("x-storage-actor", "").strip()
     if not actor or len(actor) > 64:
         raise HTTPException(422, "Administrator identity required")

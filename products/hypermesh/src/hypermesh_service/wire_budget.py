@@ -1,6 +1,4 @@
 """One committed charge per wire grant. A lost response never refunds a charge."""
-import os
-import secrets
 from typing import Literal
 from uuid import UUID
 
@@ -9,6 +7,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+
+from hypermesh_service.data_credentials import WIRE, authorize_data
 
 router = APIRouter(prefix="/hypermesh/internal/storage/wire")
 
@@ -64,12 +64,7 @@ def verify(db, params, now):
 
 
 def transact(request, body, operation):
-    token = os.getenv("PLANE_STORAGE_WIRE_TOKEN", "").strip()
-    headers = request.headers.getlist("authorization")
-    if not token or len(headers) != 1 or not secrets.compare_digest(
-        headers[0].encode(), f"Bearer {token}".encode()
-    ):
-        raise HTTPException(403, "Wire credential required")
+    authorize_data(request, WIRE)
     if not all(value.int for value in (body.tenant, body.generation, body.consumer, body.reservation)):
         raise HTTPException(422, "Wire identifiers required")
     engine = getattr(getattr(request.app.state, "hm_persist", None), "engine", None)
