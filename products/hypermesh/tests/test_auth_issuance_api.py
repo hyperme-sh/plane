@@ -67,3 +67,17 @@ def test_denied_before_writes(endpoint, monkeypatch):
     monkeypatch.delenv("PLANE_AUTH_ISSUANCE_TOKEN")
     assert client.post(URL, headers=TOKEN, json=BODY).status_code == 503
     engine.begin.assert_not_called()
+
+
+def test_readiness_checks_writer_without_issuance(endpoint):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    client, engine = endpoint
+    db = engine.connect.return_value.__enter__.return_value
+    db.scalar.side_effect = [True, False, SQLAlchemyError("private")]
+    assert client.get(URL + "/ready").status_code == 403
+    for status in (204, 503, 503):
+        response = client.get(URL + "/ready", headers=TOKEN)
+        assert response.status_code == status
+        assert "private" not in response.text
+    engine.begin.assert_not_called()
