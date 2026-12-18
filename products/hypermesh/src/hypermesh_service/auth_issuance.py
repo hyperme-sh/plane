@@ -106,3 +106,29 @@ def issue(body: Issuance, request: Request):
     with engine.begin() as db:
         store(db, tenant, operation, body.token_sha256, events)
     return {"issuance_id": operation, "event_ids": list(events)}
+
+
+@router.get("/hypermesh/internal/auth/issuances/ready", dependencies=[Depends(authorize)])
+def readiness(request: Request):
+    """Check the actual runtime connection and privileges without minting a token."""
+    from sqlalchemy.exc import SQLAlchemyError
+    from fastapi import Response
+
+    engine = getattr(getattr(request.app.state, "hm_persist", None), "engine", None)
+    if engine is None:
+        raise HTTPException(503, "Auth persistence unavailable")
+    try:
+        with engine.connect() as db:
+            available = db.scalar(text("""
+                SELECT NOT pg_is_in_recovery()
+                    AND current_setting('transaction_read_only') = 'off'
+                    AND has_table_privilege('auth_token_issuance', 'SELECT')
+                    AND has_table_privilege('auth_token_issuance', 'INSERT')
+                    AND has_table_privilege('service_outbox', 'SELECT')
+                    AND has_table_privilege('service_outbox', 'INSERT')
+            """))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Auth persistence unavailable") from None
+    if available is not True:
+        raise HTTPException(503, "Auth persistence unavailable")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
