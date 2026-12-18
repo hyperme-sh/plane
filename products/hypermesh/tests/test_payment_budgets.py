@@ -1,0 +1,89 @@
+from unittest.mock import MagicMock
+from uuid import uuid4, uuid5, NAMESPACE_URL
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.exc import SQLAlchemyError
+
+from hypermesh_service import payment_budgets as budgets
+
+
+@pytest.fixture
+def peer(monkeypatch):
+    token = uuid4().hex
+    tenant, budget = uuid4(), uuid4()
+    monkeypatch.setenv(budgets.BUDGET, token)
+    app = FastAPI()
+    app.include_router(budgets.router)
+    app.state.hm_persist = MagicMock()
+    transaction = app.state.hm_persist.engine.begin.return_value
+    row = dict(tenant_id=tenant, id=budget, user_id=None, label=None,
+               owner_pubkey="1"*32, mint_pubkey="1"*32, allocated_lamports=10, ceiling_lamports=100)
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + token
+        yield client, f"/hypermesh/internal/payments/{tenant}/budgets", transaction, row
+
+
+def test_reservation_and_payment_event_commit_together(peer):
+    client, path, tx, row = peer
+    db = tx.__enter__.return_value
+    db.execute.return_value.mappings.return_value.one_or_none.side_effect = [row, None]
+    operation = uuid4()
+    response = client.post(f"{path}/{row['id']}/allocate",
+                           json={"operation_id": str(operation), "delta_lamports": 30})
+    assert response.status_code == 200
+    assert response.json()["allocated_lamports"] == 40
+    assert response.json()["operation_id"] == str(operation)
+    tx.__exit__.assert_called_once_with(None, None, None)
+    statements = [str(c.args[0]) for c in db.execute.call_args_list]
+    assert "FOR UPDATE" in statements[2]
+    assert "INSERT INTO payment_budget_operations" in statements[-2]
+    assert "INSERT INTO service_outbox" in statements[-1]
+    event = db.execute.call_args.args[1]
+    business = f"{row['id']}:{operation}"
+    assert event["id"] == uuid5(NAMESPACE_URL, f"payment-service:{row['tenant_id']}:{business}:budget.allocated.v1")
+    assert event["envelope"]["payload"]["allocated_after"] == 40
+
+
+@pytest.mark.parametrize("delta,status", [(30, 200), (31, 409)])
+def test_replay_after_burn_preserves_balance(peer, delta, status):
+    client, path, tx, row = peer
+    db = tx.__enter__.return_value
+    db.execute.return_value.mappings.return_value.one_or_none.side_effect = [
+        row, dict(delta=30, allocated_after=40, ceiling=100)]
+    response = client.post(f"{path}/{row['id']}/allocate",
+                           json={"operation_id": str(uuid4()), "delta_lamports": delta})
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()["allocated_lamports"] == 40
+    assert db.execute.call_count == 4
+
+
+def test_failed_event_aborts_allocation_and_wrong_credential_never_opens_transaction(peer, monkeypatch):
+    client, path, tx, row = peer
+    url = f"{path}/{row['id']}/allocate"
+    body = {"operation_id": str(uuid4()), "delta_lamports": 30}
+    assert client.post(url, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 403
+    tx.__enter__.assert_not_called()
+    db = tx.__enter__.return_value
+    db.execute.return_value.mappings.return_value.one_or_none.side_effect = [row, None, row, None]
+    assert client.post(url, json={**body, "delta_lamports": 91}).status_code == 409
+    monkeypatch.setattr(budgets, "enqueue", MagicMock(side_effect=SQLAlchemyError("private")))
+    response = client.post(url, json=body)
+    assert response.status_code == 503 and "private" not in response.text
+    assert tx.__exit__.call_args.args[0] is SQLAlchemyError
+
+
+def test_create_read_and_list(peer):
+    client, path, tx, row = peer
+    db = tx.__enter__.return_value
+    db.execute.return_value.mappings.return_value.one.return_value = row
+    body = dict(owner_pubkey="1"*32, mint_pubkey="1"*32, ceiling_lamports=100)
+    assert client.post(path, json=body).json()["tenant_id"] == str(row["tenant_id"])
+    assert client.post(path, json={**body, "mint_pubkey": "1"*33}).status_code == 422
+    db.execute.return_value.mappings.return_value.one_or_none.return_value = None
+    assert client.get(f"{path}/{uuid4()}").status_code == 404
+    db.scalar.return_value = 1
+    db.execute.return_value.mappings.return_value.all.return_value = [row]
+    assert client.get(path).json()["items"][0]["id"] == str(row["id"])
