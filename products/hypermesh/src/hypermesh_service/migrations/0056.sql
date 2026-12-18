@@ -10,7 +10,7 @@ CREATE TABLE storage_settings (
     aws_bucket_name text,
     azure_connection_string text,
     azure_container_name text,
-    updated_by_user_id uuid,
+    updated_by_user_id varchar(64),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, provider),

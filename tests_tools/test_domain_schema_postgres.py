@@ -24,8 +24,8 @@ def test_plane_domain_ddl():
             for tenant in (first, second):
                 db.execute(text("INSERT INTO tenants(id,name,is_active) VALUES (:id,:name,true)"),
                            {"id": tenant, "name": str(tenant)})
-                db.execute(text("""INSERT INTO storage_settings(id,tenant_id,provider,is_enabled)
-                                   VALUES (:id,:tenant,'azure_blob',false)"""),
+                db.execute(text("""INSERT INTO storage_settings(id,tenant_id,provider,is_enabled,updated_by_user_id)
+                                   VALUES (:id,:tenant,'azure_blob',false,'oidc-subject')"""),
                            {"id": uuid4(), "tenant": tenant})
             db.exec_driver_sql("SET LOCAL ROLE domain_fixture_reader")
             assert db.scalar(text("SELECT count(*) FROM storage_settings")) == 0
