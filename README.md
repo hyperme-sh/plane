@@ -47,3 +47,16 @@ records describe earlier builds only; no separate source container is introduced
 Container builds and CI select images by version or channel tag. CI checks
 Dockerfiles, Compose files, and workflow image declarations for digest selectors.
 A resolved digest may be recorded as provenance.
+
+## Database ownership
+
+Plane owns the sole Hypermesh database, all schema changes and migrations.
+Auth, User, ACL, Storage and Payment must use authenticated Plane HTTP operations.
+Each operation owns its transaction, including any event writes. Clients receive
+neither database credentials nor table grants. This transition is tracked in
+[Plane #28](https://github.com/hyperme-sh/plane/issues/28).
+
+Migration 0052 adds tenant-scoped Auth issuance digests alongside Plane's
+service_outbox and event_inbox. It requires no peer change and does not import
+legacy rows or switch Auth traffic. Preserve existing issuance IDs and unique
+tenant/digest pairs during import before switching writers.

@@ -1,8 +1,7 @@
-"""Verify the provisioned plane schema before serving; never migrate foreign owners.
+"""Install Plane-owned Hypermesh data in the provisioned non-public schema.
 
-An empty non-public owner schema is installed with the same baseline the
-enrollment guard accepts. An already recorded identity is checked and left
-unchanged. Public and foreign schemas are not adopted.
+Verify the baseline before applying additive migrations under the schema lock.
+Existing unrelated schemas are never implicitly adopted.
 """
 import os
 import hashlib
@@ -72,6 +71,7 @@ def _ready(connection, digest: str) -> bool:
         _callback_lease_schema(connection)
         _tunnel_revoke_audit_schema(connection)
         _gateway_router_documents_schema(connection)
+        _auth_token_issuance_schema(connection)
     return True
 
 
@@ -658,6 +658,23 @@ def _gateway_router_documents_schema(connection):
         ), {"digest": digest})
     elif found != digest:
         raise ValueError("Plane Gateway router documents migration identity differs")
+
+
+def _auth_token_issuance_schema(connection):
+    from hypermesh_service.owner_version import bundle_path
+
+    ddl = bundle_path().with_name("0052.sql").read_text()
+    digest = hashlib.sha256(ddl.encode()).hexdigest()
+    found = connection.scalar(text(
+        "SELECT sha256 FROM plane_feature_schema WHERE name='auth_token_issuance'"
+    ))
+    if found is None:
+        connection.exec_driver_sql(ddl)
+        connection.execute(text(
+            "INSERT INTO plane_feature_schema VALUES ('auth_token_issuance', :digest)"
+        ), {"digest": digest})
+    elif found != digest:
+        raise ValueError("Plane Auth issuance migration identity differs")
 
 
 if __name__ == '__main__':
