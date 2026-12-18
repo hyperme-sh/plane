@@ -33,3 +33,11 @@ a user ID, issuer subject or recorded API key creator to user_id and subject.
 The response repeats actor and tenant_id. Missing bindings return two nulls.
 Conflicting identities return 409. This lookup attributes historical payments
 and grants no authority to initiate a charge or use a revoked key.
+
+The Payment webhook verifier uses a distinct PLANE_PAYMENT_WEBHOOK_TOKEN for
+GET /api/v1/hypermesh/internal/payments/webhook-settings over private HTTPS.
+Pass tenant for one tenant. For the shared webhook, omit tenant and follow
+next_after as after until null, even for empty pages. Each page checks up to
+64 registered tenants in order under their individual tenant settings. The
+bindings contain only tenant_id and secret. Never log or persist responses.
+Duplicate nonempty settings fail closed. Platform secrets stay in Payment.
