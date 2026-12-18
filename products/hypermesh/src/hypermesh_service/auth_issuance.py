@@ -5,7 +5,6 @@ from typing import Literal
 from uuid import UUID, NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from jsonschema import ValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -61,7 +60,7 @@ def prepare(body):
             validate_event_envelope(envelope)
             if len(delivery_body(identifier, envelope)) > MAX_DELIVERY_BYTES:
                 raise ValueError()
-        except (ValueError, ValidationError):
+        except Exception:  # Event validators use several exception types. Never echo payloads.
             raise HTTPException(422, "Invalid Auth event") from None
         events[identifier] = envelope.model_dump(mode="json")
     return tenant, operation, events
