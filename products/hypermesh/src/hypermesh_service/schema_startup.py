@@ -687,6 +687,7 @@ def _domain_schema(connection):
         ("acl_policy", base.with_name("0054.sql")),
         ("payment_ledger", base.with_name("0055.sql")),
         ("storage_settings", base.with_name("0056.sql")),
+        ("consumer_event_inbox", base.with_name("0057.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
