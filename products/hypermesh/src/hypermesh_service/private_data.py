@@ -1,37 +1,22 @@
 """Narrow service operations. Each route has an independent bearer credential."""
-import os
-import secrets
 from uuid import UUID
 
-from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from hypermesh_service.data_credentials import (
+    JOURNAL_ACCESS_ENV as JOURNAL_ACCESS_ENV, SOURCE_ACCESS_ENV as SOURCE_ACCESS_ENV,
+    KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, WEBHOOK, authorize_data,
+)
+
 router = APIRouter(prefix="/hypermesh/internal")
-STATUS = "PLANE_USER_STATUS_TOKEN"
-REPLAY = "PLANE_ACL_CHECKPOINT_TOKEN"
-PAYMENT = "PLANE_PAYMENT_SETTINGS_TOKEN"
-RESET = "PLANE_USER_RESET_TOKEN"
-KEYRING = "PLANE_ACL_KEYRING_TOKEN"
-SOURCE_ACCESS_ENV = "PLANE_ACL_CREDENTIAL_TOKEN"
-JOURNAL_ACCESS_ENV = "PLANE_ACL_JOURNAL_TOKEN"
-PAYER = "PLANE_PAYMENT_PAYER_TOKEN"
-WEBHOOK = "PLANE_PAYMENT_WEBHOOK_TOKEN"
-BUDGET = "PLANE_PAYMENT_BUDGET_TOKEN"
 
 
 def database(request, name):
-    secret = os.environ.get(name, "").strip()
-    guard_credential(secret, name)
-    if not secret or any(secret == os.getenv(other, "").strip()
-                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, SOURCE_ACCESS_ENV, JOURNAL_ACCESS_ENV, PAYER, WEBHOOK, BUDGET) if other != name):
-        raise HTTPException(503, "Operation unavailable")
-    headers = request.headers.getlist("authorization")
-    if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), f"Bearer {secret}".encode()):
-        raise HTTPException(403, "Service credential required")
+    authorize_data(request, name)
     engine = getattr(getattr(request.app.state, "hm_persist", None), "engine", None)
     if engine is None:
         raise HTTPException(503, "Persistence unavailable")

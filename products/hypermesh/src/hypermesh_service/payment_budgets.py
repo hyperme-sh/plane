@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.private_data import BUDGET, database, payer_binding, result
+from hypermesh_service.data_credentials import BUDGET
+from hypermesh_service.private_data import database, payer_binding, result
 
 router = APIRouter(prefix="/hypermesh/internal/payments/{tenant}/budgets")
 readiness_router = APIRouter()
