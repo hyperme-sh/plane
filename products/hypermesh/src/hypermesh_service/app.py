@@ -476,8 +476,6 @@ def create_app(
     from hypermesh_service.protection_routes import router as protection_review_router
     from controlplane_events.http_consumer import consumer_router
     from hypermesh_service.peer_routes import router as peer_router
-    from hypermesh_service.storage_data import router as storage_data_router
-    app.include_router(storage_data_router, prefix="/api/v1")
     app.include_router(peer_router, prefix='/api/v1')
     app.include_router(consumer_router(), prefix='/api/v1')
     app.include_router(protection_review_router, prefix="/api/v1")
@@ -499,6 +497,8 @@ def create_app(
     app.include_router(version_router)
     app.include_router(hypermesh_gateway, prefix="/api/v1")
     app.include_router(bootstrap_router, prefix="/api/v1")
+    from hypermesh_service.storage_data import router as storage_data_router
+    app.include_router(storage_data_router, prefix="/api/v1")
     app.include_router(installation_router, prefix="/api/v1")
     app.include_router(pricing_transparency_router, prefix="/api/v1")
     from hypermesh_service.host_binding_owner import router as binding_owner_router
