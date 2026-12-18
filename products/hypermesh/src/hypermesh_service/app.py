@@ -572,6 +572,8 @@ def create_app(
     from hypermesh_service.self_use import router as self_use_router
     app.include_router(self_use_router, prefix="/api/v1")
     from hypermesh_service.updates.control import router as software_router
+    from hypermesh_service.wire_budget import router as wire_budget_router
+    app.include_router(wire_budget_router, prefix="/api/v1")
     app.include_router(software_router, prefix="/api/v1")
     from hypermesh_service.sustained_certification import router as sustained_router
     app.include_router(sustained_router, prefix="/api/v1")
