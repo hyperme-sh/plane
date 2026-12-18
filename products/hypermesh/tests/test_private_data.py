@@ -83,3 +83,28 @@ def test_reset_target_requires_active_binding(peer, monkeypatch):
     assert response.json() == {**body, "subject": "sub", "email": "a@example.org"}
     query = str(db.execute.call_args.args[0])
     assert "t.is_active" in query and "u.is_active" in query and "u.deleted_at IS NULL" in query
+
+
+def test_keyring_conflict_commits_floor_before_rejection(peer, monkeypatch):
+    client, tx = peer
+    monkeypatch.setenv(data.KEYRING, data.KEYRING)
+    body = {"principal": "a" * 64 + "." + "b" * 64, "head": 4, "kind": "wraps",
+            "expected_generation": 2, "ciphertext": "ff"}
+    path = "acl/keyring/change"
+    client.headers["Authorization"] = "Bearer " + data.REPLAY
+    assert client.post(path, json=body).status_code == 403
+    client.headers["Authorization"] = "Bearer " + data.KEYRING
+    db = tx.__enter__.return_value
+    rows = db.execute.return_value.mappings.return_value
+    rows.one_or_none.return_value = {"head_floor": 2, "wrap_generation": 1}
+    assert client.post(path, json=body).status_code == 409
+    tx.__exit__.assert_called_once_with(None, None, None)
+    assert "SET head_floor" in str(db.execute.call_args.args[0])
+    assert client.post(path, json={**body, "head": 1}).status_code == 409
+    assert tx.__exit__.call_args.args[0] is not None
+    rows.one.return_value = dict(head_floor=4, recovery_generation=0, wrap_generation=2,
+                                 recovery=b"", wraps=bytes.fromhex("ff"))
+    response = client.post(path, json={**body, "expected_generation": 1})
+    assert response.json()["state"]["wraps"] == "ff"
+    assert response.headers["cache-control"] == "no-store"
+    assert client.post(path, json={**body, "ciphertext": "f"}).status_code == 422
