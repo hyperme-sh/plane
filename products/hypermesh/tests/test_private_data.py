@@ -61,3 +61,25 @@ def test_payment_credential_isolated(peer):
     assert db.execute.call_args.args[1] == {"tenant": tenant}
     db.execute.return_value.all.return_value = [("one",), ("two",)]
     assert client.get(path).status_code == 409
+
+
+def test_reset_target_requires_active_binding(peer, monkeypatch):
+    client, tx = peer
+    monkeypatch.setenv(data.RESET, data.RESET)
+    path = "user/reset-target"
+    body = {"tenant_id": str(uuid4()), "user_id": str(uuid4()), "email": "A@example.org"}
+    client.headers["Authorization"] = "Bearer " + data.STATUS
+    assert client.post(path, json=body).status_code == 403
+    client.headers["Authorization"] = "Bearer " + data.RESET
+    db = tx.__enter__.return_value
+    db.execute.return_value.one_or_none.side_effect = [
+        None, None, ("sub", "other@example.org"), ("sub", "a@example.org")
+    ]
+    assert client.get(path + "/ready").json() == {"ready": True}
+    assert client.post(path, json=body).status_code == 409
+    assert client.post(path, json=body).status_code == 409
+    response = client.post(path, json=body)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {**body, "subject": "sub", "email": "a@example.org"}
+    query = str(db.execute.call_args.args[0])
+    assert "t.is_active" in query and "u.is_active" in query and "u.deleted_at IS NULL" in query
