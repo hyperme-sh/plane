@@ -1,0 +1,3 @@
+CREATE TEMP TABLE decision_counts (issuances bigint NOT NULL, checkpoints bigint NOT NULL) ON COMMIT DROP;
+CREATE TEMP TABLE auth_decisions (LIKE auth_token_issuance INCLUDING INDEXES INCLUDING CONSTRAINTS) ON COMMIT DROP;
+CREATE TEMP TABLE acl_decisions (LIKE sociacl_checkpoint_requests INCLUDING INDEXES INCLUDING CONSTRAINTS) ON COMMIT DROP;
