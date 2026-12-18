@@ -23,3 +23,20 @@ def test_install_and_recheck_auth_issuance():
         _auth_token_issuance_schema(connection)
     connection.exec_driver_sql.assert_called_once()
     connection.execute.assert_called_once()
+
+
+def test_domain_migrations_install_in_order_and_refuse_drift():
+    from hypermesh_service.schema_startup import _domain_schema
+
+    db = Mock()
+    installed = {}
+    db.scalar.side_effect = lambda query, params: installed.get(params["name"])
+    db.execute.side_effect = lambda query, params: installed.update({params["name"]: params["digest"]})
+    _domain_schema(db)
+    assert list(installed) == ["identity_scope", "acl_policy", "payment_ledger", "storage_settings"]
+    _domain_schema(db)
+    assert db.exec_driver_sql.call_count == 4
+    installed["acl_policy"] = "unexpected"
+    with pytest.raises(ValueError, match="acl_policy"):
+        _domain_schema(db)
+    assert db.exec_driver_sql.call_count == 4

@@ -72,6 +72,7 @@ def _ready(connection, digest: str) -> bool:
         _tunnel_revoke_audit_schema(connection)
         _gateway_router_documents_schema(connection)
         _auth_token_issuance_schema(connection)
+        _domain_schema(connection)
     return True
 
 
@@ -675,6 +676,30 @@ def _auth_token_issuance_schema(connection):
         ), {"digest": digest})
     elif found != digest:
         raise ValueError("Plane Auth issuance migration identity differs")
+
+
+def _domain_schema(connection):
+    from hypermesh_service.owner_version import bundle_path
+
+    base = bundle_path()
+    for name, path in (
+        ("identity_scope", base.with_name("0053.sql")),
+        ("acl_policy", base.with_name("0054.sql")),
+        ("payment_ledger", base.with_name("0055.sql")),
+        ("storage_settings", base.with_name("0056.sql")),
+    ):
+        ddl = path.read_text()
+        digest = hashlib.sha256(ddl.encode()).hexdigest()
+        found = connection.scalar(text(
+            "SELECT sha256 FROM plane_feature_schema WHERE name=:name"
+        ), {"name": name})
+        if found is None:
+            connection.exec_driver_sql(ddl)
+            connection.execute(text(
+                "INSERT INTO plane_feature_schema VALUES (:name, :digest)"
+            ), {"name": name, "digest": digest})
+        elif found != digest:
+            raise ValueError(f"Plane {name} migration identity differs")
 
 
 if __name__ == '__main__':

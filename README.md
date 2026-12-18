@@ -60,3 +60,23 @@ Migration 0052 adds tenant-scoped Auth issuance digests alongside Plane's
 service_outbox and event_inbox. It requires no peer change and does not import
 legacy rows or switch Auth traffic. Preserve existing issuance IDs and unique
 tenant/digest pairs during import before switching writers.
+
+### Domain schema transition
+
+Plane installs the following additive migrations under its existing startup
+lock. These are empty baselines. None switches writers or copies legacy rows.
+
+| Migration | Data | Source revision |
+| --- | --- | --- |
+| 0053 | Identity, membership and scope | user-service 578b48d |
+| 0054 | Casbin, sharing, recovery, witnesses and keyring | acl-service 4cca221 |
+| 0055 | Billing, Connect, allocations and settlements | payment-service c57ddb3 |
+| 0056 | Tenant provider selection | controlplane-core c59b51f |
+
+The existing Plane event tables serve all four domains. Storage and ACL refer
+to the same tenant IDs as identity. Share rows enforce tenant isolation, with
+no cross-tenant lookup function granted to callers. Payment keeps the existing
+private-test delete restriction and fails closed without test authority.
+Import tenants before dependent rows. Reconcile identities, pending events and
+tenant counts before moving any writer. Additional stores and data APIs are
+tracked in #28.
