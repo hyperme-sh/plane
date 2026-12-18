@@ -15,7 +15,7 @@ def test_plane_domain_ddl():
         with engine.connect() as db:
             db.exec_driver_sql("CREATE SCHEMA domain_fixture")
             db.exec_driver_sql("SET LOCAL search_path TO domain_fixture")
-            for revision in range(52, 59):
+            for revision in range(52, 61):
                 db.exec_driver_sql((root / f"{revision:04}.sql").read_text())
             assert db.scalar(text("""SELECT count(*) FROM pg_class
                 WHERE relnamespace = current_schema()::regnamespace AND relforcerowsecurity

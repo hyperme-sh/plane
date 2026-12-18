@@ -1,0 +1,152 @@
+"""Tenant budget operations. Replays return the original balance after later burns."""
+from contextlib import contextmanager
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+from controlplane_events.envelope import ControlPlaneEventEnvelope
+from controlplane_events.outbox import enqueue
+from controlplane_events.payloads.payment_events import BudgetAllocatedPayload
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from hypermesh_service.private_data import BUDGET, database, result
+
+router = APIRouter(prefix="/hypermesh/internal/payments/{tenant}/budgets")
+EVENT = "budget.allocated.v1"
+MAX_AMOUNT = 2**63 - 1
+
+
+class Create(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_pubkey: str
+    mint_pubkey: str
+    ceiling_lamports: int = Field(strict=True, ge=0, le=MAX_AMOUNT)
+    label: str | None = Field(default=None, max_length=255)
+    user_id: UUID | None = None
+
+    @field_validator("owner_pubkey", "mint_pubkey")
+    @classmethod
+    def public_key(cls, value):
+        if not 32 <= len(value) <= 44:
+            raise ValueError("Invalid public identifier")
+        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        number = 0
+        for char in value:
+            number = number * 58 + alphabet.index(char)
+        if len(value) - len(value.lstrip("1")) + (number.bit_length() + 7) // 8 != 32:
+            raise ValueError("Invalid public identifier")
+        return value
+
+
+class Allocate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation_id: UUID
+    delta_lamports: int = Field(strict=True, gt=0, le=MAX_AMOUNT)
+
+
+@contextmanager
+def transaction(request, tenant, *, read=False):
+    engine = database(request, BUDGET)
+    if not tenant.int:
+        raise HTTPException(422, "Tenant required")
+    try:
+        with engine.begin() as db:
+            if read:
+                db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            db.execute(text("SET LOCAL statement_timeout='3000ms'"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), {"tenant": str(tenant)})
+            yield db
+    except SQLAlchemyError:
+        raise HTTPException(503, "Budget unavailable") from None
+
+
+def view(row):
+    return {key: str(row[key]) if key in ("id", "tenant_id") else row[key]
+            for key in ("id", "tenant_id", "owner_pubkey", "mint_pubkey", "label",
+                        "ceiling_lamports", "allocated_lamports")}
+
+
+@router.get("")
+def listing(tenant: UUID, request: Request, limit: int = Query(50, ge=1, le=500),
+            offset: int = Query(0, ge=0, le=MAX_AMOUNT)):
+    with transaction(request, tenant, read=True) as db:
+        total = db.scalar(text("SELECT count(*) FROM crypto_agent_budgets WHERE tenant_id=:tenant"),
+                          {"tenant": tenant})
+        rows = db.execute(text("""
+            SELECT * FROM crypto_agent_budgets WHERE tenant_id=:tenant
+            ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset
+        """), {"tenant": tenant, "limit": limit, "offset": offset}).mappings().all()
+    return result(items=[view(row) for row in rows], total=total, tenant_id=str(tenant))
+
+
+@router.post("")
+def create(tenant: UUID, body: Create, request: Request):
+    with transaction(request, tenant) as db:
+        row = db.execute(text("""
+            INSERT INTO crypto_agent_budgets
+                (id,tenant_id,user_id,owner_pubkey,mint_pubkey,label,ceiling_lamports,allocated_lamports)
+            VALUES (:id,:tenant,(SELECT id FROM users WHERE tenant_id=:tenant AND id=:user_id),
+                    :owner_pubkey,:mint_pubkey,:label,:ceiling_lamports,0)
+            RETURNING *
+        """), dict(body.model_dump(), id=uuid4(), tenant=tenant)).mappings().one()
+    return result(**view(row))
+
+
+def lookup(db, tenant, budget, *, lock=False):
+    query = "SELECT * FROM crypto_agent_budgets WHERE tenant_id=:tenant AND id=:budget"
+    row = db.execute(text(query + (" FOR UPDATE" if lock else "")),
+                     {"tenant": tenant, "budget": budget}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Budget not found")
+    return row
+
+
+@router.get("/{budget}")
+def get(tenant: UUID, budget: UUID, request: Request):
+    with transaction(request, tenant, read=True) as db:
+        row = lookup(db, tenant, budget)
+    return result(**view(row))
+
+
+def apply_allocation(db, tenant, budget, body):
+    row = lookup(db, tenant, budget, lock=True)
+    key = {"tenant": tenant, "budget": budget, "operation": body.operation_id}
+    prior = db.execute(text("""
+        SELECT delta, allocated_after, ceiling FROM payment_budget_operations
+        WHERE tenant_id=:tenant AND budget_id=:budget AND operation_id=:operation
+    """), key).mappings().one_or_none()
+    delta = body.delta_lamports
+    if prior is not None:
+        if prior["delta"] != delta:
+            raise HTTPException(409, "Allocation operation reused with a different delta")
+        return dict(view(row), allocated_lamports=prior["allocated_after"], ceiling_lamports=prior["ceiling"])
+    balance = row["allocated_lamports"] + delta
+    ceiling = row["ceiling_lamports"]
+    if balance > ceiling:
+        raise HTTPException(409, "Insufficient budget headroom")
+    params = dict(key, delta=delta, balance=balance, ceiling=ceiling)
+    db.execute(text("""
+        UPDATE crypto_agent_budgets SET allocated_lamports=:balance, updated_at=now()
+        WHERE tenant_id=:tenant AND id=:budget RETURNING id
+    """), params).scalar_one()
+    db.execute(text("""
+        INSERT INTO payment_budget_operations
+        (tenant_id,budget_id,operation_id,delta,allocated_after,ceiling)
+        VALUES (:tenant,:budget,:operation,:delta,:balance,:ceiling)
+    """), params)
+    business = f"{budget}:{body.operation_id}"
+    identifier = uuid5(NAMESPACE_URL, f"payment-service:{tenant}:{business}:{EVENT}")
+    payload = BudgetAllocatedPayload(tenant_id=tenant, budget_id=budget, user_id=row["user_id"],
+                                     delta_lamports=delta, allocated_after=balance, ceiling_lamports=ceiling)
+    envelope = ControlPlaneEventEnvelope(service="payment-service", tenant_id=tenant,
+        event_type=EVENT, correlation_id=business, payload=payload.to_envelope_payload())
+    enqueue(db, envelope, event_id=identifier)
+    return dict(view(row), allocated_lamports=balance)
+
+
+@router.post("/{budget}/allocate")
+def allocate(tenant: UUID, budget: UUID, body: Allocate, request: Request):
+    with transaction(request, tenant) as db:
+        projection = apply_allocation(db, tenant, budget, body)
+    return result(**projection, operation_id=str(body.operation_id))

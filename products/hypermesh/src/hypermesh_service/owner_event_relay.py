@@ -99,3 +99,18 @@ def start_auth_relay(database_url, stop, *, blocked, engine):
         database_url, HttpEventSender(url, token), stop,
         blocked=blocked, batch=relay_auth_batch, engine=engine,
     ))
+
+
+def relay_budget_batch(engine, tenant_id, sender, *, limit=100):
+    return _relay(engine, tenant_id, sender, ("budget.allocated.v1",), limit)
+
+
+def start_budget_relay(database_url, stop, *, blocked, engine):
+    url = os.getenv("HYPERMESH_EVENTS_INGEST_URL", "").strip()
+    token = os.getenv("PAYMENT_EVENTS_PRODUCER_TOKEN", "").strip()
+    if not database_url or not url or not token:
+        return None
+    return asyncio.create_task(run_lease_outcome_relay(
+        database_url, HttpEventSender(url, token), stop,
+        blocked=blocked, batch=relay_budget_batch, engine=engine,
+    ))

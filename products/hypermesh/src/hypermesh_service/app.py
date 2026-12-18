@@ -267,6 +267,7 @@ def create_app(
         outcome_relay = None
         owner_event_relay = None
         auth_relay = None
+        budget_relay = None
         meter_relay = None
         if enable_db_middleware and test_event_sink is None:
             from hypermesh_service.lease_outcome_relay import start_lease_outcome_relay
@@ -275,6 +276,10 @@ def create_app(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
             from hypermesh_service.owner_event_relay import start_owner_event_relay, start_auth_relay
+            from hypermesh_service.owner_event_relay import start_budget_relay
+            budget_relay = start_budget_relay(
+                settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
+            )
             auth_relay = start_auth_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
@@ -303,6 +308,8 @@ def create_app(
             if meter_relay is not None:
                 await _join_worker(meter_relay)
             if store.meter_sender is not None:store.meter_sender.close()
+            if budget_relay is not None:
+                await _join_worker(budget_relay)
             if auth_relay is not None:
                 await _join_worker(auth_relay)
             if owner_event_relay is not None:
@@ -500,6 +507,8 @@ def create_app(
     from hypermesh_service.bot_routes import router as bot_router
     from hypermesh_service.squad_routes import router as squad_router
     from hypermesh_service.private_data import router as private_data_router
+    from hypermesh_service.payment_budgets import router as payment_budgets_router
+    app.include_router(payment_budgets_router, prefix="/api/v1")
     app.include_router(private_data_router, prefix="/api/v1")
     app.include_router(bot_router, prefix="/api/v1")
     app.include_router(squad_router, prefix="/api/v1")
