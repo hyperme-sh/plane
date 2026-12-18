@@ -1270,17 +1270,3 @@ Plane uses its existing `HOST_IDENTITY_OWNER_URL`,
 these reads. The marketplace identifier is the `tenant_id` in Plane's existing
 `GET /api/v1/hypermesh/public/host-installation` response. Marketplace
 provisioning remains with the identity owner.
-
-## Private service operations
-
-Each bearer below grants one operation family under
-`/api/v1/hypermesh/internal`. Use distinct credentials over private HTTPS.
-Leave them unset until the associated historical rows are reconciled and
-all writers for that data have moved. An empty baseline cannot establish that
-a subject is active, a checkpoint is unused or a tenant lacks settings.
-
-| Credential | Method and path | Contract |
-| --- | --- | --- |
-| PLANE_USER_STATUS_TOKEN | POST /user/status | Exact person subject to blocked boolean. GET /user/status/ready checks visibility. |
-| PLANE_ACL_CHECKPOINT_TOKEN | POST /acl/checkpoints/consume | request_hash, consumed_at and timeout_ms to committed hash and consumed flag. Reuse returns 409. Never retry an uncertain result to authorize signing. |
-| PLANE_PAYMENT_SETTINGS_TOKEN | GET /payments/{tenant}/provider-settings | Tenant UUID, configured boolean and nullable private provider key. Refuses multiple rows. Never cache or log this response. |
