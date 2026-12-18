@@ -1,6 +1,6 @@
 -- Consumers can independently process the same event.
 CREATE TABLE consumer_event_inbox (
-    consumer text NOT NULL CHECK (consumer <> ''),
+    consumer text NOT NULL CHECK (length(consumer) > 0),
     event_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
     envelope jsonb NOT NULL,
