@@ -27,6 +27,21 @@ def test_private_content_is_rejected(tmp_path,path,content):
     with pytest.raises(ValueError):audit.check_tree(tmp_path,source=True)
 
 
+def test_root_agents_md_may_point_at_infra_policy_source_of_truth(tmp_path):
+    (tmp_path / 'AGENTS.md').write_text(
+        'See https://github.com/FyberLabs/infra/blob/main/AGENTS.md and '
+        'https://github.com/hyperme-sh/docs for standing rules.\n'
+    )
+    audit.check_tree(tmp_path, source=True)
+
+
+def test_infra_repository_links_elsewhere_are_still_rejected(tmp_path):
+    (tmp_path / 'docs' / 'deploy.md').parent.mkdir(parents=True)
+    (tmp_path / 'docs' / 'deploy.md').write_text('Use github.com/FyberLabs/infra/compose\n')
+    with pytest.raises(ValueError, match='Private deployment value'):
+        audit.check_tree(tmp_path, source=True)
+
+
 def test_missing_owner_legal_text_is_refused(tmp_path,monkeypatch):
     (tmp_path/'AGENTS.md').write_text('Contributor guidance')
     monkeypatch.setattr(audit,'git_inventory',lambda root:[])

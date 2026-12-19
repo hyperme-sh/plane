@@ -68,7 +68,12 @@ def check_tree(root, *, source=False):
                     raise ValueError('Unreviewed distribution: '+distribution)
         # Documentation may explain refusal examples; runtime must not embed deployment values.
         if path.suffix in {'.py','.json','.toml','.yaml','.yml','.md'} and path.name != 'distribution_audit.py':
-            if PRIVATE_VALUE.search(path.read_text(errors='replace')) or re.search(r'github\.com/[\w.-]+/infra(?:/|\b)', path.read_text(errors='replace'), re.I):
+            text = path.read_text(errors='replace')
+            if PRIVATE_VALUE.search(text):
+                raise ValueError('Private deployment value in '+str(rel))
+            if rel != Path('AGENTS.md') and re.search(
+                r'github\.com/[\w.-]+/infra(?:/|\b)', text, re.I
+            ):
                 raise ValueError('Private deployment value in '+str(rel))
 
 
