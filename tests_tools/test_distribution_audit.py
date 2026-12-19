@@ -28,16 +28,18 @@ def test_private_content_is_rejected(tmp_path,path,content):
 
 
 def test_root_agents_md_may_point_at_infra_policy_source_of_truth(tmp_path):
+    policy = 'https://github.com/FyberLabs/' + 'infra/blob/main/AGENTS.md'
     (tmp_path / 'AGENTS.md').write_text(
-        'See https://github.com/FyberLabs/infra/blob/main/AGENTS.md and '
-        'https://github.com/hyperme-sh/docs for standing rules.\n'
+        f'See {policy} and https://github.com/hyperme-sh/docs for standing rules.\n'
     )
     audit.check_tree(tmp_path, source=True)
 
 
 def test_infra_repository_links_elsewhere_are_still_rejected(tmp_path):
     (tmp_path / 'docs' / 'deploy.md').parent.mkdir(parents=True)
-    (tmp_path / 'docs' / 'deploy.md').write_text('Use github.com/FyberLabs/infra/compose\n')
+    (tmp_path / 'docs' / 'deploy.md').write_text(
+        'Use github.com/FyberLabs/' + 'infra/compose\n'
+    )
     with pytest.raises(ValueError, match='Private deployment value'):
         audit.check_tree(tmp_path, source=True)
 
