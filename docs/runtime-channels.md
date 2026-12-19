@@ -32,7 +32,7 @@ and advances `latest`. It verifies the ACR mirror before notifying Infra.
 Hosted TEST resolves `latest` to the corresponding semver tag for deployment.
 Production uses the explicitly authorized version.
 
-Core publishes the same semver to GHCR. Its `core:test` and `vMAJOR.MINOR`
+Core publishes the same semver to GHCR. Its `latest` and `vMAJOR.MINOR`
 aliases remain available for self-hosting. The **Public dependency core
 qualification** workflow can still check a branch on demand and retains
 the audited OCI archive for seven days.
