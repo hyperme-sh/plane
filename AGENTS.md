@@ -1,5 +1,7 @@
 # Contributor guidance
 
+Organization-wide standing rules (including R56 for feature issues and docs) are maintained in [FyberLabs/infra AGENTS.md](https://github.com/FyberLabs/infra/blob/main/AGENTS.md). Public design and roadmap live in [hyperme-sh/docs](https://github.com/hyperme-sh/docs).
+
 The service lives in `products/hypermesh`. Preserve host identity, tenant scope, lease state transitions, and durable usage accounting.
 
 See [README.md](README.md) for development instructions. Run unit and contract checks in CI.

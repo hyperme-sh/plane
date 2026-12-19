@@ -163,6 +163,13 @@ def test_core_is_published_by_the_same_main_workflow_using_the_allocated_tag():
     assert core['jobs']['publish-core']['steps'][-1]['run'].endswith('bash scripts/publish-version-image.sh\n')
 
 
+def test_core_advance_aliases_exclude_obsolete_test_channel():
+    core = (WORKFLOWS / 'core.yml').read_text()
+    assert 'repo:ghcr.io/hyperme-sh/plane/core' in core or 'repo=ghcr.io/hyperme-sh/plane/core' in core
+    assert 'for tag in latest test' not in core
+    assert 'plane/core:test' not in core
+
+
 def test_core_is_selected_by_tag_in_templates_workflows_and_docs():
     for directory in ('.github/workflows', 'deployment', 'docs', 'products', 'selfhost'):
         for path in (ROOT / directory).rglob('*'):
