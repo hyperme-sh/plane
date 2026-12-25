@@ -1,5 +1,7 @@
 # Payment budget operations
 
+See the [feature contract](../../../docs/features/payment-budgets.md) for closure and rollout scope.
+
 Use the dedicated PLANE_PAYMENT_BUDGET_TOKEN bearer over private HTTPS.
 The prefix is /api/v1/hypermesh/internal/payments/{tenant}/budgets.
 
