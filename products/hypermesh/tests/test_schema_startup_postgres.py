@@ -600,7 +600,7 @@ def test_credential_domain_postgres(owner_schema, monkeypatch):
     monkeypatch.setattr(api, "time", lambda: 101)
     tenant = str(uuid.uuid4())
     source = str(uuid.uuid4())
-    monkeypatch.setenv(api.CREDENTIAL, "verifier")
+    monkeypatch.setenv(api.SOURCE_ACCESS_ENV, "verifier")
     monkeypatch.setenv("PLANE_ACL_CREDENTIAL_TENANT_ID", tenant)
     monkeypatch.setenv("PLANE_ACL_CREDENTIAL_SOURCE_ID", source)
     root = Path(__file__).resolve().parents[1]

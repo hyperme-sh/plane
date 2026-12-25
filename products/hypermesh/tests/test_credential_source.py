@@ -17,7 +17,7 @@ def peer(monkeypatch):
     app.state.hm_persist = MagicMock()
     monkeypatch.setattr(api, "time", lambda: 101)
     body = {"tenant": str(uuid4()), "source": str(uuid4()), "evaluatedAt": 101}
-    monkeypatch.setenv(api.CREDENTIAL, "verifier")
+    monkeypatch.setenv(api.SOURCE_ACCESS_ENV, "verifier")
     monkeypatch.setenv("PLANE_ACL_CREDENTIAL_TENANT_ID", body["tenant"])
     monkeypatch.setenv("PLANE_ACL_CREDENTIAL_SOURCE_ID", body["source"])
     with TestClient(app, base_url="https://plane.example/hypermesh/internal/acl/credential-source/") as client:

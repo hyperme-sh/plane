@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.private_data import CREDENTIAL, database, result
+from hypermesh_service.private_data import SOURCE_ACCESS_ENV, database, result
 
 router = APIRouter(prefix="/hypermesh/internal/acl/credential-source")
 MAX_BYTES = 4 * 1024 * 1024
@@ -66,11 +66,11 @@ def binding(name):
 
 
 def authorize(request, body):
-    engine = database(request, CREDENTIAL)
+    engine = database(request, SOURCE_ACCESS_ENV)
     if (body.tenant, body.source) != (binding("TENANT"), binding("SOURCE")):
         raise HTTPException(403, "Credential source not authorized")
     # Also exclude service credentials whose routes predate private_data.
-    secret = os.environ[CREDENTIAL].strip()
+    secret = os.environ[SOURCE_ACCESS_ENV].strip()
     if any(secret == os.getenv(role, "").strip() for role in (
         "PLANE_AUTH_ISSUANCE_TOKEN", "PLANE_PAYMENT_READ_TOKEN", "PLANE_STORAGE_WIRE_TOKEN",
         "PLANE_STORAGE_DEPLOY_TOKEN", "PLANE_STORAGE_ADMIN_TOKEN", "PLANE_STORAGE_READ_TOKEN",
