@@ -82,3 +82,25 @@ def test_model_operations_cannot_share_media_token(monkeypatch):
         with pytest.raises(HTTPException):
             check_media_configuration(SimpleNamespace())
         assert client.post(ROOT + "observe", json=body, headers={"authorization": "Bearer " + shared}).status_code == 503
+
+
+def test_internal_and_file_backed_token_collisions(monkeypatch, tmp_path):
+    from fastapi import HTTPException, Request
+    from hypermesh_service import internal_auth
+
+    shared = uuid4().hex
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        monkeypatch.setenv(api.ACCESS_ENV, shared)
+        monkeypatch.setattr(internal_auth.settings, "hypermesh_internal_token", shared)
+        request = Request({"type": "http", "headers": [(b"x-internal-token", shared.encode())]})
+        with pytest.raises(HTTPException) as error:
+            internal_auth.require_internal_settle(request)
+        assert error.value.status_code == 503
+        headers = {"authorization": "Bearer " + shared}
+        assert client.post(ROOT + "observe", json=body, headers=headers).status_code == 503
+        monkeypatch.setattr(internal_auth.settings, "hypermesh_internal_token", uuid4().hex)
+        token_file = tmp_path / "fixture"
+        token_file.write_text(shared)
+        monkeypatch.setenv("PLANE_PAYMENT_READ_TOKEN_FILE", str(token_file))
+        assert client.post(ROOT + "observe", json=body, headers=headers).status_code == 503

@@ -13,6 +13,8 @@ def guard_credential(secret, role):
     if not secret:
         return  # Each existing transport owns its missing-credential response.
     for name, value in os.environ.items():
+        if role.startswith("HYPERMESH_") and name != MEDIA:
+            continue
         if not name.startswith(PREFIXES) or name == role or not value:
             continue
         if name.endswith("_TOKEN") and value.strip() == secret.strip():
@@ -33,6 +35,6 @@ def check_media_configuration(settings):
     if not secret:
         return
     guard_credential(secret, MEDIA)
-    for name in ("hypermesh_internal_token", "host_binding_internal_token"):
+    for name in ("hypermesh_internal_token", "host_binding_internal_token", "payment_internal_token"):
         if secret == (getattr(settings, name, None) or "").strip():
             raise HTTPException(503, UNAVAILABLE)

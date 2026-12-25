@@ -2,7 +2,7 @@
 from base64 import urlsafe_b64decode
 from contextlib import contextmanager
 import os
-from hypermesh_service.credential_guard import MEDIA
+from hypermesh_service.credential_guard import MEDIA, check_media_configuration
 from time import time
 from typing import Annotated, Literal
 from uuid import UUID
@@ -276,6 +276,9 @@ class Registry:
 
 
 def authorize(request, body):
+    from controlplane_api.config import settings
+
+    check_media_configuration(settings)
     engine = database(request, ACCESS_ENV)
     names = ("tenant",) if isinstance(body, BrowserReservation) else ("tenant", "issuer", "source")
     for name in names:
