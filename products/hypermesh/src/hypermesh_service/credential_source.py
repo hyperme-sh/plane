@@ -2,7 +2,6 @@
 from base64 import b64encode
 from hashlib import sha256
 import os
-from pathlib import Path
 from time import time
 from typing import Annotated
 from uuid import UUID
@@ -69,19 +68,6 @@ def authorize(request, body, role=SOURCE_ACCESS_ENV):
     engine = database(request, role)
     if (body.tenant, body.source) != (binding("TENANT"), binding("SOURCE")):
         raise HTTPException(403, "Credential source not authorized")
-    # Also exclude service credentials whose routes predate private_data.
-    secret = os.environ[role].strip()
-    if any(secret == os.getenv(role, "").strip() for role in (
-        "PLANE_AUTH_ISSUANCE_TOKEN", "PLANE_PAYMENT_READ_TOKEN", "PLANE_STORAGE_WIRE_TOKEN",
-        "PLANE_STORAGE_MEDIA_TOKEN", "PLANE_STORAGE_DEPLOY_TOKEN", "PLANE_STORAGE_ADMIN_TOKEN", "PLANE_STORAGE_READ_TOKEN",
-    )):
-        raise HTTPException(503, UNAVAILABLE)
-    token_file = os.getenv("PLANE_PAYMENT_READ_TOKEN_FILE")
-    try:
-        if token_file and secret == Path(token_file).read_text().strip():
-            raise HTTPException(503, UNAVAILABLE)
-    except (OSError, UnicodeError):
-        raise HTTPException(503, UNAVAILABLE) from None
     return engine
 
 

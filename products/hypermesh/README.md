@@ -1288,3 +1288,27 @@ rolls back the batch. Invalid requests return 422, unauthorized requests
 Configure a distinct Auth producer credential in `AUTH_EVENTS_PRODUCER_TOKEN`
 for Plane to forward these rows to `HYPERMESH_EVENTS_INGEST_URL`. Without it
 the events remain queued. Keep the Plane producer credential separate.
+
+## Private data credentials
+
+Plane owns the only Hypermesh database, including its schemas and migrations.
+Clients call the internal data routes over HTTPS with one Authorization bearer
+header. Give each operation a different random value, shared only between
+Plane and the caller that needs it. Each name below is prefixed with
+`PLANE_` and ends with `_TOKEN`.
+
+| Caller | Operation names |
+| --- | --- |
+| Auth | AUTH_ISSUANCE |
+| User | USER_STATUS, USER_RESET |
+| ACL | ACL_CHECKPOINT, ACL_KEYRING, ACL_CREDENTIAL, ACL_JOURNAL |
+| Storage recovery | STORAGE_MEDIA |
+| Storage runtime | STORAGE_READ, STORAGE_ADMIN, STORAGE_WIRE |
+| Storage deployment | STORAGE_DEPLOY |
+| Payment | PAYMENT_READ, PAYMENT_SETTINGS, PAYMENT_PAYER, PAYMENT_WEBHOOK, PAYMENT_BUDGET |
+
+Only the Payment outcome reader also accepts a file, via
+`PLANE_PAYMENT_READ_TOKEN_FILE`. Configure exactly one source for that role.
+Missing or reused credentials disable the affected operations. Keep deployment
+credentials out of runtime clients. A service token authenticates the caller.
+The operation must still enforce its tenant and resource scope.

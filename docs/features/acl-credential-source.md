@@ -10,6 +10,8 @@ call either internal operation.
 
 ## Binding
 
+Plane checks the source and journal roles against the same [service credentials](../../products/hypermesh/README.md#private-data-credentials) as other data operations. Reuse or an unreadable configured Payment read token file returns 503 before database access.
+
 Use private HTTPS with exactly one Authorization header carrying
 `Bearer <PLANE_ACL_CREDENTIAL_TOKEN>`. Configure Plane with the matching
 `PLANE_ACL_CREDENTIAL_TENANT_ID` and `PLANE_ACL_CREDENTIAL_SOURCE_ID` as

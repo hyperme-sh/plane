@@ -1,10 +1,7 @@
 """Atomic Auth issuance and event publication, without bearer token storage."""
-import os
-import secrets
 from typing import Literal
 from uuid import UUID, NAMESPACE_URL, uuid5
 
-from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import bindparam, text
@@ -14,6 +11,8 @@ from controlplane_events.contracts import validate_event_envelope
 from controlplane_events.delivery import MAX_DELIVERY_BYTES, delivery_body
 from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.publisher import refuse_forbidden_payload
+
+from hypermesh_service.data_credentials import ISSUANCE, authorize_data
 
 router = APIRouter()
 
@@ -32,15 +31,7 @@ class Issuance(BaseModel):
 
 
 def authorize(request: Request):
-    secret = os.getenv("PLANE_AUTH_ISSUANCE_TOKEN", "").strip()
-    guard_credential(secret, "PLANE_AUTH_ISSUANCE_TOKEN")
-    if not secret:
-        raise HTTPException(503, "Auth persistence unavailable")
-    headers = request.headers.getlist("authorization")
-    if len(headers) != 1 or not secrets.compare_digest(
-        headers[0].encode(), f"Bearer {secret}".encode()
-    ):
-        raise HTTPException(403, "Auth credential required")
+    authorize_data(request, ISSUANCE)
 
 
 def prepare(body):

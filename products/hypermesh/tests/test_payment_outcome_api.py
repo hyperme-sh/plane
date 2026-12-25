@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import uuid
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import Headers
 from hypermesh_service.payment_outcome_api import read_outcomes, payment_outcomes
 
 
@@ -81,7 +82,7 @@ def test_ambiguous_payment_refused():
 def test_owner_read_auth_before_storage(monkeypatch, token, tenant, status):
     monkeypatch.setenv("PLANE_PAYMENT_READ_TOKEN", "secret")
     request = SimpleNamespace(
-        headers={"authorization": "Bearer " + token, "X-Tenant-ID": tenant}
+        headers=Headers({"authorization": "Bearer " + token, "X-Tenant-ID": tenant})
     )
     with pytest.raises(HTTPException) as error:
         payment_outcomes(request, uuid.uuid4())
