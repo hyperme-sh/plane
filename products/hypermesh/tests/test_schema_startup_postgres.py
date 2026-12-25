@@ -715,3 +715,14 @@ def test_storage_recovery_postgres(owner_schema, monkeypatch, group):
             fourth = dict(first, object=scope(group)["object"])
             post("allocate", allocate(fourth))
             post("reference", dict(fourth | ref, digest="a"*64), 403)
+
+        reservation = dict(tenant=domain["tenant"], owner=domain["owner"], slot="b"*64, length=128)
+        assert post("reserve", reservation) == reservation
+        assert post("reserve", reservation) == reservation
+        post("reserve", dict(reservation, tenant=str(uuid.uuid4())), 403)
+        post("reserve", dict(reservation, length=api.MAX_BYTES-1))
+        post("reserve", reservation)
+        def reserve_last(char):
+            return client.post(ROOT + "reserve", json=dict(reservation, slot=char*64, length=1)).status_code
+        with ThreadPoolExecutor(2) as workers:
+            assert sorted(workers.map(reserve_last, "cd")) == [200, 403]

@@ -37,3 +37,19 @@ are 64 active allocations per family, 128 wraps per media item, 4096 per set,
 8 ciphertext allocations and 64 MiB per owner, and 256 MiB ciphertext per
 tenant. Refusals use 403 (scope or quota), 404 (missing), 409 (conflict),
 422 (invalid request) or 503 (unavailable). Never use a partial response.
+
+## Browser write capacity
+
+The same Storage credential may POST `reserve` with only the configured
+tenant UUID, signed SEA owner, lowercase hex SHA-256 slot and integer byte
+length. Storage derives the slot from provider location, physical object or
+record key and previous record revision. No payload or record name enters
+Plane. A 200 echoes the reservation after commit. Refuse writes on any other
+response. Concurrent reservations serialize on the tenant. The separate
+browser budget caps each owner at 512 slots and 64 MiB and the tenant at 2048
+slots and 256 MiB. An object retry or conditional record retry charges at most
+its largest attempt. Each new revision consumes a new slot. Charges survive
+provider failure and never decrease automatically.
+
+Plane refuses a media credential shared with another Plane or Hypermesh token
+at startup. Provide distinct service credentials and readable token files.

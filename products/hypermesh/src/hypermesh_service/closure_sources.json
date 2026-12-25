@@ -149,6 +149,7 @@
     "squad_account_link_challenges": "other_owner_or_payload",
     "squad_account_links": "other_owner_or_payload",
     "squad_bot_bindings": "other_owner_or_payload",
+    "storage_browser_reservations": "other_owner_or_payload",
     "storage_group_locations": "other_owner_or_payload",
     "storage_group_objects": "other_owner_or_payload",
     "storage_group_refs": "other_owner_or_payload",

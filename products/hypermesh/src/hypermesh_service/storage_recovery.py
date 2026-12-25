@@ -29,6 +29,19 @@ class Contract(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
+class BrowserReservation(Contract):
+    tenant: str
+    owner: str = Field(pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")
+    slot: Digest
+    length: int = Field(ge=1, le=MAX_BYTES)
+
+    @model_validator(mode="after")
+    def canonical(self):
+        if str(UUID(self.tenant)) != self.tenant or not UUID(self.tenant).int:
+            raise ValueError("Invalid scope")
+        return self
+
+
 class Scope(Contract):
     tenant: str
     issuer: str
@@ -264,7 +277,8 @@ class Registry:
 
 def authorize(request, body):
     engine = database(request, ACCESS_ENV)
-    for name in ("tenant", "issuer", "source"):
+    names = ("tenant",) if isinstance(body, BrowserReservation) else ("tenant", "issuer", "source")
+    for name in names:
         expected = os.getenv("PLANE_STORAGE_MEDIA_" + name.upper() + "_ID")
         if not expected:
             raise HTTPException(503, UNAVAILABLE)
@@ -274,7 +288,7 @@ def authorize(request, body):
 
 
 @contextmanager
-def transaction(request, body):
+def locked_connection(request, body):
     try:
         with authorize(request, body).begin() as db:
             db.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
@@ -284,11 +298,43 @@ def transaction(request, body):
             if not db.scalar(text("SELECT id FROM tenants WHERE id=:tenant AND is_active FOR UPDATE"),
                              {"tenant": UUID(body.tenant)}):
                 raise HTTPException(403, "Storage tenant unavailable")
-            yield Registry(db, body)
+            yield db
     except IntegrityError:
         conflict()
     except SQLAlchemyError:
         raise HTTPException(503, UNAVAILABLE) from None
+
+
+@contextmanager
+def transaction(request, body):
+    with locked_connection(request, body) as db:
+        yield Registry(db, body)
+
+
+@router.post("/reserve")
+def reserve(request: Request, body: BrowserReservation) -> BrowserReservation:
+    slots = relation("storage_browser_reservations", "tenant_id owner_principal slot byte_length")
+    values = dict(tenant_id=UUID(body.tenant), owner_principal=body.owner, slot=body.slot)
+    c = slots.c
+    tenant = c.tenant_id == values["tenant_id"]
+    own = c.owner_principal == body.owner
+    entry = and_(tenant, own, c.slot == body.slot)
+    with locked_connection(request, body) as db:
+        held = db.scalar(select(c.byte_length).where(entry)) or 0
+        if held >= body.length:
+            return body
+        count, total, owner_count, owned = db.execute(select(
+            func.count(), func.sum(c.byte_length), func.count().filter(own),
+            func.sum(c.byte_length).filter(own)).select_from(slots).where(tenant)).one()
+        extra = body.length - held
+        if ((not held and (count >= 2048 or owner_count >= 512))
+                or (total or 0) + extra > 4 * MAX_BYTES or (owned or 0) + extra > MAX_BYTES):
+            raise HTTPException(403, "Browser quota exceeded")
+        if held:
+            db.execute(update(slots).where(entry).values(byte_length=body.length))
+        else:
+            db.execute(insert(slots).values(**values, byte_length=body.length))
+        return body
 
 
 @router.post("/allocate")
