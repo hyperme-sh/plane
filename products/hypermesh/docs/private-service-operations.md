@@ -41,3 +41,7 @@ next_after as after until null, even for empty pages. Each page checks up to
 64 registered tenants in order under their individual tenant settings. The
 bindings contain only tenant_id and secret. Never log or persist responses.
 Duplicate nonempty settings fail closed. Platform secrets stay in Payment.
+
+The [credential-source operations](../../../docs/features/acl-credential-source.md)
+use PLANE_ACL_CREDENTIAL_TOKEN and a fixed tenant and source binding. Only
+the ACL verifier can read protected history and confirm verified heads.
