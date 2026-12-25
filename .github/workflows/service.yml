@@ -120,6 +120,7 @@ jobs:
           products/hypermesh/tests/test_reboot_hold_contract.py
           products/hypermesh/tests/test_squad_model_postgres.py
           products/hypermesh/tests/test_native_closure_fences_postgres.py
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_budget_uuid_attribution_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_financial_upgrade_preserves_legacy_lease_and_tenant_scope
 
   package:
