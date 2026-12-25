@@ -45,3 +45,7 @@ Duplicate nonempty settings fail closed. Platform secrets stay in Payment.
 The [credential-source operations](../../../docs/features/acl-credential-source.md)
 use PLANE_ACL_CREDENTIAL_TOKEN and a fixed tenant and source binding. Only
 the ACL verifier can read protected history and confirm verified heads.
+
+The [ACL journal operations](../../../docs/features/acl-journals.md) use
+PLANE_ACL_JOURNAL_TOKEN for scoped contact, forum, delegation and media
+changes. Keep this credential separate from credential-source access.

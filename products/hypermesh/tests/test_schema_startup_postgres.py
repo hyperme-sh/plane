@@ -585,12 +585,10 @@ def test_budget_uuid_attribution_postgres(owner_schema):
         assert dict(links) == {tenant: candidate, other: None}
 
 
-def test_credential_domain_postgres(owner_schema, monkeypatch):
-    """Verify the 0059 scope predicates, conditional head updates and clock fence."""
-    from base64 import b64decode
+@pytest.fixture
+def credential_domain(owner_schema, monkeypatch):
     from types import SimpleNamespace
     from fastapi import FastAPI
-    from fastapi.testclient import TestClient
     from hypermesh_service import credential_source as api
 
     engine, _ = owner_schema
@@ -631,6 +629,16 @@ def test_credential_domain_postgres(owner_schema, monkeypatch):
                     db.execute(text("INSERT INTO acl_history_entries VALUES(:tenant,:source,:principal,:i,:row)"),
                                params | {"i": i, "row": row})
 
+    return app, tenant, source, rotation, revoke, checkpoint
+
+
+def test_credential_domain_postgres(credential_domain):
+    """Verify the 0059 scope predicates, conditional head updates and clock fence."""
+    from base64 import b64decode
+    from fastapi.testclient import TestClient
+
+    app, tenant, source, rotation, revoke, checkpoint = credential_domain
+    engine = app.state.hm_persist.engine
     with TestClient(app, base_url="https://plane.example/hypermesh/internal/acl/credential-source/") as client:
         client.headers["Authorization"] = "Bearer verifier"
         body = dict(tenant=tenant, source=source, evaluatedAt=101)
@@ -657,3 +665,135 @@ def test_credential_domain_postgres(owner_schema, monkeypatch):
             db.execute(text("""DELETE FROM acl_history_entries
                                WHERE tenant_id=:tenant AND source_id=:source AND revision=2"""), scope)
         assert client.post("read", json=body).status_code == 409
+
+
+@pytest.fixture
+def journals(credential_domain, monkeypatch):
+    from fastapi.testclient import TestClient
+    from hypermesh_service import acl_journals
+    from hypermesh_service.private_data import JOURNAL_ACCESS_ENV
+
+    app, tenant, source, *_ = credential_domain
+    app.include_router(acl_journals.router)
+    monkeypatch.setenv(JOURNAL_ACCESS_ENV, "journals")
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/acl/") as client:
+        client.headers["Authorization"] = "Bearer journals"
+        yield client, dict(tenant=tenant, source=source, evaluatedAt=101), app.state.hm_persist.engine
+
+
+def journal_commit(selector, snapshot, document=None, **values):
+    from base64 import b64encode
+    from hypermesh_service.acl_journal_store import encoded
+
+    body = dict(selector, authorityDigest=snapshot["authorityDigest"],
+                expectedRevision=snapshot["revision"], expectedCheckpoint=snapshot["checkpoint"])
+    if "floors" in snapshot:
+        body["expectedFloors"] = snapshot["floors"]
+    if "catalogDigest" in snapshot:
+        body.update(expectedCatalog=snapshot["catalogDigest"], expectedAllocation=snapshot["allocation"])
+    if document is not None:
+        body["document"] = b64encode(document if isinstance(document, bytes) else encoded(document)).decode()
+    return body | values
+
+
+def test_contact_journal_postgres(journals):
+    client, domain, _ = journals
+    selector = dict(domain, principal="a" * 64 + "." + "b" * 64, kind="vault")
+    for field in ("tenant", "source"):
+        assert client.post("contacts/read", json=selector | {field: str(uuid.uuid4())}).status_code == 403
+    assert client.post("contacts/read", json=selector, headers={"Authorization": "Bearer verifier"}).status_code == 403
+    before = client.post("contacts/read", json=selector).json()
+    assert before["checkpoint"] is None and before["revision"] == 0
+    update = journal_commit(selector, before, b"a" * 28)
+    assert client.post("contacts/commit", json=update).json()["revision"] == 1
+    assert client.post("contacts/commit", json=update).status_code == 409
+    current = client.post("contacts/read", json=selector).json()
+    assert current["document"] == update["document"]
+    assert client.post("contacts/commit", json=journal_commit(selector, current, b"b" * 28)).status_code == 200
+    assert client.post("contacts/read", json=selector | {"kind": "descriptor"}).json()["document"] is None
+
+
+def test_forum_journal_postgres(journals):
+    from hypermesh_service.acl_journal_store import encoded
+
+    client, domain, engine = journals
+    selector = dict(domain, scope="forum")
+    held = {"forum": "forum-a", "rotationMode": "owner-chain", "policy": {}, "policyUntil": 150,
+            "rows": [], "delegationRows": [{"kind": "revocation", "record": {"delegationId": "d"}}]}
+    nonce = bytes(32)
+    inner = hashlib.sha256(b"0" + nonce + encoded(held)).digest()
+    digest = hashlib.sha256(encoded([domain["tenant"], "forum"]) + inner).digest()
+    with engine.begin() as db:
+        db.execute(text("""SELECT set_config('app.current_tenant_id',:tenant,true),
+                           set_config('app.acl_source_id',:source,true)"""), domain)
+        db.execute(text("INSERT INTO acl_statement_scopes VALUES(:tenant,:source,'forum',0,:nonce,:doc)"),
+                   domain | {"nonce": nonce, "doc": encoded(held)})
+        db.execute(text("INSERT INTO acl_statement_checkpoints VALUES(:tenant,:source,'forum',:digest)"),
+                   domain | {"digest": digest})
+        db.execute(text("INSERT INTO acl_forum_owner_chain_floor_scopes VALUES(:tenant,:source,'forum',32)"), domain)
+        db.execute(text("INSERT INTO acl_freshness_forum_owner_chain_floor_scopes VALUES(:tenant,:source,'forum',32)"), domain)
+    before = client.post("statements/read", json=selector).json()
+    assert before["checkpoint"] == digest.hex()
+    assert client.post("statements/read", json=selector | {"scope": "other"}).status_code == 409
+    floor = dict(minSeq=0, headSeq=1, headId="1" * 64)
+    rollback = journal_commit(selector, before, held | {"delegationRows": []}, floors={"alice": floor})
+    assert client.post("statements/commit", json=rollback).status_code == 409
+    assert client.post("statements/read", json=selector).json()["floors"] == {}
+    row = {"kind": "object", "record": {"owner": "alice", "object": "stmt_1"}}
+    event = dict(deliveryId="delivery", sequence=1, principal="alice", statementId="stmt_1",
+                 tenant=domain["tenant"], forumId="forum-a")
+    updated = held | {"rows": [row], "forumUpdates": {"delivery:1": event}}
+    change = journal_commit(selector, before, updated, floors={"alice": floor})
+    assert client.post("statements/commit", json=change).status_code == 200
+    assert client.post("statements/commit", json=change).status_code == 409
+    after = client.post("statements/read", json=selector).json()
+    assert after["nonce"] == before["nonce"] and after["document"] == change["document"]
+    assert after["floors"] == {"alice": floor}
+    fork = journal_commit(selector, after, floors={"alice": floor | {"headId": "2" * 64}})
+    assert client.post("statements/commit", json=fork).status_code == 409
+
+
+def test_media_journal_postgres(journals):
+    from hypermesh_service.acl_journal_store import encoded
+
+    client, domain, _ = journals
+    item = dict(domain, object="media_a")
+    other = dict(domain, object="media_b")
+    group = dict(domain, predicate="same-group", setId="set_a")
+    base = dict(policy={}, policyUntil=150)
+    grant = dict(id=str(uuid.uuid4()), digest="1" * 64)
+    before = client.post("media/read", json=item).json()
+    create = journal_commit(item, before, base, allocation=grant)
+    assert client.post("media/commit", json=create).status_code == 200
+    assert client.post("media/commit", json=create).status_code == 409
+    conflict = journal_commit(other, client.post("media/read", json=other).json(), base, allocation=grant)
+    assert client.post("media/commit", json=conflict).status_code == 409
+    assert client.post("media/catalog", json=domain).json()["objects"] == ["media_a"]
+    fresh = client.post("groups/read", json=group).json()
+    assert client.post("groups/commit", json=journal_commit(group, fresh, base)).status_code == 200
+    bound = dict(claims=dict(tenant=domain["tenant"], source=domain["source"], predicate="same-group", set="set_a"),
+                 allocation=str(uuid.uuid4()))
+    allocation = dict(id=bound["allocation"], digest=hashlib.sha256(encoded(bound)).hexdigest())
+    current = client.post("groups/read", json=group).json()
+    cohort = dict(base, allocation=bound, rows=[{"stated": 1}])
+    bind = journal_commit(group, current, cohort, allocation=allocation)
+    assert client.post("groups/commit", json=bind).status_code == 200
+    wrong = dict(group, predicate="named-circle")
+    alias = journal_commit(wrong, client.post("groups/read", json=wrong).json(), cohort, allocation=allocation)
+    assert client.post("groups/commit", json=alias).status_code == 409
+    view = client.post("media/read", json=item).json()
+    confirm = journal_commit(item, view)
+    assert client.post("media/commit", json=confirm).status_code == 200
+    consent = client.post("groups/read", json=group).json()
+    cohort["rows"].append({"stated": 0})
+    withdraw = journal_commit(group, consent, cohort)
+    assert client.post("groups/commit", json=withdraw).status_code == 200
+    assert client.post("media/commit", json=confirm).status_code == 409
+    current = client.post("media/read", json=item).json()
+    deleted = dict(policy={}, policyUntil=0, deletion=dict(owner="a", command="delete", proofDigest="x", claims={}))
+    assert client.post("media/commit", json=journal_commit(item, current, deleted)).status_code == 200
+    tombstone = client.post("media/read", json=item).json()
+    deleted["deletion"]["cleanupComplete"] = True
+    assert client.post("media/commit", json=journal_commit(item, tombstone, deleted)).status_code == 200
+    assert client.post("media/catalog", json=domain).json()["objects"] == []
+    assert client.post("media/read", json=item).json()["active"] is False
