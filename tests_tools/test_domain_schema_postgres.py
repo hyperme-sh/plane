@@ -15,7 +15,7 @@ def test_plane_domain_ddl():
         with engine.connect() as db:
             db.exec_driver_sql("CREATE SCHEMA domain_fixture")
             db.exec_driver_sql("SET LOCAL search_path TO domain_fixture")
-            for revision in range(52, 61):
+            for revision in range(52, 62):
                 db.exec_driver_sql((root / f"{revision:04}.sql").read_text())
             assert db.scalar(text("""SELECT count(*) FROM pg_class
                 WHERE relnamespace = current_schema()::regnamespace AND relforcerowsecurity
@@ -25,7 +25,7 @@ def test_plane_domain_ddl():
                     'wire_policies', 'wire_reservations')""")) == 10
             db.exec_driver_sql("CREATE ROLE domain_fixture_reader NOLOGIN")
             db.exec_driver_sql("GRANT USAGE ON SCHEMA domain_fixture TO domain_fixture_reader")
-            db.exec_driver_sql("GRANT SELECT ON storage_settings TO domain_fixture_reader")
+            db.exec_driver_sql("GRANT SELECT ON storage_settings, status_probe_batches TO domain_fixture_reader")
             first, second = uuid4(), uuid4()
             for tenant in (first, second):
                 db.execute(text("INSERT INTO tenants(id,name,is_active) VALUES (:id,:name,true)"),
@@ -33,11 +33,15 @@ def test_plane_domain_ddl():
                 db.execute(text("""INSERT INTO storage_settings(id,tenant_id,provider,is_enabled,updated_by_user_id)
                                    VALUES (:id,:tenant,'azure_blob',false,'oidc-subject')"""),
                            {"id": uuid4(), "tenant": tenant})
+                db.execute(text("INSERT INTO status_probe_batches VALUES (:tenant, 1, now(), '{}')"),
+                           {"tenant": tenant})
             db.exec_driver_sql("SET LOCAL ROLE domain_fixture_reader")
+            assert db.scalar(text("SELECT count(*) FROM status_probe_batches")) == 0
             assert db.scalar(text("SELECT count(*) FROM storage_settings")) == 0
             db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
                        {"tenant": str(first)})
             assert db.scalars(text("SELECT tenant_id FROM storage_settings")).all() == [first]
+            assert db.scalars(text("SELECT tenant_id FROM status_probe_batches")).all() == [first]
     finally:
         engine.dispose()
 
