@@ -3,6 +3,7 @@ import os
 import secrets
 from uuid import UUID
 
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,7 @@ BUDGET = "PLANE_PAYMENT_BUDGET_TOKEN"
 
 def database(request, name):
     secret = os.environ.get(name, "").strip()
+    guard_credential(secret, name)
     if not secret or any(secret == os.getenv(other, "").strip()
                          for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, SOURCE_ACCESS_ENV, PAYER, WEBHOOK, BUDGET) if other != name):
         raise HTTPException(503, "Operation unavailable")

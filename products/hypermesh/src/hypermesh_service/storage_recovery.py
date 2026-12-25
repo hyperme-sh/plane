@@ -2,7 +2,7 @@
 from base64 import urlsafe_b64decode
 from contextlib import contextmanager
 import os
-from pathlib import Path
+from hypermesh_service.credential_guard import MEDIA
 from time import time
 from typing import Annotated, Literal
 from uuid import UUID
@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from hypermesh_service.private_data import database
 
 router = APIRouter(prefix="/hypermesh/internal/storage/recovery")
-ACCESS_ENV = "PLANE_STORAGE_MEDIA_TOKEN"
+ACCESS_ENV = MEDIA
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 MAX_BYTES = 64 * 1024 * 1024
 UNAVAILABLE = "Storage registry unavailable"
@@ -264,16 +264,6 @@ class Registry:
 
 def authorize(request, body):
     engine = database(request, ACCESS_ENV)
-    secret = os.environ[ACCESS_ENV].strip()
-    for role, value in os.environ.items():
-        if role != ACCESS_ENV and role.startswith("PLANE_") and role.endswith("_TOKEN") and secret == value.strip():
-            raise HTTPException(503, UNAVAILABLE)
-    path = os.getenv("PLANE_PAYMENT_READ_TOKEN_FILE")
-    try:
-        if path and Path(path).read_text().strip() == secret:
-            raise HTTPException(503, UNAVAILABLE)
-    except (OSError, UnicodeError):
-        raise HTTPException(503, UNAVAILABLE) from None
     for name in ("tenant", "issuer", "source"):
         expected = os.getenv("PLANE_STORAGE_MEDIA_" + name.upper() + "_ID")
         if not expected:

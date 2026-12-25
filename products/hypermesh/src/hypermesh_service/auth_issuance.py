@@ -4,6 +4,7 @@ import secrets
 from typing import Literal
 from uuid import UUID, NAMESPACE_URL, uuid5
 
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import bindparam, text
@@ -32,6 +33,7 @@ class Issuance(BaseModel):
 
 def authorize(request: Request):
     secret = os.getenv("PLANE_AUTH_ISSUANCE_TOKEN", "").strip()
+    guard_credential(secret, "PLANE_AUTH_ISSUANCE_TOKEN")
     if not secret:
         raise HTTPException(503, "Auth persistence unavailable")
     headers = request.headers.getlist("authorization")

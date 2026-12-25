@@ -8,6 +8,7 @@ import secrets
 from typing import Literal
 from uuid import UUID, uuid4
 
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
@@ -21,6 +22,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 def authorize(request, name):
     credential = os.getenv(name, "").strip()
+    guard_credential(credential, name)
     if not credential:
         raise HTTPException(503, "Storage operation unavailable")
     headers = request.headers.getlist("authorization")

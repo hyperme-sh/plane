@@ -47,3 +47,20 @@ def test_refuses_foreign_bindings_and_ambiguous_authority(monkeypatch):
 def test_invalid_references(group, kind, length):
     with pytest.raises(ValueError):
         api.Reference(**scope(group), location="a" * 64, kind=kind, digest="b" * 64, length=length)
+
+
+def test_webhook_and_storage_reject_reused_media_credential(monkeypatch):
+    from hypermesh_service import private_data, storage_data
+
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        client.app.include_router(private_data.router)
+        client.app.include_router(storage_data.router)
+        for role, target in (
+            (private_data.WEBHOOK, "/hypermesh/internal/payments/webhook-settings"),
+            ("PLANE_STORAGE_READ_TOKEN", f"/hypermesh/internal/storage/{body['tenant']}/providers?active=true"),
+        ):
+            monkeypatch.setenv(role, "fixture-media")
+            assert client.post(ROOT + "observe", json=body).status_code == 503
+            assert client.get(target).status_code == 503
+            monkeypatch.delenv(role)
