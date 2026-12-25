@@ -4,6 +4,7 @@ import secrets
 from typing import Literal
 from uuid import UUID
 
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,6 +66,7 @@ def verify(db, params, now):
 
 def transact(request, body, operation):
     token = os.getenv("PLANE_STORAGE_WIRE_TOKEN", "").strip()
+    guard_credential(token, "PLANE_STORAGE_WIRE_TOKEN")
     headers = request.headers.getlist("authorization")
     if not token or len(headers) != 1 or not secrets.compare_digest(
         headers[0].encode(), f"Bearer {token}".encode()

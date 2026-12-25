@@ -546,6 +546,75 @@ def test_peer_owner_uses_plane_tables_and_monotonic_observations(owner_schema):
         assert db.execute(_READ, scope | {"cutoff": 99}).first() is None
 
 
+@pytest.mark.parametrize("group", [False, True])
+def test_storage_recovery_postgres(owner_schema, monkeypatch, group):
+    from concurrent.futures import ThreadPoolExecutor
+    from test_storage_recovery import ROOT, client_for, scope
+    from hypermesh_service import storage_recovery as api
+
+    engine, _ = owner_schema
+    domain = scope(group)
+    monkeypatch.setattr(api, "time", lambda: 100)
+    directory = Path(__file__).resolve().parents[1] / "src/hypermesh_service/migrations"
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean NOT NULL)")
+        db.execute(text("INSERT INTO tenants VALUES (:tenant,true)"), {"tenant": domain["tenant"]})
+        for name in ("0058.sql", "0062.sql"):
+            db.exec_driver_sql((directory / name).read_text())
+    with client_for(monkeypatch, domain, engine) as client:
+        def post(action, body, status=200):
+            response = client.post(ROOT + action, json=body)
+            assert response.status_code == status, response.text
+            return response.json()
+
+        def allocate(item):
+            return dict(item, allocation=str(uuid.uuid4()), policyDigest="1"*64, bindingDigest="2"*64,
+                        issuedAt=98, expiresAt=200, predicate="named-circle" if group else None)
+
+        first = domain
+        second = dict(first, object=scope(group)["object"])
+        ref = dict(kind="wrap" if group else "ciphertext", digest="3"*64, length=64, location="4"*64)
+        for item in (first, second):
+            initial = post("allocate", allocate(item))
+            assert post("allocate", allocate(item)) == initial
+            post("allocate", dict(allocate(item), bindingDigest="a"*64), 409)
+            snapshot = post("reference", item | ref)
+            assert post("reference", item | ref) == snapshot
+            assert post("observe", dict(item, location=ref["location"])) == snapshot
+            post("reference", dict(item | ref, length=65), 409)
+            post("observe", dict(item, location="5"*64), 409)
+
+        commands = [dict(item, command=c*64, location=ref["location"]) for item,c in [(first,"6"), (second,"7")]]
+        with ThreadPoolExecutor(2) as workers:
+            states = list(workers.map(lambda body: post("retire", body), commands))
+        assert sorted(len(s["references"]) for s in states) == [0, 1]
+        for command, state in zip(commands, states, strict=True):
+            assert post("retire", command)["references"] == state["references"]
+            post("retire", dict(command, command="8"*64), 409)
+            finished = post("finish", command)
+            assert finished["phase"] == 2 and finished["references"] == []
+            assert post("finish", command) == finished
+        third = dict(first, object=scope(group)["object"])
+        post("allocate", allocate(third))
+        post("reference", third | ref, 409)
+        if not group:
+            post("reference", dict(third | ref, digest="9"*64, length=api.MAX_BYTES))
+            fourth = dict(first, object=scope(group)["object"])
+            post("allocate", allocate(fourth))
+            post("reference", dict(fourth | ref, digest="a"*64), 403)
+
+        reservation = dict(tenant=domain["tenant"], owner=domain["owner"], slot="b"*64, length=128)
+        assert post("reserve", reservation) == reservation
+        assert post("reserve", reservation) == reservation
+        post("reserve", dict(reservation, tenant=str(uuid.uuid4())), 403)
+        post("reserve", dict(reservation, length=api.MAX_BYTES-1))
+        post("reserve", reservation)
+        def reserve_last(char):
+            return client.post(ROOT + "reserve", json=dict(reservation, slot=char*64, length=1)).status_code
+        with ThreadPoolExecutor(2) as workers:
+            assert sorted(workers.map(reserve_last, "cd")) == [200, 403]
+
+
 def test_budget_uuid_attribution_postgres(owner_schema):
     """Exercise the tenant lookup and insert against the disposable CI schema."""
     from types import SimpleNamespace

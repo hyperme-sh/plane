@@ -66,6 +66,7 @@ jobs:
           products/hypermesh/tests/test_credential_source.py
           products/hypermesh/tests/test_status_probes.py
           products/hypermesh/tests/test_auth_issuance_schema.py
+          products/hypermesh/tests/test_storage_recovery.py
           products/hypermesh/tests/test_certification_shape.py
           products/hypermesh/tests/test_s3rch_forum_test_catalog.py
           products/hypermesh/tests/test_ticket_key_custody.py::test_production_marketplace_selects_the_declared_gateway
@@ -119,6 +120,7 @@ jobs:
           products/hypermesh/tests/test_sql_hydration_scopes.py
           products/hypermesh/tests/test_lease_health_postgres.py
           products/hypermesh/tests/test_network_health_postgres.py
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_storage_recovery_postgres
           products/hypermesh/tests/test_public_network_health_postgres.py
           products/hypermesh/tests/test_reboot_hold_contract.py
           products/hypermesh/tests/test_squad_model_postgres.py

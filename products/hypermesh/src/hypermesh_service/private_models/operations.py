@@ -6,6 +6,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import String, cast, func, select, text, update
@@ -37,6 +38,7 @@ internal = APIRouter(
 
 def require_operations(request):
     expected = os.environ.get("HYPERMESH_MODEL_OPERATIONS_TOKEN", "")
+    guard_credential(expected, "HYPERMESH_MODEL_OPERATIONS_TOKEN")
     other = [
         os.environ.get(f"HYPERMESH_MODEL_{purpose}_TOKEN", "")
         for purpose in ("SCAN", "INSPECTION")

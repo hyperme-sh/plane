@@ -6,7 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from starlette.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -82,6 +82,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        from hypermesh_service.credential_guard import check_media_configuration
+        check_media_configuration(settings)
         billing = billing_available()
         budget = (
             connection_budget(billing=billing)
@@ -380,8 +382,11 @@ def create_app(
             if store.shared_capacity is not None:
                 store.shared_capacity.engine.dispose()
 
+    from hypermesh_service.credential_guard import isolate_media_token
+
     app = FastAPI(
         lifespan=lifespan,
+        dependencies=[Depends(isolate_media_token)],
         title="Spanopticon Hypermesh",
         description=(
             "Hypermesh / Hyperme.sh control plane: certified hardware leases (P1) and "
@@ -522,6 +527,8 @@ def create_app(
     app.include_router(bootstrap_router, prefix="/api/v1")
     from hypermesh_service.storage_data import router as storage_data_router
     app.include_router(storage_data_router, prefix="/api/v1")
+    from hypermesh_service.storage_recovery import router as storage_recovery_router
+    app.include_router(storage_recovery_router, prefix="/api/v1")
     from hypermesh_service.status_probes import router as status_probes_router
     app.include_router(status_probes_router, prefix="/api/v1")
     app.include_router(installation_router, prefix="/api/v1")

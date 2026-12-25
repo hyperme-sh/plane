@@ -20,6 +20,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
+from hypermesh_service.credential_guard import UPLOAD_BROKER, guard_credential
 from hypermesh_service.private_models.contracts import FileGrant
 from hypermesh_service.private_models.database import transaction
 from hypermesh_service.private_models.operations import require_storage_health
@@ -38,7 +39,8 @@ internal = APIRouter(
 
 
 def signing_key():
-    key = os.environ.get("HYPERMESH_MODEL_UPLOAD_BROKER_KEY", "")
+    key = os.environ.get(UPLOAD_BROKER, "")
+    guard_credential(key, UPLOAD_BROKER)
     others = [
         os.environ.get(f"HYPERMESH_MODEL_{purpose}_TOKEN", "")
         for purpose in ("SCAN", "INSPECTION", "OPERATIONS")

@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request, status
 from controlplane_identity.internal_token import request_has_internal_token
 from controlplane_identity.person_bind import uuid_from_sub
 from controlplane_api.config import settings
+from hypermesh_service.credential_guard import guard_credential
 from hypermesh_service.lease_auth import (
     require_lease_create_principal,
     renter_exchange_may_access_lease,
@@ -26,6 +27,7 @@ OWNER_ACTOR_MISMATCH = "token sub must match lease renter"
 def require_internal_settle(request: Request) -> None:
     """HTTP POST /internal/payment-succeeded is internal-token or bus-only."""
 
+    guard_credential(settings.hypermesh_internal_token, "HYPERMESH_INTERNAL_TOKEN")
     if request_has_internal_token(request, settings.hypermesh_internal_token):
         return
     raise HTTPException(

@@ -5,6 +5,7 @@ import hmac
 import os
 from pathlib import Path
 import uuid
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import text
 from hypermesh_service.lease_outcomes import outcome_from_row
@@ -111,6 +112,7 @@ def require_payment_read(request: Request) -> uuid.UUID:
         if expected:
             raise HTTPException(503, "Configure one payment read token source")
         expected = Path(token_file).read_text().strip()
+    guard_credential(expected, "PLANE_PAYMENT_READ_TOKEN")
     supplied = request.headers.get("authorization", "")
     if not expected or expected != expected.strip():
         raise HTTPException(503, "Payment read authentication is not configured")

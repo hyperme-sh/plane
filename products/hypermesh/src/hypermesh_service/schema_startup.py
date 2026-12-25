@@ -692,6 +692,7 @@ def _domain_schema(connection):
         ("acl_history", base.with_name("0059.sql")),
         ("budget_operations", base.with_name("0060.sql")),
         ("status_probes", base.with_name("0061.sql")),
+        ("storage_recovery", base.with_name("0062.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
