@@ -53,3 +53,12 @@ provider failure and never decrease automatically.
 
 Plane refuses a media credential shared with another Plane or Hypermesh token
 at startup. Provide distinct service credentials and readable token files.
+
+Generate PLANE_STORAGE_MEDIA_TOKEN from 32 cryptographically random bytes
+encoded as 64 lowercase hex characters. Provision the same dedicated value
+through the owner secret store in Plane and Storage. Do not use passwords or
+repeated placeholders. Plane rejects malformed values during startup and
+checks again on each operation after rotation. An absent value leaves recovery
+disabled. Each worker allows eight failed authentication attempts per transport
+peer in ten seconds across the recovery routes. Further attempts return 429
+with Retry-After until that window ends.

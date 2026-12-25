@@ -1,6 +1,9 @@
 """Plane service bearer roles must be disjoint, whichever route is called."""
 import os
 import secrets
+import re
+from threading import Lock
+from time import monotonic
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -10,10 +13,51 @@ PREFIXES = ("PLANE_", "HYPERMESH_")
 UNAVAILABLE = "Service credential unavailable"
 
 
+def check_strength(secret):
+    # Generation must use 32 random bytes. Syntax and obvious placeholder
+    # patterns can be checked at runtime, the source of randomness cannot.
+    if (not re.fullmatch("[0-9a-f]{64}", secret) or len(set(secret)) < 8
+            or secret in (secret + secret)[1:-1]):
+        raise HTTPException(503, UNAVAILABLE)
+
+
+_failure_lock = Lock()
+AUTH_WINDOW = 10
+AUTH_LIMIT = 8
+
+
+def admit_media(request):
+    """Bound rejected attempts per transport peer before file and database work."""
+    secret = os.getenv(MEDIA, "")
+    check_strength(secret)
+    peer = request.client.host if request.client else "unknown"
+    headers = request.headers.getlist("authorization")
+    with _failure_lock:
+        now = monotonic()
+        failures = getattr(request.app.state, "media_auth_failures", None)
+        if failures is None:
+            failures = request.app.state.media_auth_failures = {}
+        until, count = failures.get(peer, (now + AUTH_WINDOW, 0))
+        if now >= until:
+            failures.pop(peer)
+            until, count = now + AUTH_WINDOW, 0
+        if count >= AUTH_LIMIT:
+            raise HTTPException(429, "Storage authentication throttled",
+                                headers={"Retry-After": str(max(1, int(until - now + 1)))})
+        if len(headers) == 1 and secrets.compare_digest(headers[0].encode(), ("Bearer " + secret).encode()):
+            return
+        if not count and len(failures) >= 1024:
+            # Entries retain their first failure's insertion order.
+            failures.pop(next(iter(failures)))
+        failures[peer] = until, count + 1
+    raise HTTPException(403, "Service credential required")
+
+
 def guard_credential(secret, role):
     if not secret:
         return  # Each existing transport owns its missing-credential response.
     if role == MEDIA:
+        check_strength(secret)
         from hypermesh_service.key_registry_auth import read_key_registry_token
         path = os.getenv("API_KEYS_FINGERPRINT_TOKEN_FILE")
         if path and read_key_registry_token(path) == secret:
@@ -37,7 +81,7 @@ def guard_credential(secret, role):
 def check_media_configuration(settings):
     # Fail startup before any other router (including generic internal routes)
     # can accept the same credential through a different authentication header.
-    secret = os.getenv(MEDIA, "").strip()
+    secret = os.getenv(MEDIA, "")
     if not secret:
         return
     guard_credential(secret, MEDIA)

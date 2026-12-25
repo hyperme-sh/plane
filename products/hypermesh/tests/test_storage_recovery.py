@@ -1,4 +1,5 @@
 from base64 import urlsafe_b64encode
+from secrets import token_hex
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -25,8 +26,9 @@ def client_for(monkeypatch, domain, engine):
     app.include_router(api.router)
     for key in ("tenant", "issuer", "source"):
         monkeypatch.setenv("PLANE_STORAGE_MEDIA_" + key.upper() + "_ID", domain[key])
-    monkeypatch.setenv(api.ACCESS_ENV, "fixture-media")
-    return TestClient(app, headers={"Authorization": "Bearer fixture-media"})
+    secret = token_hex(32)
+    monkeypatch.setenv(api.ACCESS_ENV, secret)
+    return TestClient(app, headers={"Authorization": "Bearer " + secret})
 
 
 def test_refuses_foreign_bindings_and_ambiguous_authority(monkeypatch):
@@ -38,7 +40,7 @@ def test_refuses_foreign_bindings_and_ambiguous_authority(monkeypatch):
         assert client.post(route, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 403
         assert client.post(route, json=body | {"owner": "A" * 64 + "." + "B" * 64}).status_code == 422
         assert client.post(route, json=body | {"sql": "ignored"}).status_code == 422
-        monkeypatch.setenv("PLANE_STORAGE_READ_TOKEN", "fixture-media")
+        monkeypatch.setenv("PLANE_STORAGE_READ_TOKEN", client.headers["Authorization"].removeprefix("Bearer "))
         assert client.post(route, json=body).status_code == 503
 
 
@@ -60,7 +62,7 @@ def test_webhook_and_storage_reject_reused_media_credential(monkeypatch):
             (private_data.WEBHOOK, "/hypermesh/internal/payments/webhook-settings"),
             ("PLANE_STORAGE_READ_TOKEN", f"/hypermesh/internal/storage/{body['tenant']}/providers?active=true"),
         ):
-            monkeypatch.setenv(role, "fixture-media")
+            monkeypatch.setenv(role, client.headers["Authorization"].removeprefix("Bearer "))
             assert client.post(ROOT + "observe", json=body).status_code == 503
             assert client.get(target).status_code == 503
             monkeypatch.delenv(role)
@@ -71,7 +73,7 @@ def test_model_operations_cannot_share_media_token(monkeypatch):
     from hypermesh_service.credential_guard import check_media_configuration
     from hypermesh_service.private_models.operations import require_operations
 
-    shared = uuid4().hex
+    shared = token_hex(32)
     body = dict(scope(), location="a" * 64)
     with client_for(monkeypatch, body, object()) as client:
         monkeypatch.setenv(api.ACCESS_ENV, shared)
@@ -88,7 +90,7 @@ def test_internal_and_file_backed_token_collisions(monkeypatch, tmp_path):
     from fastapi import HTTPException, Request
     from hypermesh_service import internal_auth
 
-    shared = uuid4().hex
+    shared = token_hex(32)
     body = dict(scope(), location="a" * 64)
     with client_for(monkeypatch, body, object()) as client:
         monkeypatch.setenv(api.ACCESS_ENV, shared)
@@ -111,7 +113,7 @@ def test_api_key_registry_token_excluded_in_both_directions(monkeypatch, tmp_pat
     from hypermesh_service.credential_guard import check_media_configuration
     from hypermesh_service.key_registry_auth import require_key_registry
 
-    shared = uuid4().hex + uuid4().hex
+    shared = token_hex(32)
     path = tmp_path / "fingerprint"
     path.write_text(shared)
     path.chmod(0o600)
@@ -142,10 +144,42 @@ def test_media_token_rejected_on_other_routes_even_after_rotation(monkeypatch):
         return True
 
     with TestClient(app) as client:
-        shared = uuid4().hex
+        shared = token_hex(32)
         monkeypatch.setenv(api.ACCESS_ENV, shared)
         for headers in ({"X-Internal-Token": shared}, {"Authorization": "Bearer " + shared}):
             assert client.get("/other", headers=headers).status_code == 403
         assert client.get("/other", headers={"Authorization": "Bearer different"}).status_code == 200
         body = dict(scope(), location="a" * 64)
         assert client.post(ROOT + "observe", json=body, headers={"authorization": "Bearer " + shared}).status_code == 503
+
+
+@pytest.mark.parametrize("weak", ["short", "0" * 64, "0123456789abcdef" * 4, "g" * 64, token_hex(31)])
+def test_refuse_weak_media_token_at_startup_and_after_rotation(monkeypatch, weak):
+    from fastapi import HTTPException
+    from hypermesh_service.credential_guard import check_media_configuration
+
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        check_media_configuration(SimpleNamespace())
+        monkeypatch.setenv(api.ACCESS_ENV, weak)
+        with pytest.raises(HTTPException) as error:
+            check_media_configuration(SimpleNamespace())
+        assert error.value.status_code == 503
+        assert client.post(ROOT + "observe", json=body, headers={"Authorization": "Bearer " + weak}).status_code == 503
+
+
+def test_auth_throttling_covers_all_operations_and_expires(monkeypatch):
+    from hypermesh_service import credential_guard as guard
+
+    body = dict(scope(), location="a" * 64)
+    now = 100
+    monkeypatch.setattr(guard, "monotonic", lambda: now)
+    with client_for(monkeypatch, body, object()) as client:
+        invalid = {"Authorization": "Bearer wrong"}
+        for _ in range(guard.AUTH_LIMIT):
+            assert client.post(ROOT + "observe", json=body, headers=invalid).status_code == 403
+        reservation = dict(tenant=body["tenant"], owner=body["owner"], slot="a"*64, length=1)
+        blocked = client.post(ROOT + "reserve", json=reservation, headers=invalid)
+        assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 0
+        now += guard.AUTH_WINDOW
+        assert client.post(ROOT + "reserve", json=reservation, headers=invalid).status_code == 403
