@@ -15,6 +15,7 @@ REPLAY = "PLANE_ACL_CHECKPOINT_TOKEN"
 PAYMENT = "PLANE_PAYMENT_SETTINGS_TOKEN"
 RESET = "PLANE_USER_RESET_TOKEN"
 KEYRING = "PLANE_ACL_KEYRING_TOKEN"
+SOURCE_ACCESS_ENV = "PLANE_ACL_CREDENTIAL_TOKEN"
 PAYER = "PLANE_PAYMENT_PAYER_TOKEN"
 WEBHOOK = "PLANE_PAYMENT_WEBHOOK_TOKEN"
 BUDGET = "PLANE_PAYMENT_BUDGET_TOKEN"
@@ -23,7 +24,7 @@ BUDGET = "PLANE_PAYMENT_BUDGET_TOKEN"
 def database(request, name):
     secret = os.environ.get(name, "").strip()
     if not secret or any(secret == os.getenv(other, "").strip()
-                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, PAYER, WEBHOOK, BUDGET) if other != name):
+                         for other in (STATUS, REPLAY, PAYMENT, RESET, KEYRING, SOURCE_ACCESS_ENV, PAYER, WEBHOOK, BUDGET) if other != name):
         raise HTTPException(503, "Operation unavailable")
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), f"Bearer {secret}".encode()):

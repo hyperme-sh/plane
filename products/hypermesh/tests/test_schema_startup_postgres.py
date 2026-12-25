@@ -583,3 +583,77 @@ def test_budget_uuid_attribution_postgres(owner_schema):
         links = db.execute(text("SELECT tenant_id,user_id FROM crypto_agent_budgets")).all()
         assert len(links) == 2
         assert dict(links) == {tenant: candidate, other: None}
+
+
+def test_credential_domain_postgres(owner_schema, monkeypatch):
+    """Verify the 0059 scope predicates, conditional head updates and clock fence."""
+    from base64 import b64decode
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import credential_source as api
+
+    engine, _ = owner_schema
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    monkeypatch.setattr(api, "time", lambda: 101)
+    tenant = str(uuid.uuid4())
+    source = str(uuid.uuid4())
+    monkeypatch.setenv(api.SOURCE_ACCESS_ENV, "verifier")
+    monkeypatch.setenv("PLANE_ACL_CREDENTIAL_TENANT_ID", tenant)
+    monkeypatch.setenv("PLANE_ACL_CREDENTIAL_SOURCE_ID", source)
+    root = Path(__file__).resolve().parents[1]
+    directory = root / "owner-schema" if (root / "owner-schema").exists() else root / "src/hypermesh_service/migrations"
+    rotation, revoke = b'{"kind":"rotate","seq":1}', b'{"kind":"revoke"}'
+    accounts = {"alice": (b"founder", [rotation, revoke], 0), "bob": (b"genesis", [], None)}
+    checkpoint = api.authority_digest(accounts)
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants (id uuid PRIMARY KEY, is_active boolean NOT NULL)")
+        db.exec_driver_sql((directory / "0059.sql").read_text())
+        db.execute(text("INSERT INTO tenants VALUES(:tenant,true)"), {"tenant": tenant})
+        for domain in (source, str(uuid.uuid4())):
+            scope = {"tenant": tenant, "source": domain}
+            db.execute(text("""SELECT set_config('app.current_tenant_id',:tenant,true),
+                               set_config('app.acl_source_id',:source,true)"""), scope)
+            db.execute(text("INSERT INTO acl_sources VALUES(:tenant,:source,1)"), scope)
+            db.execute(text("INSERT INTO acl_freshness_sources VALUES(:tenant,:source,1)"), scope)
+            db.execute(text("INSERT INTO acl_authority_checkpoint VALUES(:tenant,:source,:digest)"),
+                       scope | {"digest": checkpoint})
+            for principal, (genesis, entries, floor) in accounts.items():
+                params = scope | {"principal": principal}
+                db.execute(text("INSERT INTO acl_history_accounts VALUES(:tenant,:source,:principal,:genesis)"),
+                           params | {"genesis": genesis})
+                if floor is not None:
+                    db.execute(text("INSERT INTO acl_history_head_floors VALUES(:tenant,:source,:principal,:floor)"),
+                               params | {"floor": floor})
+                for i, row in enumerate(entries, 1):
+                    db.execute(text("INSERT INTO acl_history_entries VALUES(:tenant,:source,:principal,:i,:row)"),
+                               params | {"i": i, "row": row})
+
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/acl/credential-source/") as client:
+        client.headers["Authorization"] = "Bearer verifier"
+        body = dict(tenant=tenant, source=source, evaluatedAt=101)
+        before = client.post("read", json=body)
+        assert before.status_code == 200 and before.headers["cache-control"] == "no-store"
+        assert before.json()["authorityDigest"] == checkpoint.hex()
+        alice, bob = before.json()["accounts"]
+        assert alice["principal"] == "alice" and bob["principal"] == "bob"
+        assert [b64decode(entry) for entry in alice["entries"]] == [rotation, revoke]
+        assert bob["headFloor"] is None
+        observation = dict(body, authorityDigest=checkpoint.hex(), heads={"alice": 1, "bob": 0})
+        reply = client.post("observe", json=observation)
+        assert reply.status_code == 200
+        assert client.post("observe", json=observation).status_code == 409
+        after = client.post("read", json=body).json()
+        assert after["authorityDigest"] == reply.json()["authorityDigest"] != checkpoint.hex()
+        assert [row["headFloor"] for row in after["accounts"]] == [1, 0]
+        observation.update(authorityDigest=after["authorityDigest"], heads={"alice": 0, "bob": 0})
+        assert client.post("observe", json=observation).status_code == 409
+        with engine.begin() as db:
+            scope = {"tenant": tenant, "source": source}
+            db.execute(text("""SELECT set_config('app.current_tenant_id',:tenant,true),
+                               set_config('app.acl_source_id',:source,true)"""), scope)
+            db.execute(text("""DELETE FROM acl_history_entries
+                               WHERE tenant_id=:tenant AND source_id=:source AND revision=2"""), scope)
+        assert client.post("read", json=body).status_code == 409
