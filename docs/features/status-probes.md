@@ -1,7 +1,6 @@
 # Status observations
 
 [Shared architecture](https://github.com/hyperme-sh/docs/blob/main/architecture/README.md#service-status)
-· [Worker contract](https://github.com/FyberLabs/infra/blob/main/docs/features/status-worker.md)
 
 The Spanopticon edge exchanges a dedicated product key and tenant header for
 a service JWT. Plane verifies its tenant and requires `status:probes:read`
