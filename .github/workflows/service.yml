@@ -62,6 +62,7 @@ jobs:
         run: >-
           .venv/bin/python -m pytest -q
           products/hypermesh/tests/test_database_budget.py
+          products/hypermesh/tests/test_payment_budgets.py
           products/hypermesh/tests/test_certification_shape.py
           products/hypermesh/tests/test_s3rch_forum_test_catalog.py
           products/hypermesh/tests/test_ticket_key_custody.py::test_production_marketplace_selects_the_declared_gateway
@@ -119,6 +120,7 @@ jobs:
           products/hypermesh/tests/test_reboot_hold_contract.py
           products/hypermesh/tests/test_squad_model_postgres.py
           products/hypermesh/tests/test_native_closure_fences_postgres.py
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_budget_uuid_attribution_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_financial_upgrade_preserves_legacy_lease_and_tenant_scope
 
   package:

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.private_data import BUDGET, database, result
+from hypermesh_service.private_data import BUDGET, database, payer_binding, result
 
 router = APIRouter(prefix="/hypermesh/internal/payments/{tenant}/budgets")
 EVENT = "budget.allocated.v1"
@@ -47,7 +47,7 @@ class Allocate(BaseModel):
 
 
 @contextmanager
-def transaction(request, tenant, *, read=False):
+def transaction(request, tenant, *, read=False, snapshot=False):
     engine = database(request, BUDGET)
     if not tenant.int:
         raise HTTPException(422, "Tenant required")
@@ -55,6 +55,8 @@ def transaction(request, tenant, *, read=False):
         with engine.begin() as db:
             if read:
                 db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            elif snapshot:
+                db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             db.execute(text("SET LOCAL statement_timeout='3000ms'"))
             db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), {"tenant": str(tenant)})
             yield db
@@ -83,14 +85,22 @@ def listing(tenant: UUID, request: Request, limit: int = Query(50, ge=1, le=500)
 
 @router.post("")
 def create(tenant: UUID, body: Create, request: Request):
-    with transaction(request, tenant) as db:
+    with transaction(request, tenant, snapshot=True) as db:
+        candidate = body.user_id
+        linked = None
+        if candidate is not None:
+            if not candidate.int:
+                raise HTTPException(422, "Invalid user ID")
+            binding = payer_binding(db, tenant, str(candidate))
+            if binding is not None and binding[0] == candidate:
+                linked = candidate
         row = db.execute(text("""
             INSERT INTO crypto_agent_budgets
                 (id,tenant_id,user_id,owner_pubkey,mint_pubkey,label,ceiling_lamports,allocated_lamports)
-            VALUES (:id,:tenant,(SELECT id FROM users WHERE tenant_id=:tenant AND id=:user_id),
+            VALUES (:id,:tenant,:user_id,
                     :owner_pubkey,:mint_pubkey,:label,:ceiling_lamports,0)
             RETURNING *
-        """), dict(body.model_dump(), id=uuid4(), tenant=tenant)).mappings().one()
+        """), dict(body.model_dump(), id=uuid4(), tenant=tenant, user_id=linked)).mappings().one()
     return result(**view(row))
 
 
