@@ -6,7 +6,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.outbox import enqueue
 from controlplane_events.payloads.payment_events import BudgetAllocatedPayload
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,6 +14,34 @@ from sqlalchemy.exc import SQLAlchemyError
 from hypermesh_service.private_data import BUDGET, database, payer_binding, result
 
 router = APIRouter(prefix="/hypermesh/internal/payments/{tenant}/budgets")
+readiness_router = APIRouter()
+
+
+@readiness_router.get("/hypermesh/internal/payments/budgets/ready", status_code=204)
+def readiness(request: Request):
+    """Check the budget writer without touching tenant rows or publishing events."""
+    engine = database(request, BUDGET)
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET LOCAL statement_timeout='3000ms'"))
+            ready = db.scalar(text("""
+                SELECT NOT pg_is_in_recovery()
+                    AND current_setting('transaction_read_only') = 'off'
+                    AND has_table_privilege('users', 'SELECT')
+                    AND has_table_privilege('crypto_agent_budgets', 'SELECT')
+                    AND has_table_privilege('crypto_agent_budgets', 'INSERT')
+                    AND has_table_privilege('crypto_agent_budgets', 'UPDATE')
+                    AND has_table_privilege('payment_budget_operations', 'SELECT')
+                    AND has_table_privilege('payment_budget_operations', 'INSERT')
+                    AND has_table_privilege('service_outbox', 'INSERT')
+            """))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Budget persistence unavailable") from None
+    if ready is not True:
+        raise HTTPException(503, "Budget persistence unavailable")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 EVENT = "budget.allocated.v1"
 MAX_AMOUNT = 2**63 - 1
 
