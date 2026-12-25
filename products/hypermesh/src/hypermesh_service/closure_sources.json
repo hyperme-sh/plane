@@ -155,6 +155,7 @@
     "storage_media_locations": "other_owner_or_payload",
     "storage_media_objects": "other_owner_or_payload",
     "storage_media_refs": "other_owner_or_payload",
+    "storage_retired_payloads": "other_owner_or_payload",
     "storage_settings": "other_owner_or_payload",
     "status_probe_batches": "other_owner_or_payload",
     "stream_policies": "other_owner_or_payload",
