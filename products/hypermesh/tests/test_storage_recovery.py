@@ -1,0 +1,49 @@
+from base64 import urlsafe_b64encode
+from types import SimpleNamespace
+from uuid import uuid4
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import pytest
+
+from hypermesh_service import storage_recovery as api
+
+ROOT = "/hypermesh/internal/storage/recovery/"
+RAW = bytes(range(96))
+OWNER = ".".join(urlsafe_b64encode(point).decode() for point in (RAW[:48], RAW[48:]))
+
+
+def scope(group=False):
+    prefix = "set" if group else "media"
+    return dict(tenant=str(uuid4()), issuer=str(uuid4()), source=str(uuid4()), owner=OWNER,
+                object=f"{prefix}_p_{RAW.hex()}_{uuid4().hex}")
+
+
+def client_for(monkeypatch, domain, engine):
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    for key in ("tenant", "issuer", "source"):
+        monkeypatch.setenv("PLANE_STORAGE_MEDIA_" + key.upper() + "_ID", domain[key])
+    monkeypatch.setenv(api.ACCESS_ENV, "fixture-media")
+    return TestClient(app, headers={"Authorization": "Bearer fixture-media"})
+
+
+def test_refuses_foreign_bindings_and_ambiguous_authority(monkeypatch):
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        route = ROOT + "observe"
+        for key in ("tenant", "issuer", "source"):
+            assert client.post(route, json=body | {key: str(uuid4())}).status_code == 403
+        assert client.post(route, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 403
+        assert client.post(route, json=body | {"owner": "A" * 64 + "." + "B" * 64}).status_code == 422
+        assert client.post(route, json=body | {"sql": "ignored"}).status_code == 422
+        monkeypatch.setenv("PLANE_STORAGE_READ_TOKEN", "fixture-media")
+        assert client.post(route, json=body).status_code == 503
+
+
+@pytest.mark.parametrize("group,kind,length", [(True, "ciphertext", 40), (False, "wrap", 65537),
+                                                 (False, "ciphertext", 32), (True, "wrap", True)])
+def test_invalid_references(group, kind, length):
+    with pytest.raises(ValueError):
+        api.Reference(**scope(group), location="a" * 64, kind=kind, digest="b" * 64, length=length)

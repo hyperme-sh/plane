@@ -1,0 +1,39 @@
+# Storage recovery metadata
+
+This [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md)
+contract implements [Plane #59](https://github.com/hyperme-sh/plane/issues/59)
+for Storage. ACL authorizes grants and Storage verifies signatures. Plane
+owns all database operations. Encrypted bytes remain in the tenant provider.
+
+Storage calls HTTPS POST under `/api/v1/hypermesh/internal/storage/recovery/`.
+Use one dedicated `Authorization: Bearer` credential from `PLANE_STORAGE_MEDIA_TOKEN`.
+Plane requires matching `PLANE_STORAGE_MEDIA_TENANT_ID`,
+`PLANE_STORAGE_MEDIA_ISSUER_ID` and `PLANE_STORAGE_MEDIA_SOURCE_ID`.
+No browser or other service receives this token. Configure one protected domain
+per binding. Disable any old direct writers before enabling this service.
+
+All requests include canonical UUID strings `tenant`, `issuer`, `source`,
+the SEA `owner` and its `object` (media or group set). The object identifier
+must encode the same owner. Use the signed grant values only.
+
+- `allocate` adds `allocation` (UUID), `policyDigest`, `bindingDigest` (ownership
+  or creation), integer Unix seconds `issuedAt` and `expiresAt`, and a group
+  `predicate` only for sets. Equivalent retries return the original allocation.
+- `observe` adds the provider fingerprint `location`. It never changes state.
+- `reference` additionally supplies `kind` (ciphertext or wrap), `digest` and
+  byte `length`. This binds the provider and charges quota before create-only
+  provider writes. Recheck active state after provider access.
+- `retire` takes the location and verified deletion `command`. Phase 1
+  returns only remaining last references for provider tombstoning. Shared
+  references have already been released. Retry with the same command on
+  interruption. Permanent fences prevent reuse of retired provider keys.
+- `finish` takes the same input after all provider tombstones succeed and
+  releases remaining charges. Phase 2 is permanent and repeatable.
+
+Each operation locks the active tenant, scopes row policies, and returns one
+typed snapshot with the original allocation, phase, command, providerLocation,
+references, quota and ownerActive. Hash fields are lowercase hex. The limits
+are 64 active allocations per family, 128 wraps per media item, 4096 per set,
+8 ciphertext allocations and 64 MiB per owner, and 256 MiB ciphertext per
+tenant. Refusals use 403 (scope or quota), 404 (missing), 409 (conflict),
+422 (invalid request) or 503 (unavailable). Never use a partial response.

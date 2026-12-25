@@ -520,6 +520,8 @@ def create_app(
     app.include_router(bootstrap_router, prefix="/api/v1")
     from hypermesh_service.storage_data import router as storage_data_router
     app.include_router(storage_data_router, prefix="/api/v1")
+    from hypermesh_service.storage_recovery import router as storage_recovery_router
+    app.include_router(storage_recovery_router, prefix="/api/v1")
     from hypermesh_service.status_probes import router as status_probes_router
     app.include_router(status_probes_router, prefix="/api/v1")
     app.include_router(installation_router, prefix="/api/v1")
