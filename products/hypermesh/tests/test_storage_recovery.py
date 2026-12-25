@@ -86,6 +86,27 @@ def test_model_operations_cannot_share_media_token(monkeypatch):
         assert client.post(ROOT + "observe", json=body, headers={"authorization": "Bearer " + shared}).status_code == 503
 
 
+def test_upload_broker_isolated_at_startup_and_after_rotation(monkeypatch):
+    from fastapi import HTTPException
+    from hypermesh_service.credential_guard import check_media_configuration
+    from hypermesh_service.private_models.upload_broker import signing_key
+
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        distinct = token_hex(32)
+        monkeypatch.setenv("HYPERMESH_MODEL_UPLOAD_BROKER_KEY", distinct)
+        check_media_configuration(SimpleNamespace())
+        assert signing_key() == distinct.encode()
+
+        shared = client.headers["Authorization"].removeprefix("Bearer ")
+        monkeypatch.setenv("HYPERMESH_MODEL_UPLOAD_BROKER_KEY", shared)
+        for check in (lambda: check_media_configuration(SimpleNamespace()), signing_key):
+            with pytest.raises(HTTPException) as error:
+                check()
+            assert error.value.status_code == 503
+        assert client.post(ROOT + "observe", json=body).status_code == 503
+
+
 def test_internal_and_file_backed_token_collisions(monkeypatch, tmp_path):
     from fastapi import HTTPException, Request
     from hypermesh_service import internal_auth
@@ -146,7 +167,8 @@ def test_media_token_rejected_on_other_routes_even_after_rotation(monkeypatch):
     with TestClient(app) as client:
         shared = token_hex(32)
         monkeypatch.setenv(api.ACCESS_ENV, shared)
-        for headers in ({"X-Internal-Token": shared}, {"Authorization": "Bearer " + shared}):
+        for headers in ({"X-Internal-Token": shared}, {"Authorization": "Bearer " + shared},
+                        {"X-Model-Upload-Broker-Key": shared}):
             assert client.get("/other", headers=headers).status_code == 403
         assert client.get("/other", headers={"Authorization": "Bearer different"}).status_code == 200
         body = dict(scope(), location="a" * 64)

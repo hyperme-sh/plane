@@ -52,7 +52,8 @@ its largest attempt. Each new revision consumes a new slot. Charges survive
 provider failure and never decrease automatically.
 
 Plane refuses a media credential shared with another Plane or Hypermesh token
-at startup. Provide distinct service credentials and readable token files.
+at startup. Keep `HYPERMESH_MODEL_UPLOAD_BROKER_KEY` distinct from the media
+token. Both services reject reuse after rotation. Provide distinct service credentials and readable token files.
 
 Generate PLANE_STORAGE_MEDIA_TOKEN from 32 cryptographically random bytes
 encoded as 64 lowercase hex characters. Provision the same dedicated value

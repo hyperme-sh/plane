@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 
 MEDIA = "PLANE_STORAGE_MEDIA_TOKEN"
+UPLOAD_BROKER = "HYPERMESH_MODEL_UPLOAD_BROKER_KEY"
 PREFIXES = ("PLANE_", "HYPERMESH_")
 UNAVAILABLE = "Service credential unavailable"
 
@@ -67,7 +68,8 @@ def guard_credential(secret, role):
             continue
         if not name.startswith(PREFIXES) or name == role or not value:
             continue
-        if name.endswith(("_TOKEN", "_SERVICE_SECRET", "_API_KEY")) and value.strip() == secret.strip():
+        if (name == UPLOAD_BROKER or name.endswith(("_TOKEN", "_SERVICE_SECRET", "_API_KEY"))) and (
+                value.strip() == secret.strip()):
             raise HTTPException(503, UNAVAILABLE)
         if name.endswith("_TOKEN_FILE") and name != role + "_FILE" and (
                 role == MEDIA or name == "PLANE_PAYMENT_READ_TOKEN_FILE"):
