@@ -16,3 +16,11 @@ Account closure counts linked budgets and their allocation operations under
 the locked tenant and renter scope. Unlinked budgets prevent a conclusive
 empty result. Preserve the old writer until billing and allocation data move
 together and closure is verified. See [Payment #290](https://github.com/hyperme-sh/payment-service/issues/290).
+
+Budget creation accepts the verified actor UUID as an optional candidate.
+Plane resolves it with the tenant payer lookup and inserts the budget in
+one repeatable-read transaction. A subject-only match or missing user leaves
+the link empty. Ambiguous attribution returns HTTP 409 before insertion.
+The budget credential authorizes this combined operation. Payment need not
+perform a separate payer request. Existing ledgers still require coordinated
+transfer before changing their writer.

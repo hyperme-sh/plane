@@ -127,3 +127,33 @@ def test_invalid_settlement_never_mutates_budget(peer, plan):
     assert client.post(f"{path}/settlements/{uuid4()}/burn").status_code == 409
     assert db.execute.call_count == 3
     assert tx.__exit__.call_args.args[0] is not None
+
+
+@pytest.mark.parametrize("match", ["exact", "subject", "absent", "ambiguous"])
+def test_create_resolves_uuid_in_one_snapshot(peer, match):
+    client, path, tx, row = peer
+    user = uuid4()
+    db = tx.__enter__.return_value
+    db.execute.return_value.all.return_value = {
+        "exact": [(user, "person")],
+        "subject": [(uuid4(), str(user))],
+        "absent": [],
+        "ambiguous": [(user, "person"), (uuid4(), str(user))],
+    }[match]
+    db.execute.return_value.mappings.return_value.one.return_value = row
+    response = client.post(path, json=dict(owner_pubkey="1"*32, mint_pubkey="1"*32,
+                                           ceiling_lamports=100, user_id=str(user)))
+    calls = db.execute.call_args_list
+    assert "REPEATABLE READ" in str(calls[0].args[0])
+    lookup = calls[3]
+    assert lookup.args[1] == dict(tenant=row["tenant_id"], id=user, marker=str(user))
+    if match == "ambiguous":
+        assert response.status_code == 409
+        assert len(calls) == 4
+        assert tx.__exit__.call_args.args[0] is not None
+        return
+    assert response.status_code == 200
+    assert "INSERT INTO crypto_agent_budgets" in str(calls[4].args[0])
+    assert calls[4].args[1]["user_id"] == (user if match == "exact" else None)
+    assert calls[4].args[1]["tenant"] == row["tenant_id"]
+    tx.__exit__.assert_called_once_with(None, None, None)
