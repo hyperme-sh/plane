@@ -546,45 +546,6 @@ def test_peer_owner_uses_plane_tables_and_monotonic_observations(owner_schema):
         assert db.execute(_READ, scope | {"cutoff": 99}).first() is None
 
 
-def test_budget_uuid_attribution_postgres(owner_schema):
-    """Exercise the tenant lookup and insert against the disposable CI schema."""
-    from types import SimpleNamespace
-    from fastapi import HTTPException
-    from hypermesh_service import payment_budgets as budgets
-    from unittest.mock import patch
-
-    engine, _ = owner_schema
-    tenant, other, candidate = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    with engine.begin() as db:
-        db.exec_driver_sql("""
-            CREATE TABLE users (tenant_id uuid NOT NULL, id uuid PRIMARY KEY, keycloak_sub text);
-            CREATE TABLE crypto_agent_budgets (
-                id uuid PRIMARY KEY, tenant_id uuid NOT NULL, user_id uuid, label text,
-                owner_pubkey text NOT NULL, mint_pubkey text NOT NULL,
-                ceiling_lamports bigint NOT NULL, allocated_lamports bigint NOT NULL
-            );
-        """)
-        db.execute(text("INSERT INTO users VALUES (:tenant,:id,'actor')"),
-                   {"tenant": tenant, "id": candidate})
-
-    body = budgets.Create(owner_pubkey="1"*32, mint_pubkey="1"*32,
-                          ceiling_lamports=12, user_id=candidate)
-    request = SimpleNamespace()
-    with patch.object(budgets, "database", return_value=engine):
-        assert budgets.create(tenant, body, request).status_code == 200
-        assert budgets.create(other, body, request).status_code == 200
-        with engine.begin() as db:
-            db.execute(text("INSERT INTO users VALUES (:tenant,:id,:subject)"),
-                       {"tenant": tenant, "id": uuid.uuid4(), "subject": str(candidate)})
-        with pytest.raises(HTTPException) as failure:
-            budgets.create(tenant, body, request)
-        assert failure.value.status_code == 409
-    with engine.begin() as db:
-        links = db.execute(text("SELECT tenant_id,user_id FROM crypto_agent_budgets")).all()
-        assert len(links) == 2
-        assert dict(links) == {tenant: candidate, other: None}
-
-
 @pytest.mark.parametrize("group", [False, True])
 def test_storage_recovery_postgres(owner_schema, monkeypatch, group):
     from concurrent.futures import ThreadPoolExecutor
@@ -652,6 +613,45 @@ def test_storage_recovery_postgres(owner_schema, monkeypatch, group):
             return client.post(ROOT + "reserve", json=dict(reservation, slot=char*64, length=1)).status_code
         with ThreadPoolExecutor(2) as workers:
             assert sorted(workers.map(reserve_last, "cd")) == [200, 403]
+
+
+def test_budget_uuid_attribution_postgres(owner_schema):
+    """Exercise the tenant lookup and insert against the disposable CI schema."""
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from hypermesh_service import payment_budgets as budgets
+    from unittest.mock import patch
+
+    engine, _ = owner_schema
+    tenant, other, candidate = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with engine.begin() as db:
+        db.exec_driver_sql("""
+            CREATE TABLE users (tenant_id uuid NOT NULL, id uuid PRIMARY KEY, keycloak_sub text);
+            CREATE TABLE crypto_agent_budgets (
+                id uuid PRIMARY KEY, tenant_id uuid NOT NULL, user_id uuid, label text,
+                owner_pubkey text NOT NULL, mint_pubkey text NOT NULL,
+                ceiling_lamports bigint NOT NULL, allocated_lamports bigint NOT NULL
+            );
+        """)
+        db.execute(text("INSERT INTO users VALUES (:tenant,:id,'actor')"),
+                   {"tenant": tenant, "id": candidate})
+
+    body = budgets.Create(owner_pubkey="1"*32, mint_pubkey="1"*32,
+                          ceiling_lamports=12, user_id=candidate)
+    request = SimpleNamespace()
+    with patch.object(budgets, "database", return_value=engine):
+        assert budgets.create(tenant, body, request).status_code == 200
+        assert budgets.create(other, body, request).status_code == 200
+        with engine.begin() as db:
+            db.execute(text("INSERT INTO users VALUES (:tenant,:id,:subject)"),
+                       {"tenant": tenant, "id": uuid.uuid4(), "subject": str(candidate)})
+        with pytest.raises(HTTPException) as failure:
+            budgets.create(tenant, body, request)
+        assert failure.value.status_code == 409
+    with engine.begin() as db:
+        links = db.execute(text("SELECT tenant_id,user_id FROM crypto_agent_budgets")).all()
+        assert len(links) == 2
+        assert dict(links) == {tenant: candidate, other: None}
 
 
 def test_credential_domain_postgres(owner_schema, monkeypatch):
