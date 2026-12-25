@@ -38,6 +38,7 @@
     "acl_statement_checkpoints": "other_owner_or_payload",
     "acl_statement_scopes": "other_owner_or_payload",
     "api_keys": "other_owner_or_payload",
+    "auth_sea_enrollment": "other_owner_or_payload",
     "auth_token_issuance": "other_owner_or_payload",
     "billing_records": "other_owner_or_payload",
     "billing_tax_calculations": "other_owner_or_payload",

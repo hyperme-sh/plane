@@ -866,3 +866,35 @@ def test_media_journal_postgres(journals):
     assert client.post("media/commit", json=journal_commit(item, tombstone, deleted)).status_code == 200
     assert client.post("media/catalog", json=domain).json()["objects"] == []
     assert client.post("media/read", json=item).json()["active"] is False
+
+
+def test_sea_enrollment_is_tenant_bound_single_use_and_non_replacing(owner_schema, monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from hypermesh_service.sea_enrollment import Account, Proof, challenge, complete
+
+    engine, _ = owner_schema
+    tenant = uuid.uuid4()
+    monkeypatch.setenv("SEA_ENROLLMENT_TENANT_ID", str(tenant))
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY)")
+        db.execute(text("INSERT INTO tenants VALUES (:id)"), {"id": tenant})
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0063.sql").read_text())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(hm_persist=SimpleNamespace(engine=engine))))
+    account = Account(tenant=tenant, account="a" * 64)
+    key = "x" * 64 + "." + "y" * 64
+    first = challenge(request, account)
+    assert first["principal"] is None
+    proof = Proof(**account.model_dump(), challenge=first["challenge"], principal=key)
+    assert complete(request, proof) == {"principal": key}
+    with pytest.raises(HTTPException) as replay:
+        complete(request, proof)
+    assert replay.value.status_code == 409
+    second = challenge(request, account)
+    assert second["principal"] == key
+    with pytest.raises(HTTPException) as replacement:
+        complete(request, proof.model_copy(update={"challenge": second["challenge"], "principal": key[::-1]}))
+    assert replacement.value.status_code == 409
+    with pytest.raises(HTTPException) as foreign:
+        challenge(request, account.model_copy(update={"tenant": uuid.uuid4()}))
+    assert foreign.value.status_code == 403
