@@ -106,8 +106,11 @@ def owner_floors(db, body, owner_chain):
             target = keys | {"principal": principal}
             for _, table in FLOOR_TABLES:
                 write = table.update().where(*where(table, target)) if before else table.insert().values(**target)
-                require(db.execute(write.values(min_seq=after.minSeq, head_seq=after.headSeq,
-                                                 head_id=after.headId)).rowcount == 1)
+                saved = db.execute(
+                    write.values(min_seq=after.minSeq, head_seq=after.headSeq, head_id=after.headId)
+                    .returning(table.c.min_seq, table.c.head_seq, table.c.head_id)
+                ).one_or_none()
+                require(saved == (after.minSeq, after.headSeq, after.headId))
             held[principal] = after.model_dump()
     return held
 
