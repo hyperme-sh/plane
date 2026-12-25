@@ -82,6 +82,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        from hypermesh_service.credential_guard import check_media_configuration
+        check_media_configuration(settings)
         billing = billing_available()
         budget = (
             connection_budget(billing=billing)

@@ -64,3 +64,21 @@ def test_webhook_and_storage_reject_reused_media_credential(monkeypatch):
             assert client.post(ROOT + "observe", json=body).status_code == 503
             assert client.get(target).status_code == 503
             monkeypatch.delenv(role)
+
+
+def test_model_operations_cannot_share_media_token(monkeypatch):
+    from fastapi import HTTPException
+    from hypermesh_service.credential_guard import check_media_configuration
+    from hypermesh_service.private_models.operations import require_operations
+
+    shared = uuid4().hex
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        monkeypatch.setenv(api.ACCESS_ENV, shared)
+        monkeypatch.setenv("HYPERMESH_MODEL_OPERATIONS_TOKEN", shared)
+        with pytest.raises(HTTPException) as error:
+            require_operations(SimpleNamespace(headers={"X-Model-Operations-Token": shared}))
+        assert error.value.status_code == 503
+        with pytest.raises(HTTPException):
+            check_media_configuration(SimpleNamespace())
+        assert client.post(ROOT + "observe", json=body, headers={"authorization": "Bearer " + shared}).status_code == 503

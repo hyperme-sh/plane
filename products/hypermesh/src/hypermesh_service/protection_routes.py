@@ -3,6 +3,7 @@ import os
 import secrets
 import uuid
 
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,6 +32,7 @@ class RevokeCommand(BaseModel):
 
 def reviewer(token: str | None) -> uuid.UUID:
     expected = os.environ.get("HYPERMESH_PROTECTION_REVIEW_TOKEN", "")
+    guard_credential(expected, "HYPERMESH_PROTECTION_REVIEW_TOKEN")
     identity = os.environ.get("HYPERMESH_PROTECTION_REVIEWER_ID", "")
     try:
         principal = uuid.UUID(identity)

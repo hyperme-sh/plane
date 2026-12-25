@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from controlplane_tenancy.db_session import get_db_session, get_session_maker
 from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
+from hypermesh_service.credential_guard import guard_credential
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select
@@ -32,6 +33,7 @@ MAX_SCAN_EVIDENCE = 512
 
 def require_worker(request: Request, *, purpose: str):
     expected = os.environ.get(f"HYPERMESH_MODEL_{purpose.upper()}_TOKEN", "")
+    guard_credential(expected, f"HYPERMESH_MODEL_{purpose.upper()}_TOKEN")
     presented = request.headers.get(f"X-Model-{purpose}-Token", "")
     other = os.environ.get(
         "HYPERMESH_MODEL_INSPECTION_TOKEN"

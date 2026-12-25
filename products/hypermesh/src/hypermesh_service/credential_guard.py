@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 MEDIA = "PLANE_STORAGE_MEDIA_TOKEN"
-PAYMENT_READ = "PLANE_PAYMENT_READ_TOKEN"
+PREFIXES = ("PLANE_", "HYPERMESH_")
 UNAVAILABLE = "Service credential unavailable"
 
 
@@ -13,12 +13,26 @@ def guard_credential(secret, role):
     if not secret:
         return  # Each existing transport owns its missing-credential response.
     for name, value in os.environ.items():
-        if name != role and name.startswith("PLANE_") and name.endswith("_TOKEN") and value.strip() == secret:
+        if not name.startswith(PREFIXES) or name == role or not value:
+            continue
+        if name.endswith("_TOKEN") and value.strip() == secret.strip():
             raise HTTPException(503, UNAVAILABLE)
-    path = os.getenv(PAYMENT_READ + "_FILE")
-    if path and role != PAYMENT_READ:
-        try:
-            if Path(path).read_text().strip() == secret:
-                raise HTTPException(503, UNAVAILABLE)
-        except (OSError, UnicodeError):
-            raise HTTPException(503, UNAVAILABLE) from None
+        if name.endswith("_TOKEN_FILE") and name != role + "_FILE" and (
+                role == MEDIA or name == "PLANE_PAYMENT_READ_TOKEN_FILE"):
+            try:
+                if Path(value).read_text().strip() == secret.strip():
+                    raise HTTPException(503, UNAVAILABLE)
+            except (OSError, UnicodeError):
+                raise HTTPException(503, UNAVAILABLE) from None
+
+
+def check_media_configuration(settings):
+    # Fail startup before any other router (including generic internal routes)
+    # can accept the same credential through a different authentication header.
+    secret = os.getenv(MEDIA, "").strip()
+    if not secret:
+        return
+    guard_credential(secret, MEDIA)
+    for name in ("hypermesh_internal_token", "host_binding_internal_token"):
+        if secret == (getattr(settings, name, None) or "").strip():
+            raise HTTPException(503, UNAVAILABLE)
