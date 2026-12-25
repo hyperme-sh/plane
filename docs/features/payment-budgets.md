@@ -24,3 +24,12 @@ the link empty. Ambiguous attribution returns HTTP 409 before insertion.
 The budget credential authorizes this combined operation. Payment need not
 perform a separate payer request. Existing ledgers still require coordinated
 transfer before changing their writer.
+
+### Budget writer readiness
+
+Payment can check `GET /api/v1/hypermesh/internal/payments/budgets/ready`
+over private HTTPS with its budget bearer credential. A writable primary
+with budget, allocation, attribution and outbox privileges returns 204
+with no response body. Invalid credentials return 403. Unavailable
+configuration or persistence returns 503. The check reads no tenant rows
+and creates no budget or event. It covers only the budget operations.

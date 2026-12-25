@@ -157,3 +157,28 @@ def test_create_resolves_uuid_in_one_snapshot(peer, match):
     assert calls[4].args[1]["user_id"] == (user if match == "exact" else None)
     assert calls[4].args[1]["tenant"] == row["tenant_id"]
     tx.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_budget_readiness_requires_dedicated_credential_and_writer(monkeypatch):
+    token = uuid4().hex
+    monkeypatch.setenv(budgets.BUDGET, token)
+    app = FastAPI()
+    app.include_router(budgets.readiness_router)
+    app.include_router(budgets.router)
+    app.state.hm_persist = MagicMock()
+    engine = app.state.hm_persist.engine
+    db = engine.begin.return_value.__enter__.return_value
+    path = "/hypermesh/internal/payments/budgets/ready"
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 403
+        engine.begin.assert_not_called()
+        client.headers["Authorization"] = "Bearer " + token
+        db.scalar.return_value = True
+        response = client.get(path)
+        assert response.status_code == 204 and not response.content
+        assert response.headers["cache-control"] == "no-store"
+        db.scalar.return_value = False
+        assert client.get(path).status_code == 503
+        db.scalar.side_effect = SQLAlchemyError("private")
+        response = client.get(path)
+        assert response.status_code == 503 and "private" not in response.text
