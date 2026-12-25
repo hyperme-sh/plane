@@ -6,7 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from starlette.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -382,8 +382,11 @@ def create_app(
             if store.shared_capacity is not None:
                 store.shared_capacity.engine.dispose()
 
+    from hypermesh_service.credential_guard import isolate_media_token
+
     app = FastAPI(
         lifespan=lifespan,
+        dependencies=[Depends(isolate_media_token)],
         title="Spanopticon Hypermesh",
         description=(
             "Hypermesh / Hyperme.sh control plane: certified hardware leases (P1) and "

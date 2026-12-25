@@ -7,12 +7,7 @@ from controlplane_identity.internal_token import request_has_internal_token
 from fastapi import HTTPException
 
 
-def require_key_registry(request):
-    path=os.environ.get('API_KEYS_FINGERPRINT_TOKEN_FILE')
-    if not path:
-        # Preserve the existing protocol until its owner enables purpose auth.
-        from hypermesh_service.internal_auth import require_internal_settle
-        return require_internal_settle(request)
+def read_key_registry_token(path):
     try:
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         try:
@@ -23,6 +18,18 @@ def require_key_registry(request):
         if not re.fullmatch('[a-f0-9]{64}',secret):raise ValueError()
     except (OSError,ValueError,UnicodeError):
         raise HTTPException(503,'Key registry credential unavailable') from None
+    return secret
+
+
+def require_key_registry(request):
+    path=os.environ.get('API_KEYS_FINGERPRINT_TOKEN_FILE')
+    if not path:
+        # Preserve the existing protocol until its owner enables purpose auth.
+        from hypermesh_service.internal_auth import require_internal_settle
+        return require_internal_settle(request)
+    from hypermesh_service.credential_guard import guard_credential
+    secret = read_key_registry_token(path)
+    guard_credential(secret, "API_KEYS_FINGERPRINT_TOKEN_FILE")
     if not request_has_internal_token(request,secret):
         raise HTTPException(401,'Key registry service credential required')
 

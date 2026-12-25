@@ -104,3 +104,48 @@ def test_internal_and_file_backed_token_collisions(monkeypatch, tmp_path):
         token_file.write_text(shared)
         monkeypatch.setenv("PLANE_PAYMENT_READ_TOKEN_FILE", str(token_file))
         assert client.post(ROOT + "observe", json=body, headers=headers).status_code == 503
+
+
+def test_api_key_registry_token_excluded_in_both_directions(monkeypatch, tmp_path):
+    from fastapi import HTTPException, Request
+    from hypermesh_service.credential_guard import check_media_configuration
+    from hypermesh_service.key_registry_auth import require_key_registry
+
+    shared = uuid4().hex + uuid4().hex
+    path = tmp_path / "fingerprint"
+    path.write_text(shared)
+    path.chmod(0o600)
+    monkeypatch.setenv("API_KEYS_FINGERPRINT_TOKEN_FILE", str(path))
+    request = Request({"type": "http", "headers": [(b"x-internal-token", shared.encode())]})
+    body = dict(scope(), location="a" * 64)
+    with client_for(monkeypatch, body, object()) as client:
+        require_key_registry(request)
+        monkeypatch.setenv(api.ACCESS_ENV, shared)
+        with pytest.raises(HTTPException) as error:
+            require_key_registry(request)
+        assert error.value.status_code == 503
+        with pytest.raises(HTTPException):
+            check_media_configuration(SimpleNamespace())
+        headers = {"authorization": "Bearer " + shared}
+        assert client.post(ROOT + "observe", json=body, headers=headers).status_code == 503
+
+
+def test_media_token_rejected_on_other_routes_even_after_rotation(monkeypatch):
+    from fastapi import Depends
+    from hypermesh_service.credential_guard import isolate_media_token
+
+    app = FastAPI(dependencies=[Depends(isolate_media_token)])
+    app.include_router(api.router)
+
+    @app.get("/other")
+    def other():
+        return True
+
+    with TestClient(app) as client:
+        shared = uuid4().hex
+        monkeypatch.setenv(api.ACCESS_ENV, shared)
+        for headers in ({"X-Internal-Token": shared}, {"Authorization": "Bearer " + shared}):
+            assert client.get("/other", headers=headers).status_code == 403
+        assert client.get("/other", headers={"Authorization": "Bearer different"}).status_code == 200
+        body = dict(scope(), location="a" * 64)
+        assert client.post(ROOT + "observe", json=body, headers={"authorization": "Bearer " + shared}).status_code == 503
