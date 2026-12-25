@@ -87,3 +87,43 @@ def test_create_read_and_list(peer):
     db.scalar.return_value = 1
     db.execute.return_value.mappings.return_value.all.return_value = [row]
     assert client.get(path).json()["items"][0]["id"] == str(row["id"])
+
+
+def test_settlement_burn_locks_billing_before_budget_and_replays(peer):
+    import json
+
+    client, path, tx, row = peer
+    db = tx.__enter__.return_value
+    billing = uuid4()
+    url = f"{path}/settlements/{billing}/burn"
+    meta = dict(failure_settled=True, side_effects_done=False, usdc_ledger_live_atoms=9,
+                fake_usdc_budget_id=str(row["id"]), settle_side_effects={"keep_atoms": 3})
+    record = dict(user_id=None, metadata=meta)
+    db.execute.return_value.mappings.return_value.one_or_none.side_effect = [
+        record, row, dict(record, metadata=dict(meta, ledger_side_effects_done=True)),
+    ]
+    response = client.post(url)
+    assert response.status_code == 200
+    assert response.json()["burned_atoms"] == 6
+    calls = db.execute.call_args_list
+    assert "billing_records" in str(calls[2].args[0]) and "FOR UPDATE" in str(calls[2].args[0])
+    assert "FOR UPDATE" in str(calls[3].args[0])
+    assert calls[4].args[1] == dict(tenant=row["tenant_id"], budget=row["id"], burned=6)
+    patch = json.loads(calls[5].args[1]["patch"])
+    assert patch["ledger_side_effects_done"] and patch["usdc_ledger_live_atoms"] == 3
+    assert not patch["renter_wallet_credited"]
+    tx.__exit__.assert_called_once_with(None, None, None)
+    assert client.post(url).json()["burned_atoms"] == 0
+    assert len(calls) == 9
+
+
+@pytest.mark.parametrize("plan", [None, {}, {"keep_atoms": -1}, {"keep_atoms": True}])
+def test_invalid_settlement_never_mutates_budget(peer, plan):
+    client, path, tx, _ = peer
+    db = tx.__enter__.return_value
+    db.execute.return_value.mappings.return_value.one_or_none.return_value = dict(
+        user_id=None, metadata=dict(failure_settled=True, side_effects_done=False,
+                                    settle_side_effects=plan))
+    assert client.post(f"{path}/settlements/{uuid4()}/burn").status_code == 409
+    assert db.execute.call_count == 3
+    assert tx.__exit__.call_args.args[0] is not None

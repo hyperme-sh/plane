@@ -87,6 +87,9 @@ BEGIN
     )
     SELECT least(count(*) FILTER (WHERE c.matches), p_limit)::integer,
            coalesce(bool_or(c.unknown), false) OR EXISTS (
+               SELECT 1 FROM plane_owner.crypto_agent_budgets AS budget
+               WHERE budget.tenant_id = p_tenant AND budget.user_id IS NULL
+           ) OR EXISTS (
                SELECT 1 FROM plane_owner.hypermesh_payment_callback_claims AS claim
                WHERE claim.tenant_id = p_tenant AND plane_owner.callback_claim_lease(
                    claim.tenant_id, claim.billing_record_id, claim.closure_lease_id

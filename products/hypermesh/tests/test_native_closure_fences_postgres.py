@@ -89,6 +89,8 @@ def test_native_lease_fence_and_scoped_discovery(postgres_sync_url):
                     )
                 """)
             db.exec_driver_sql("""
+                ALTER TABLE crypto_agent_budgets ADD COLUMN user_id uuid;
+                ALTER TABLE payment_budget_operations ADD COLUMN budget_id uuid;
                 ALTER TABLE hypermesh_leases ENABLE ROW LEVEL SECURITY;
                 ALTER TABLE hypermesh_leases FORCE ROW LEVEL SECURITY;
                 CREATE POLICY tenant_scope ON hypermesh_leases
@@ -230,6 +232,20 @@ def test_native_lease_fence_and_scoped_discovery(postgres_sync_url):
             subject_discovery = text("SELECT * FROM discover_subject_closure_sources(:subject, now(), :tenant, 7, 10)")
             assert db.execute(subject_discovery, {"subject": renter, "tenant": tenant}).one() == (5, False)
             assert db.execute(subject_discovery, {"subject": other_renter, "tenant": tenant}).one() == (0, False)
+            budget = str(uuid4())
+            db.execute(text("""
+                INSERT INTO crypto_agent_budgets (id,tenant_id,user_id)
+                VALUES (:budget,:tenant,:renter)
+            """), {"budget": budget, "tenant": tenant, "renter": renter})
+            db.execute(text("""
+                INSERT INTO payment_budget_operations (tenant_id,budget_id)
+                VALUES (:tenant,:budget)
+            """), {"budget": budget, "tenant": tenant})
+            assert db.execute(subject_discovery, {"subject": renter, "tenant": tenant}).one() == (7, False)
+            assert db.execute(subject_discovery, {"subject": other_renter, "tenant": tenant}).one() == (0, False)
+            db.execute(text("INSERT INTO crypto_agent_budgets (id,tenant_id) VALUES (:id,:tenant)"),
+                       {"id": str(uuid4()), "tenant": tenant})
+            assert db.execute(inherited, {"subject": renter, "tenant": tenant}).one()[1] is True
             db.execute(text("UPDATE squad_bot_bindings SET issued_at = now()"))
             assert db.execute(inherited, {"subject": renter, "tenant": tenant}).one() == (4, True, False)
         with pytest.raises(DBAPIError, match="fenced"), owner.begin() as db:
