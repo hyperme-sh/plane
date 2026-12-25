@@ -1,4 +1,5 @@
 """Tenant budget operations. Replays return the original balance after later burns."""
+import json
 from contextlib import contextmanager
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -150,3 +151,82 @@ def allocate(tenant: UUID, budget: UUID, body: Allocate, request: Request):
     with transaction(request, tenant) as db:
         projection = apply_allocation(db, tenant, budget, body)
     return result(**projection, operation_id=str(body.operation_id))
+
+
+def _atoms(value):
+    if type(value) is not int or not 0 <= value <= MAX_AMOUNT:
+        raise HTTPException(409, "Invalid stored settlement amount")
+    return value
+
+
+def _burn_target(db, tenant, user, metadata):
+    budget = metadata.get("fake_usdc_budget_id")
+    if budget is not None:
+        try:
+            identifier = UUID(str(budget))
+        except ValueError:
+            raise HTTPException(409, "Invalid settlement budget") from None
+        row = lookup(db, tenant, identifier, lock=True)
+        if row["user_id"] is not None and row["user_id"] != user:
+            raise HTTPException(409, "Settlement budget owner mismatch")
+        return identifier
+    if user is None:
+        return None
+    matches = db.execute(text("""
+        SELECT id FROM crypto_agent_budgets
+        WHERE tenant_id=:tenant AND user_id=:user AND label='fake-usdc'
+        ORDER BY id LIMIT 2 FOR UPDATE
+    """), {"tenant": tenant, "user": user}).scalars().all()
+    if len(matches) > 1:
+        raise HTTPException(409, "Ambiguous settlement budget")
+    return matches[0] if matches else None
+
+
+def burn_settlement(db, tenant, billing):
+    key = {"tenant": tenant, "billing": billing}
+    row = db.execute(text("""
+        SELECT user_id, metadata FROM billing_records
+        WHERE tenant_id=:tenant AND id=:billing AND scope='lease' AND payment_type='usdc'
+        FOR UPDATE
+    """), key).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Lease payment not found")
+    meta = row["metadata"]
+    if not isinstance(meta, dict):
+        raise HTTPException(409, "Invalid settlement")
+    if meta.get("ledger_side_effects_done") is True or meta.get("side_effects_done") is True:
+        return 0
+    plan = meta.get("settle_side_effects")
+    if (not isinstance(plan, dict) or meta.get("side_effects_done") is not False
+            or not (meta.get("failure_settled") is True or meta.get("stripe_refund_id")
+                    or meta.get("refunded_remainder_cents") is not None)):
+        raise HTTPException(409, "No committed settlement")
+    live = _atoms(meta.get("usdc_ledger_live_atoms", meta.get("usdc_unit_map_atoms", 0)))
+    keep = min(live, _atoms(plan.get("keep_atoms")))
+    burned = live - keep
+    patch = dict(usdc_kind="ledger_unit", usdc_withdrawable=False, usdc_chain=False,
+                 renter_wallet_credited=False, usdc_ledger_live_atoms=keep,
+                 usdc_ledger_burned_atoms=burned, usdc_ledger_burned=keep == 0 or burned > 0,
+                 ledger_side_effects_done=True)
+    if plan.get("refund_cents") is not None:
+        patch["refunded_remainder_cents"] = _atoms(plan["refund_cents"])
+    if burned:
+        budget = _burn_target(db, tenant, row["user_id"], meta)
+        if budget is not None:
+            db.execute(text("""
+                UPDATE crypto_agent_budgets
+                SET allocated_lamports=greatest(0, allocated_lamports-:burned), updated_at=now()
+                WHERE tenant_id=:tenant AND id=:budget
+            """), {"tenant": tenant, "budget": budget, "burned": burned})
+    db.execute(text("""
+        UPDATE billing_records SET metadata=metadata || CAST(:patch AS jsonb), updated_at=now()
+        WHERE tenant_id=:tenant AND id=:billing
+    """), {**key, "patch": json.dumps(patch)})
+    return burned
+
+
+@router.post("/settlements/{billing}/burn")
+def burn(tenant: UUID, billing: UUID, request: Request):
+    with transaction(request, tenant) as db:
+        burned = burn_settlement(db, tenant, billing)
+    return result(tenant_id=str(tenant), billing_id=str(billing), burned_atoms=burned)

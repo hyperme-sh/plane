@@ -209,6 +209,12 @@ BEGIN
     WITH sources AS (
         SELECT 1 FROM plane_owner.host_organization_bindings AS b
             WHERE b.tenant_id = tenant AND b.keycloak_sub = discover_subject_closure_sources.subject
+        UNION ALL SELECT 1 FROM plane_owner.crypto_agent_budgets AS budget
+            WHERE budget.tenant_id = tenant AND budget.user_id = ANY(renter_ids)
+        UNION ALL SELECT 1 FROM plane_owner.payment_budget_operations AS op
+            JOIN plane_owner.crypto_agent_budgets AS budget
+              ON budget.tenant_id = op.tenant_id AND budget.id = op.budget_id
+            WHERE op.tenant_id = tenant AND budget.user_id = ANY(renter_ids)
         UNION ALL SELECT 1 FROM plane_owner.hypermesh_host_registrations AS r
             WHERE r.tenant_id = tenant AND r.owner_sub = ANY(native_actors)
         UNION ALL SELECT 1 FROM plane_owner.hypermesh_model_revisions AS r

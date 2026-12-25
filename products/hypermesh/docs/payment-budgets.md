@@ -15,4 +15,17 @@ The prefix is /api/v1/hypermesh/internal/payments/{tenant}/budgets.
 The transaction locks the tenant budget and writes the balance, operation and
 Payment event together. Configure PAYMENT_EVENTS_PRODUCER_TOKEN for delivery
 to HYPERMESH_EVENTS_INGEST_URL. Without it events remain queued. Keep Payment
-on its current ledger until refund burns and account closure use Plane too.
+on its current ledger until the transfer described below.
+
+POST /settlements/{billing}/burn under the budget prefix takes no body.
+The tenant-scoped USDC lease billing record must already hold a committed
+settlement plan. Plane locks it before locking the linked budget, derives
+the burn from the stored keep amount and records ledger completion in the
+same transaction. Replays return zero newly burned atoms. No wallet credit
+or provider call occurs. A missing explicit budget, wrong owner or ambiguous
+legacy fallback stops the operation.
+
+Plane closure discovery counts linked budgets and operation rows in the
+tenant renter scope. Unattributed budgets keep inherited discovery unresolved.
+Keep the current Payment writer until the billing and payout records are
+transferred and the closure path is qualified together.

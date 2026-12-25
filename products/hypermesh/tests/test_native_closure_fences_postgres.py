@@ -230,6 +230,19 @@ def test_native_lease_fence_and_scoped_discovery(postgres_sync_url):
             subject_discovery = text("SELECT * FROM discover_subject_closure_sources(:subject, now(), :tenant, 7, 10)")
             assert db.execute(subject_discovery, {"subject": renter, "tenant": tenant}).one() == (5, False)
             assert db.execute(subject_discovery, {"subject": other_renter, "tenant": tenant}).one() == (0, False)
+            budget = str(uuid4())
+            db.execute(text("""
+                INSERT INTO crypto_agent_budgets
+                (id,tenant_id,user_id,owner_pubkey,mint_pubkey,ceiling_lamports,allocated_lamports)
+                VALUES (:budget,:tenant,:renter,'owner','mint',20,10)
+            """), {"budget": budget, "tenant": tenant, "renter": renter})
+            db.execute(text("""
+                INSERT INTO payment_budget_operations
+                (tenant_id,budget_id,operation_id,delta,allocated_after,ceiling)
+                VALUES (:tenant,:budget,:operation,10,10,20)
+            """), {"budget": budget, "tenant": tenant, "operation": str(uuid4())})
+            assert db.execute(subject_discovery, {"subject": renter, "tenant": tenant}).one() == (7, False)
+            assert db.execute(subject_discovery, {"subject": other_renter, "tenant": tenant}).one() == (0, False)
             db.execute(text("UPDATE squad_bot_bindings SET issued_at = now()"))
             assert db.execute(inherited, {"subject": renter, "tenant": tenant}).one() == (4, True, False)
         with pytest.raises(DBAPIError, match="fenced"), owner.begin() as db:
