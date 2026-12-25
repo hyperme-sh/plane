@@ -513,12 +513,14 @@ def create_app(
     from hypermesh_service.squad_routes import router as squad_router
     from hypermesh_service.private_data import router as private_data_router
     from hypermesh_service.credential_source import router as credential_source_router
+    from hypermesh_service.acl_journals import router as acl_journals_router
     from hypermesh_service.payment_budgets import router as payment_budgets_router
     from hypermesh_service.payment_budgets import readiness_router as budget_readiness_router
     app.include_router(budget_readiness_router, prefix="/api/v1")
     app.include_router(payment_budgets_router, prefix="/api/v1")
     app.include_router(private_data_router, prefix="/api/v1")
     app.include_router(credential_source_router, prefix="/api/v1")
+    app.include_router(acl_journals_router, prefix="/api/v1")
     app.include_router(bot_router, prefix="/api/v1")
     app.include_router(squad_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")
