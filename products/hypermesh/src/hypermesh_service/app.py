@@ -496,6 +496,8 @@ def create_app(
     from hypermesh_service.peer_routes import router as peer_router
     from hypermesh_service.auth_issuance import router as issuance_router
     app.include_router(issuance_router, prefix="/api/v1")
+    from hypermesh_service.sea_enrollment import router as sea_router
+    app.include_router(sea_router, prefix="/api/v1")
     app.include_router(peer_router, prefix='/api/v1')
     app.include_router(consumer_router(), prefix='/api/v1')
     app.include_router(protection_review_router, prefix="/api/v1")
