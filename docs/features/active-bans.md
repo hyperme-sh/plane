@@ -26,3 +26,16 @@ grants needed for operator checks. Plane resolves the network under transaction-
 alone cannot authorize a ban change. The operator path must also check current
 network, tenant and actor status and bans before writing the change and audit
 record together. The migration creates no assignments or grants.
+
+## Internal ban transactions
+
+Plane's internal store takes a verified operator subject, resolves the active
+tenant's network, then clears tenant scope to check the active platform user
+and enabled network grant. Only the scoped `authority_*` tables grant access.
+Under tenant scope it checks both platform and tenant user IDs for active bans.
+Each create or lift and its audit row commit in one serializable transaction.
+A failed audit, revoked grant or transaction conflict aborts the change.
+
+No HTTP caller can invoke these writes yet. A future adapter must verify the
+actor and tenant before calling the store. The lookup credential grants no
+write access. Live grants and the User cutover are still pending.
