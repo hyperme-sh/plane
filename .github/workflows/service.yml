@@ -122,6 +122,7 @@ jobs:
           products/hypermesh/tests/test_lease_health_postgres.py
           products/hypermesh/tests/test_network_health_postgres.py
           products/hypermesh/tests/test_schema_startup_postgres.py::test_storage_recovery_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_network_authority_scopes_and_platform_admins
           products/hypermesh/tests/test_public_network_health_postgres.py
           products/hypermesh/tests/test_reboot_hold_contract.py
           products/hypermesh/tests/test_squad_model_postgres.py
