@@ -1071,6 +1071,7 @@ def test_initialize_squad_postgres(journals, credential_domain):
 
 
 def test_room_inbox_postgres(owner_schema, monkeypatch):
+    from current_schema import migration_sql
     from types import SimpleNamespace
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -1083,7 +1084,7 @@ def test_room_inbox_postgres(owner_schema, monkeypatch):
     with engine.begin() as db:
         db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
         db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
-        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0065.sql").read_text())
+        db.exec_driver_sql(migration_sql("0065.sql"))
     app = FastAPI()
     app.include_router(rooms.router)
     app.state.hm_persist = SimpleNamespace(engine=engine)
