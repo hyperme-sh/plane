@@ -42,6 +42,7 @@ async def test_hydrated_gateway_cache_drops_revoked_grant(
         lambda request, store: SimpleNamespace(tenant_id=tenant, id=gateway),
     )
     monkeypatch.setattr(routes, "revoke_expired_tunnels", lambda *args: None)
-    result = await routes.gateway_list_tickets(SimpleNamespace())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(hm_persist=persist)))
+    result = await routes.gateway_list_tickets(request)
     assert not result.tickets
     assert lease in result.revoked_lease_ids
