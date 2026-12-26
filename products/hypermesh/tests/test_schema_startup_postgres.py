@@ -1367,3 +1367,63 @@ def sea_journals(journals):
     with engine.begin() as db:
         db.exec_driver_sql((root / "src/hypermesh_service/migrations/0063.sql").read_text())
     return journals
+
+
+def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from current_schema import migration_sql
+    from hypermesh_service import acl_user_created as api
+
+    engine, _ = owner_schema
+    tenant, subject = str(uuid.uuid4()), str(uuid.uuid4())
+    event = str(uuid.uuid5(uuid.NAMESPACE_URL, f"user-service:{tenant}:user.created.v1:{subject}"))
+    payload = dict(tenant_id=tenant, user_id=subject, email="member@example.com", display_name=None)
+    envelope = dict(schema_version=1, service="user-service", event_type="user.created.v1",
+                    tenant_id=tenant, occurred_at="2026-01-01T00:00:00Z", payload=payload)
+    body = dict(event_id=event, envelope=envelope)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.ACL_CREATED, token)
+    headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": tenant, "Idempotency-Key": event}
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql(migration_sql("0054.sql"))
+        db.exec_driver_sql(migration_sql("0057.sql"))
+    with TestClient(app, headers=headers) as client:
+        def post(**kw):
+            return client.post("/hypermesh/internal/acl/user-created", json=body, **kw)
+
+        assert post(headers={"Authorization": "Bearer invalid"}).status_code == 403
+        assert post(headers={"X-Tenant-ID": str(uuid.uuid4())}).status_code == 403
+        assert post(headers={"Idempotency-Key": str(uuid.uuid4())}).status_code == 403
+        payload["tenant_id"] = str(uuid.uuid4())
+        assert post().status_code == 400
+        payload["tenant_id"] = tenant
+        payload["user_id"] = str(uuid.uuid4())
+        assert post().status_code == 400
+        payload["user_id"] = subject
+        assert post().status_code == 503
+        with engine.begin() as db:
+            assert not db.scalar(text("SELECT count(*) FROM consumer_event_inbox"))
+            assert not db.scalar(text("SELECT count(*) FROM acl_casbin_rules"))
+            db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb)")
+        for duplicate in (False, True):
+            response = post()
+            assert response.json() == dict(event_id=event, committed=True, duplicate=duplicate)
+            assert response.headers["cache-control"] == "no-store"
+        payload["email"] = "changed@example.com"
+        assert post().status_code == 409
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :id, true)"), {"id": tenant})
+        assert db.execute(text("SELECT ptype,v0,v1,v2 FROM acl_casbin_rules")).one() == (
+            "p", subject, "user_profile", "read")
+        assert set(db.execute(text("SELECT envelope FROM consumer_event_inbox")).scalar_one()) == {"sha256"}
+        notification = db.execute(text("SELECT envelope FROM service_outbox")).scalar_one()
+        assert notification["event_type"] == api.UPDATED
+        assert notification["payload"]["rule_preview"] == f"p,{subject},user_profile,read"
