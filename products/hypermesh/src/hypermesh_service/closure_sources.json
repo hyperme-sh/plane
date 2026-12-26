@@ -143,6 +143,8 @@
     "payment_provider_settings": "other_owner_or_payload",
     "payment_settlement_intents": "other_owner_or_payload",
     "roles": "other_owner_or_payload",
+    "room_inbox": "other_owner_or_payload",
+    "room_subscriptions": "other_owner_or_payload",
     "safety_flag_retry_markers": "fleet_or_policy",
     "service_outbox": "other_owner_or_payload",
     "sociacl_checkpoint_requests": "other_owner_or_payload",

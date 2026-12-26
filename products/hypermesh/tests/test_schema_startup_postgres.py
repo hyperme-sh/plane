@@ -587,17 +587,26 @@ def test_storage_recovery_postgres(owner_schema, monkeypatch, group):
         commands = [dict(item, command=c*64, location=ref["location"]) for item,c in [(first,"6"), (second,"7")]]
         with ThreadPoolExecutor(2) as workers:
             states = list(workers.map(lambda body: post("retire", body), commands))
-        assert sorted(len(s["references"]) for s in states) == [0, 1]
+        if group:
+            for state in states:
+                assert state["references"] == [dict(kind="wrap", digest=ref["digest"], length=64)]
+        else:
+            assert sorted(len(s["references"]) for s in states) == [0, 1]
         for command, state in zip(commands, states, strict=True):
             assert post("retire", command)["references"] == state["references"]
             post("retire", dict(command, command="8"*64), 409)
             finished = post("finish", command)
             assert finished["phase"] == 2 and finished["references"] == []
             assert post("finish", command) == finished
+            post("reference", dict(first, object=command["object"]) | ref, 409)
         third = dict(first, object=scope(group)["object"])
         post("allocate", allocate(third))
-        post("reference", third | ref, 409)
-        if not group:
+        if group:
+            # A new set owns a different key even at the same provider.
+            assert post("reference", third | ref)["references"] == states[0]["references"]
+            post("allocate", allocate(first), 409)
+        else:
+            post("reference", third | ref, 409)
             post("reference", dict(third | ref, digest="9"*64, length=api.MAX_BYTES))
             fourth = dict(first, object=scope(group)["object"])
             post("allocate", allocate(fourth))
@@ -822,6 +831,27 @@ def test_forum_journal_postgres(journals):
     assert after["floors"] == {"alice": floor}
     fork = journal_commit(selector, after, floors={"alice": floor | {"headId": "2" * 64}})
     assert client.post("statements/commit", json=fork).status_code == 409
+
+
+def test_media_journal_access_postgres(journals):
+    client, domain, _ = journals
+    operations = {"media/catalog": domain}
+    for kind, selector in [
+        ("media", dict(domain, object="media_a")),
+        ("groups", dict(domain, predicate="same-group", setId="set_a")),
+    ]:
+        snapshot = client.post(f"{kind}/read", json=selector)
+        assert snapshot.status_code == 200
+        operations[f"{kind}/read"] = selector
+        operations[f"{kind}/commit"] = journal_commit(selector, snapshot.json())
+
+    for route, body in operations.items():
+        for key in ("tenant", "source"):
+            denied = client.post(route, json=body | {key: str(uuid.uuid4())})
+            assert denied.status_code == 403, (route, key)
+        denied = client.post(route, json=body, headers={"Authorization": "Bearer verifier"})
+        assert denied.status_code == 403, route
+        assert client.post(route, json=body | {"evaluatedAt": 100}).status_code == 409, route
 
 
 def test_media_journal_postgres(journals):
@@ -1171,3 +1201,56 @@ def test_squad_owner_65(journals, monkeypatch, tmp_path):
     assert web(result=result, squad=squad, at=at) == owner
     print("Owner 65 signed Squad creation and independent roster verification passed. Snapshot accounts=1")
     credentials.store.close()
+
+
+def test_room_inbox_postgres(owner_schema, monkeypatch):
+    from current_schema import migration_sql
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import room_webhooks as rooms
+
+    engine, _ = owner_schema
+    tenant = str(uuid.uuid4())
+    monkeypatch.setenv("PLANE_ROOM_EVENTS_TENANT_ID", tenant)
+    monkeypatch.setenv(rooms.ROOM_EVENTS, "room-service")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql(migration_sql("0065.sql"))
+    app = FastAPI()
+    app.include_router(rooms.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    owner = "a" * 64 + "." + "b" * 64
+    recipient = "c" * 64 + "." + "d" * 64
+    scope = dict(tenant=tenant, owner=owner, room="room")
+    create = scope | {"recipient": recipient}
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/room-webhooks/") as client:
+        client.headers["Authorization"] = "Bearer room-service"
+        sub = client.post("subscribe", json=create).json()["subscription"]
+        assert client.post("subscribe", json=create).json()["subscription"] == sub
+        assert client.post("list", json=scope).json()["subscriptions"] == [
+            dict(subscription=sub, recipient=recipient)]
+        inbox = dict(tenant=tenant, subscription=sub, room="room", recipient=recipient)
+        event = dict(type="room.message.created", author=owner, message="m", text="hello", createdAt=1)
+        delivery = dict(inbox, eventId="event", event=event)
+        for _ in range(2):
+            assert client.post("receive", json=delivery).status_code == 200
+        changed = delivery | {"event": event | {"text": "other"}}
+        assert client.post("receive", json=changed).status_code == 409
+        for invalid in ({"room": "other"}, {"recipient": owner}):
+            assert client.post("inbox", json=inbox | invalid).status_code == 404
+            assert client.post("receive", json=delivery | invalid).status_code == 404
+        remove = dict(scope, subscription=sub)
+        client.post("remove", json=remove | {"owner": recipient})
+        row, = client.post("inbox", json=inbox).json()["events"]
+        assert row["event"] == event
+        assert client.post("inbox", json=dict(inbox, after=row["position"])).json()["events"] == []
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), {"tenant": tenant})
+            db.execute(text("UPDATE room_inbox SET received_at=now()-interval '25 hours'"))
+        assert client.post("inbox", json=inbox).json()["events"] == []
+        assert client.post("receive", json=delivery).status_code == 200
+        assert client.post("remove", json=remove).status_code == 200
+        assert client.post("inbox", json=inbox).status_code == 404
+        assert client.post("receive", json=delivery).status_code == 404

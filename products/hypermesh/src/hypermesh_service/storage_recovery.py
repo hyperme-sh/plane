@@ -249,7 +249,12 @@ class Registry:
             return
         self.db.execute(update(self.objects).where(self.target(self.objects)).values(
             phase=1, deletion_command=body.command, updated_at=func.now()))
-        # Drop shared references immediately. Only the last holder ever returns
+        # Storage group_key includes the set ID. Equal digests in different
+        # sets occupy different provider keys. The permanent set phase fences
+        # every wrap in this set, so keep all its references until finish.
+        if body.group:
+            return
+        # Drop shared media references immediately. Only the last holder ever returns
         # a deletion instruction. These references remain charged until finish.
         r, l = self.refs.c, self.locations.c
         joined = self.refs.outerjoin(self.locations, and_(r.tenant_id == l.tenant_id, r[self.key] == l[self.key]))
@@ -257,10 +262,9 @@ class Registry:
             r[self.key] != body.object, or_(l.provider_location == body.location, l.provider_location.is_(None)))
         own = self.target(self.refs)
         # Include the kind in the comparison, even for equal payload digests.
-        kinds = {"wrap"} if body.group else {"ciphertext", "wrap"}
-        for kind in kinds:
-            shared = others if body.group else others.where(r.kind == kind)
-            owned = own if body.group else and_(own, r.kind == kind)
+        for kind in ("ciphertext", "wrap"):
+            shared = others.where(r.kind == kind)
+            owned = and_(own, r.kind == kind)
             self.db.execute(delete(self.refs).where(owned, r.digest.in_(shared.correlate(None))))
         markers = [self.marker(ref) for ref in self.snapshot().references]
         if markers:
