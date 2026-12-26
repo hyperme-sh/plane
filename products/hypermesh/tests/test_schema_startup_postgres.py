@@ -902,6 +902,48 @@ def test_sea_enrollment_is_tenant_bound_single_use_and_non_replacing(owner_schem
     assert foreign.value.status_code == 403
 
 
+@pytest.mark.parametrize("destination", ["farcaster", "atproto", "nostr"])
+def test_social_grants_postgres(owner_schema, monkeypatch, destination):
+    from time import time
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import social_grants as social
+
+    engine, _ = owner_schema
+    tenant = str(uuid.uuid4())
+    monkeypatch.setenv("PLANE_SOCIAL_TENANT_ID", tenant)
+    monkeypatch.setenv(social.SOCIAL, "connector-only")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/social_grants.sql").read_text())
+    app = FastAPI()
+    app.include_router(social.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    grant = dict(tenant=tenant, grant=str(uuid.uuid4()), account=str(uuid.uuid4()),
+                 destination=destination, principal="a"*64 + "." + "b"*64)
+    consent = dict(grant, expires=int(time()) + 600)
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/social-grants/") as client:
+        client.headers["Authorization"] = "Bearer connector-only"
+        assert client.post("check", json=grant).json() == {"allowed": False}
+        for expiry in (1, int(time()) + 32*86400):
+            assert client.post("consent", json=dict(grant, expires=expiry)).status_code == 409
+        for _ in range(2):
+            assert client.post("consent", json=consent).json() == {"grant": grant["grant"]}
+        other = "nostr" if destination != "nostr" else "atproto"
+        for change in ({"destination": other}, {"account": str(uuid.uuid4())},
+                       {"principal": "c"*64 + "." + "d"*64}):
+            assert client.post("check", json=grant | change).json() == {"allowed": False}
+            assert client.post("revoke", json=grant | change).status_code == 404
+            assert client.post("consent", json=consent | change).status_code == 409
+        assert client.post("check", json=grant).json() == {"allowed": True}
+        for _ in range(2):
+            assert client.post("revoke", json=grant).status_code == 200
+        assert client.post("consent", json=consent).status_code == 409
+        assert client.post("check", json=grant).json() == {"allowed": False}
+
+
 def test_network_authority_scopes_and_platform_admins(owner_schema):
     from sqlalchemy.exc import IntegrityError
 

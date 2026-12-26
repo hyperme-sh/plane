@@ -715,6 +715,7 @@ def _domain_schema(connection):
         ("budget_operations", base.with_name("0060.sql")),
         ("status_probes", base.with_name("0061.sql")),
         ("storage_recovery", base.with_name("0062.sql")),
+        ("social_post_grants", base.with_name("social_grants.sql")),
         ("sea_enrollment", base.with_name("0063.sql")),
         ("network_authority", base.with_name("0064.sql")),
     ):
