@@ -68,9 +68,9 @@ def apply(db, tenant, subject, event_id, digest):
         return False
     db.execute(text("""
         INSERT INTO acl_casbin_rules(tenant_id,ptype,v0,v1,v2)
-        SELECT :tenant,'p',:subject,'user_profile','read'
+        SELECT CAST(:tenant AS uuid),'p',CAST(:subject AS varchar),'user_profile','read'
         WHERE NOT EXISTS (SELECT 1 FROM acl_casbin_rules WHERE tenant_id=:tenant
-            AND ptype='p' AND v0=:subject AND v1='user_profile' AND v2='read'
+            AND ptype='p' AND v0=CAST(:subject AS varchar) AND v1='user_profile' AND v2='read'
             AND v3 IS NULL AND v4 IS NULL AND v5 IS NULL)
     """), params)
     payload = AclPolicyUpdatedPayload(

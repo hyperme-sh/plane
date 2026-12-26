@@ -1435,6 +1435,10 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         payload["user_id"] = str(uuid.uuid4())
         assert post().status_code == 400
         payload["user_id"] = subject
+        # Ensure the rollback reaches the missing outbox, not an earlier statement.
+        with pytest.raises(ProgrammingError, match="service_outbox"):
+            with engine.begin() as db:
+                api.apply(db, uuid.UUID(tenant), subject, uuid.UUID(event), "a"*64)
         assert post().status_code == 503
         with engine.begin() as db:
             assert not db.scalar(text("SELECT count(*) FROM consumer_event_inbox"))
