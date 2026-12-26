@@ -35,3 +35,8 @@ def test_degraded_prices_refused():
         "ruleset": {"active": True, "version": "v1"}, "pools": [{"pool_id": "x", "degraded": True}]}
     with pytest.raises(ValueError):
         vm.prices(client)
+
+
+@pytest.mark.parametrize("scheme", ["postgresql", "postgresql+asyncpg", "postgresql+psycopg"])
+def test_sync_url(scheme):
+    assert vm.sync_url(scheme + "://postgres/plane") == "postgresql+psycopg://postgres/plane"

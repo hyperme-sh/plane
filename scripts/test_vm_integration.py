@@ -47,6 +47,13 @@ def web(client):
     require(isinstance(catalog.json(), list), "invalid marketplace catalog")
 
 
+def sync_url(url):
+    scheme, separator, location = url.partition("://")
+    require(separator and scheme in {"postgresql", "postgresql+asyncpg", "postgresql+psycopg"},
+            "unsupported Plane database URL")
+    return "postgresql+psycopg://" + location
+
+
 def conductor(client):
     from sqlalchemy import create_engine, text
     from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
@@ -58,7 +65,7 @@ def conductor(client):
     for suffix in ("", "/receipt"):
         response = client.put(path + suffix, json={"input_tokens": -1})
         require(response.status_code == 422, "invalid token accounting payload not rejected")
-    with create_engine(os.environ["DATABASE_URL"]).connect() as db:
+    with create_engine(sync_url(os.environ["DATABASE_URL"]), connect_args={"connect_timeout": 5}).connect() as db:
         db.execute(text("SET TRANSACTION READ ONLY"))
         db.execute(text("SET LOCAL statement_timeout='3s'"))
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
