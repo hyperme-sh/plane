@@ -30,8 +30,12 @@ class Tenant(BaseModel):
         return value
 
 
-class Policy(Tenant):
+class Acquire(Tenant):
     generation: UUID
+
+
+class Policy(Acquire):
+    controller_id: UUID
 
 
 class Reserve(Policy):
@@ -62,6 +66,7 @@ class Consume(Lookup):
 
 
 class Close(Tenant):
+    controller_id: UUID
     reservation_id: UUID
     pending_only: bool = Field(strict=True)
 
@@ -86,11 +91,16 @@ def locked(request, body):
                                   if isinstance(body, Close) else
                                   "SELECT id FROM tenants WHERE id=:tenant_id AND is_active FOR UPDATE"), params):
                 raise HTTPException(403, "Stream tenant unavailable")
-            if isinstance(body, Policy) and not db.scalar(text("""
+            if isinstance(body, Acquire) and not db.scalar(text("""
                 SELECT enabled FROM stream_policies WHERE tenant_id=:tenant_id
-                AND generation=:generation AND daily_bytes BETWEEN 391000 AND 32000000000 FOR SHARE
+                AND generation=:generation AND daily_bytes BETWEEN 391000 AND 32000000000 FOR UPDATE
             """), params):
                 raise HTTPException(403, "Stream policy unavailable")
+            if isinstance(body, (Policy, Close)) and not db.scalar(text("""
+                SELECT TRUE FROM stream_policies WHERE tenant_id=:tenant_id
+                AND controller_id=:controller_id AND controller_until>clock_timestamp() FOR UPDATE
+            """), params):
+                raise HTTPException(409, "Stream controller unavailable")
             yield db, params
     except SQLAlchemyError:
         raise HTTPException(503, "Stream operation unavailable") from None
@@ -106,6 +116,21 @@ def one(db, statement, params):
     if row is None:
         raise HTTPException(409, CONFLICT)
     return result(**jsonable_encoder(dict(row)))
+
+
+@router.post("/acquire")
+def acquire(body: Acquire, request: Request):
+    with locked(request, body) as (db, params):
+        params["controller_id"] = uuid4()
+        if not db.scalar(text("""
+            UPDATE stream_policies
+            SET controller_id=:controller_id, controller_until=clock_timestamp()+interval '5 seconds'
+            WHERE tenant_id=:tenant_id AND (controller_until IS NULL OR controller_until<=clock_timestamp())
+            RETURNING controller_id
+        """), params):
+            raise HTTPException(409, "Stream controller already active")
+        return result(tenant_id=str(body.tenant_id), generation=str(body.generation),
+                      controller_id=str(params["controller_id"]))
 
 
 @router.post("/reserve")
@@ -160,6 +185,14 @@ def consume(body: Consume, request: Request):
 @router.post("/outstanding")
 def outstanding(body: Policy, request: Request):
     with locked(request, body) as (db, params):
+        # Only a successful controller poll renews ownership. Ordinary traffic
+        # must never keep a dead controller alive.
+        if not db.scalar(text("""
+            UPDATE stream_policies SET controller_until=clock_timestamp()+interval '5 seconds'
+            WHERE tenant_id=:tenant_id AND controller_id=:controller_id
+            AND controller_until>clock_timestamp() RETURNING controller_id
+        """), params):
+            raise HTTPException(409, "Stream controller expired")
         # Include stale generations so the watchdog can terminate them.
         rows = db.execute(text("SELECT " + COLUMNS + """ FROM stream_sessions
             WHERE tenant_id=:tenant_id AND phase<>2 LIMIT 23"""), params).mappings().all()

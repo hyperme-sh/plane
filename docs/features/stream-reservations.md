@@ -13,6 +13,27 @@ require a dedicated `PLANE_STORAGE_STREAM_TOKEN` bearer. One canonical
 `PLANE_STORAGE_STREAM_TENANT_ID`. Keep both settings absent until a scoped
 relay and policy are provisioned. No public listener is enabled here.
 
+## Controller ownership
+
+Migration 0068 adds a nullable controller ID and expiry to the tenant policy.
+Before enabling this contract, stop the old direct PostgreSQL controller.
+Its advisory lock cannot coordinate with the HTTP lease.
+
+POST `/acquire` with `tenant_id` and the enabled policy's `generation`.
+The response binds both IDs to a fresh `controller_id` UUID. Include that
+UUID in every subsequent request, including close. Plane checks ownership
+under the tenant lock using the database clock. A competing acquisition or
+a stale controller receives 409. A successful `/outstanding` poll renews
+ownership for five seconds. No other call renews it. A lost acquisition
+response requires waiting for expiry.
+
+The five-second lease covers the existing 1.1-second restart delay and
+controller startup. The independent one-second media watchdog remains
+mandatory. Stop on a failed poll. A successor must wait out the predecessor's
+watchdog and close stale rows before accepting new sessions.
+
+## Ledger operations
+
 All operations except close require the enabled policy's `generation` UUID.
 They lock the tenant, check the daily limit of 32 billion bytes and commit
 before responding. Each successful response has Cache-Control no-store.

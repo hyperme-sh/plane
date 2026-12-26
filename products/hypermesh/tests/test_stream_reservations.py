@@ -25,7 +25,7 @@ def client_for(monkeypatch, tenant, engine):
 def test_stream_scope_and_commit(monkeypatch):
     tenant = str(uuid4())
     engine = MagicMock()
-    body = dict(tenant_id=tenant, reservation_id=str(uuid4()), pending_only=True)
+    body = dict(tenant_id=tenant, controller_id=str(uuid4()), reservation_id=str(uuid4()), pending_only=True)
     with client_for(monkeypatch, tenant, engine) as client:
         path = ROOT + "close"
         assert client.post(path, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 403
@@ -33,6 +33,7 @@ def test_stream_scope_and_commit(monkeypatch):
         assert client.post(path, json=dict(body, tenant_id=other), headers={"X-Tenant-ID": other}).status_code == 403
         assert client.post(path, json=body, headers={"X-Tenant-ID": other}).status_code == 403
         assert client.post(path, json=dict(body, pending_only=1)).status_code == 422
+        assert client.post(path, json=dict(body, controller_id="0"*32)).status_code == 422
         engine.begin.assert_not_called()
         engine.begin.return_value.__exit__.side_effect = SQLAlchemyError("private")
         response = client.post(path, json=body)
@@ -46,7 +47,7 @@ def test_stream_scope_and_commit(monkeypatch):
 def test_reject_bad_stream_inputs(monkeypatch, bad):
     tenant = str(uuid4())
     engine = MagicMock()
-    body = dict(tenant_id=tenant, generation=str(uuid4()), reservation_id=str(uuid4()),
+    body = dict(tenant_id=tenant, controller_id=str(uuid4()), generation=str(uuid4()), reservation_id=str(uuid4()),
                 room="room", principal="person", action="read", token_hash="1"*64,
                 expires_at=100, source_ip="192.0.2.1")
     with client_for(monkeypatch, tenant, engine) as client:

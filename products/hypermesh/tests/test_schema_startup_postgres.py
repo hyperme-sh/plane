@@ -1155,7 +1155,8 @@ def test_stream_reservations_postgres(owner_schema, monkeypatch):
         db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
         db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
         db.exec_driver_sql(migration_sql("0058.sql"))
-        db.execute(text("INSERT INTO stream_policies VALUES (:tenant_id,32000000000,:generation,true)"), policy)
+        db.exec_driver_sql(migration_sql("0068.sql"))
+        db.execute(text("INSERT INTO stream_policies (tenant_id,daily_bytes,generation,enabled) VALUES (:tenant_id,32000000000,:generation,true)"), policy)
         now = db.scalar(text("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint"))
     with client_for(monkeypatch, tenant, engine) as client:
         def post(operation, body, status=200):
@@ -1166,12 +1167,25 @@ def test_stream_reservations_postgres(owner_schema, monkeypatch):
                 assert "token_hash" not in response.text
             return response.json()
 
+        binding = post("acquire", policy)
+        post("acquire", policy, 409)
+        post("outstanding", policy, 422)
+        post("outstanding", dict(policy, controller_id=str(uuid.uuid4())), 409)
+        assert binding["generation"] == policy["generation"] and binding["tenant_id"] == tenant
+        policy = binding
         publish = dict(policy, action="publish", room="alpha", principal="host", source_ip="192.0.2.1",
                        token_hash="a"*64, reservation_id=str(uuid.uuid4()), expires_at=now+120)
         read = dict(publish, action="read", token_hash="b"*64, principal="reader",
                     reservation_id=str(uuid.uuid4()), expires_at=now+300)
+        with engine.connect() as db:
+            acquired_until = db.scalar(text("SELECT controller_until FROM stream_policies"))
         post("reserve", read, 409)
         row = post("reserve", publish)
+        with engine.connect() as db:
+            assert db.scalar(text("SELECT controller_until FROM stream_policies")) == acquired_until
+        assert post("outstanding", policy)["sessions"] == [row]
+        with engine.connect() as db:
+            assert db.scalar(text("SELECT controller_until FROM stream_policies")) > acquired_until
         assert row["reserved_bytes"] == (row["expires_at"] - row["issued_at"]) * 391000
         lookup = dict(policy, path=row["path"], token_hash=publish["token_hash"])
         assert post("lookup", lookup) == row
@@ -1179,7 +1193,7 @@ def test_stream_reservations_postgres(owner_schema, monkeypatch):
         assert post("consume", consume)["phase"] == 1
         post("consume", consume, 409)
         post("lookup", lookup, 409)
-        close = dict(tenant_id=tenant, reservation_id=row["reservation_id"], pending_only=True)
+        close = dict(tenant_id=tenant, controller_id=policy["controller_id"], reservation_id=row["reservation_id"], pending_only=True)
         post("close", close)
         reader = post("reserve", read)
         assert reader["expires_at"] == row["expires_at"] and reader["path"] == row["path"]
@@ -1191,7 +1205,19 @@ def test_stream_reservations_postgres(owner_schema, monkeypatch):
             db.execute(text("UPDATE stream_policies SET generation=:generation"), new_policy)
         post("outstanding", policy, 403)
         assert post("outstanding", new_policy)["sessions"] == [reader]
-        post("close", dict(close, reservation_id=reader["reservation_id"]))
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE stream_policies SET controller_until=clock_timestamp()-interval '1 second'")
+        post("outstanding", new_policy, 409)
+        replacement = post("acquire", dict(tenant_id=tenant, generation=new_policy["generation"]))
+        assert replacement["controller_id"] != policy["controller_id"]
+        post("outstanding", new_policy, 409)
+        cleanup = dict(close, reservation_id=reader["reservation_id"])
+        post("close", cleanup, 409)
+        post("reserve", dict(publish, generation=new_policy["generation"], room="beta",
+                             reservation_id=str(uuid.uuid4()), token_hash="c"*64), 409)
+        new_policy = replacement
+        assert post("outstanding", new_policy)["sessions"] == [reader]
+        post("close", dict(cleanup, controller_id=new_policy["controller_id"]))
         assert post("outstanding", new_policy)["sessions"] == []
         with engine.begin() as db:
             assert db.scalar(text("SELECT sum(reserved_bytes) FROM stream_sessions")) == (
