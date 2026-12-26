@@ -1,5 +1,6 @@
 # Marketplace listings
 
+[Startup consumers](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md) ·
 [Roadmap](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md) · [Consumer](https://github.com/hyperme-sh/marketplace-service/issues/12)
 
 Marketplace authenticates the person and authorizes creation before calling
