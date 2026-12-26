@@ -938,3 +938,20 @@ def test_network_authority_scopes_and_platform_admins(owner_schema):
             db.execute(grant, {"id": platform})
         db.exec_driver_sql("SET LOCAL app.current_tenant_id = ''")
         assert db.scalar(text("SELECT count(*) FROM authority_tenants")) == 0
+
+
+def test_sea_test_fixture_survives_restart_without_reactivating(owner_schema, monkeypatch):
+    engine, _ = owner_schema
+    tenant = "afee9b29-1706-5590-bbbf-e58df8945ac0"
+    monkeypatch.setenv("PLANE_TEST_S3RCH_TENANT_NAME", "s3r.ch TEST")
+    monkeypatch.setenv("SEA_ENROLLMENT_TENANT_ID", tenant)
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, name text UNIQUE, is_active boolean)")
+    for _ in range(2):
+        schema_startup.ensure_s3rch_test_tenant(engine)
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM tenants WHERE is_active")) == 1
+        db.execute(text("UPDATE tenants SET is_active=false WHERE id=:id"), {"id": tenant})
+    with pytest.raises(ValueError, match="inactive"):
+        schema_startup.ensure_s3rch_test_tenant(engine)
