@@ -33,6 +33,6 @@ Squad journals use the creator partition. Reads verify only relevant signers
 and the caller. Historical unpartitioned service bindings retain their original
 read path. The unmerged enrollment contract has no deployed histories to migrate.
 
-Manual CI on a candidate branch in Host binding contract exercises 65 independent
+[Spanopticon manual CI](https://github.com/hyperme-sh/spanopticon/pull/256) exercises 65 independent
 browser proofs and verifies the last owner's signed Squad and roster in isolated
 PostgreSQL. This check does not deploy any service.

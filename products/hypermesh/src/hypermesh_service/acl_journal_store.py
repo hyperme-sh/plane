@@ -163,6 +163,20 @@ def squad_partition(body):
     return source.partition(body.source, match[1])
 
 
+def participant(db, root, domain, principal):
+    peer = dict(domain, source=source.principal_source(root, principal))
+    expected = source.locked_checkpoint(db, peer, started=True)
+    history = source.snapshot(db, peer)
+    require(set(history) == {principal} and source.authority_digest(history) == expected)
+    return history[principal]
+
+
+def wire_account(principal, history):
+    genesis, entries, floor = history
+    return dict(principal=principal, genesis=b64encode(genesis).decode(), headFloor=floor,
+                entries=[b64encode(entry).decode() for entry in entries])
+
+
 def squad_accounts(db, request, stored, domain, accounts, owner):
     """Read only checkpointed signers of this journal and the authenticated caller."""
     require(len(accounts) == 1)
@@ -185,15 +199,23 @@ def squad_accounts(db, request, stored, domain, accounts, owner):
     # Retain the native verifier's per-graph work bound, independent of tenant size.
     require(len(signers) <= 64 and not getattr(request, "heads", None))
     for signer in sorted(signers - {creator}):
-        peer = dict(domain, source=source.principal_source(request.source, signer))
-        expected = source.locked_checkpoint(db, peer, started=True)
-        history = source.snapshot(db, peer)
-        require(set(history) == {signer} and source.authority_digest(history) == expected)
-        accounts.update(history)
+        accounts[signer] = participant(db, request.source, domain, signer)
+    # A proposed contributor is not yet part of the fenced journal. Bind the
+    # target separately so adding a grant does not invalidate its input fence.
+    grant = {}
+    target = request.grantTarget
+    if target is not None:
+        require(owner is None and request.reader == creator and target != creator)
+        history = accounts.get(target) or participant(db, request.source, domain, target)
+        proof = source.authority_digest({target: history}).hex()
+        if isinstance(request, Commit):
+            require(request.grantDigest == proof)
+        else:
+            grant = dict(grantAccount=wire_account(target, history), grantDigest=proof)
     db.execute(text("SELECT set_config('app.acl_source_id',:source,true)"), domain)
     actor = request.reader
     require(source.authority_digest({actor: accounts[actor]}).hex() == request.readerDigest)
-    return source.authority_digest(dict(sorted(accounts.items())))
+    return dict(sorted(accounts.items())), grant
 
 
 def transaction(request, body, operate, *, include_accounts=True, required_owner=None):
@@ -208,8 +230,10 @@ def transaction(request, body, operate, *, include_accounts=True, required_owner
             digest = source.locked_checkpoint(db, domain)
             accounts = source.snapshot(db, domain)
             require(source.authority_digest(accounts) == digest)
+            grant = {}
             if scoped:
-                digest = squad_accounts(db, body, stored, domain, accounts, required_owner)
+                accounts, grant = squad_accounts(db, body, stored, domain, accounts, required_owner)
+                digest = source.authority_digest(accounts)
             if isinstance(body, JournalWrite):
                 require(body.authorityDigest == digest.hex())
                 # Also serialize changes to distinct objects sharing one quota or
@@ -221,13 +245,9 @@ def transaction(request, body, operate, *, include_accounts=True, required_owner
                     digest = source.observe_heads(db, domain, accounts, body, digest)
             if required_owner is not None:
                 require(required_owner in accounts)
-            payload = operate(db, stored)
+            payload = operate(db, stored) | grant
             if include_accounts and not isinstance(body, JournalWrite):
-                payload["accounts"] = [
-                    dict(principal=p, genesis=b64encode(genesis).decode(), headFloor=floor,
-                         entries=[b64encode(entry).decode() for entry in entries])
-                    for p, (genesis, entries, floor) in accounts.items()
-                ]
+                payload["accounts"] = [wire_account(p, history) for p, history in accounts.items()]
             response = result(**public, version=1, evaluatedAt=body.evaluatedAt,
                               authorityDigest=digest.hex(), **payload)
             source.current(body)

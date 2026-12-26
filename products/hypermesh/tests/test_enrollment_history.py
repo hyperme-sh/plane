@@ -22,3 +22,14 @@ def test_attested_history_bound_to_enrollment(monkeypatch):
     body.history.sub = "mallory"
     with pytest.raises(HTTPException):
         records(body)
+
+
+def test_fresh_owners_have_independent_history_partitions():
+    from hypermesh_service.credential_source import partition, principal_source
+
+    root = "afee9b29-1706-5590-bbbf-e58df8945ac0"
+    owners = [f"{index:064d}." + "b" * 64 for index in range(65)]
+    partitions = {principal_source(root, owner) for owner in owners}
+    assert len(partitions) == len(owners)
+    assert root not in partitions
+    assert partitions == {partition(root, hashlib.sha256(owner.encode()).hexdigest()) for owner in owners}
