@@ -19,3 +19,9 @@ enrollment tenant ID. Plane inserts the declared active s3r.ch TEST tenant
 after schema startup, before Auth can request a challenge. Repeated starts
 preserve the row. A name conflict or inactive tenant stops startup. Without
 the fixture setting, Plane skips this step. Requests cannot create tenants.
+
+Auth may attach its attested browser genesis and OIDC link to private completion.
+Plane reconstructs the issuer, account, principal and challenge nonce and writes
+the initial records, freshness checkpoint and enrollment in one transaction.
+An existing binding cannot be replaced. A prior digest mismatch or capacity
+failure rolls back completion. The source and tenant are operator settings.
