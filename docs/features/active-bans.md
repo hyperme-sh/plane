@@ -16,3 +16,13 @@ authorizes a host. The predicate conveys no membership or role grant.
 
 Keep the credential unset until Plane owns the authoritative ban writes for
 the deployment. This endpoint alone does not switch existing host admission.
+
+## Network authority
+
+Migration 0064 adds the network registry, tenant assignments and network admin
+grants needed for operator checks. Plane resolves the network under transaction-local
+`app.current_tenant_id` and scopes network and grant access with
+`app.current_network_id`. Admin grants require a platform identity. A grant
+alone cannot authorize a ban change. The operator path must also check current
+network, tenant and actor status and bans before writing the change and audit
+record together. The migration creates no assignments or grants.
