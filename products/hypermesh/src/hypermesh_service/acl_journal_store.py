@@ -18,8 +18,11 @@ Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 MIB = 1024 * 1024
 
 
-class Commit(source.Evaluation):
+class JournalWrite(source.Evaluation):
     authorityDigest: Digest
+
+
+class Commit(JournalWrite):
     expectedRevision: source.Head
     expectedCheckpoint: Digest | None
     heads: dict[source.Principal, source.Head] = Field(default_factory=dict, max_length=64)
@@ -153,7 +156,7 @@ class Journal:
         return Document(revision, nonce, raw, digest)
 
 
-def transaction(request, body, operate, *, include_accounts=True):
+def transaction(request, body, operate, *, include_accounts=True, required_owner=None):
     engine = source.authorize(request, body, JOURNAL_ACCESS_ENV)
     source.current(body)
     domain = {"tenant": body.tenant, "source": body.source}
@@ -162,17 +165,19 @@ def transaction(request, body, operate, *, include_accounts=True):
             digest = source.locked_checkpoint(db, domain)
             accounts = source.snapshot(db, domain)
             require(source.authority_digest(accounts) == digest)
-            if isinstance(body, Commit):
+            if isinstance(body, JournalWrite):
                 require(body.authorityDigest == digest.hex())
                 # Also serialize changes to distinct objects sharing one quota or
                 # catalog. A waiting repeatable-read writer must restart its view.
                 require(db.execute(text("""
                     UPDATE acl_sources SET version=1 WHERE tenant_id=:tenant AND source_id=:source
                 """), domain).rowcount == 1)
-                if body.heads:
+                if isinstance(body, Commit) and body.heads:
                     digest = source.observe_heads(db, domain, accounts, body, digest)
+            if required_owner is not None:
+                require(required_owner in accounts)
             payload = operate(db, body)
-            if include_accounts and not isinstance(body, Commit):
+            if include_accounts and not isinstance(body, JournalWrite):
                 payload["accounts"] = [
                     dict(principal=p, genesis=b64encode(genesis).decode(), headFloor=floor,
                          entries=[b64encode(entry).decode() for entry in entries])

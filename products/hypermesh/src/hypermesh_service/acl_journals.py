@@ -1,5 +1,7 @@
 """ACL contact documents and the shared statement/delegation journal."""
+from base64 import urlsafe_b64decode
 from collections import Counter
+from hashlib import sha256
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request
@@ -7,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from hypermesh_service.acl_journal_store import (
-    CONTACT, STATEMENT, Commit, Digest, Journal, MIB, encoded, parse, relation, require, scope, transaction, where,
+    CONTACT, STATEMENT, Commit, Digest, Journal, JournalWrite, MIB, encoded, parse, relation, require, scope, transaction, where,
 )
 from hypermesh_service.acl_media import router as media_router
 from hypermesh_service.credential_source import Evaluation, Head
@@ -173,3 +175,83 @@ def statement_read(request: Request, body: Statement):
 @router.post("/statements/commit")
 def statement_commit(request: Request, body: StatementCommit):
     return transaction(request, body, statement)
+
+
+SeaKey = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")]
+Signature = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{128}$")]
+
+
+class Rotation(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    v: int = Field(ge=1, le=1)
+    kind: Literal["owner-rotate"]
+    principal: SeaKey
+    seq: int = Field(ge=1, le=1)
+    prevKey: SeaKey
+    nextKey: SeaKey
+    prevId: Digest
+    issuedAt: Head
+    prevSig: Signature
+    nextSig: Signature
+
+    def head_id(self):
+        # SociACL ownerRotateBytes uses length-prefixed UTF-8, little endian.
+        fields = ("sociacl-owner-rotate-v1", self.principal, "1", self.prevId,
+                  self.prevKey, self.nextKey, str(self.issuedAt))
+        return sha256(b"".join(len(s).to_bytes(4, "little") + s.encode("ascii") for s in fields)).hexdigest()
+
+
+class Ownership(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    object: str = Field(pattern="^forum_p_[0-9a-f]{192}_[0-9a-f]{32}$")
+    owner: SeaKey
+    issuedAt: Head
+    sig: Signature
+
+
+class StatementInit(Statement, JournalWrite):
+    rotation: Rotation
+    ownership: Ownership
+    policy: dict = Field(max_length=128)
+    policyUntil: Head
+    floor: Floor
+
+    def initial_document(self):
+        rotation, ownership = self.rotation, self.ownership
+        owner = rotation.principal
+        prefix = "forum_p_" + urlsafe_b64decode(owner.replace(".", "")).hex() + "_"
+        require(ownership.owner == owner and ownership.object.startswith(prefix))
+        require(rotation.prevId == "0" * 64 and rotation.prevKey == owner and rotation.nextKey != owner)
+        require(rotation.issuedAt <= ownership.issuedAt <= self.evaluatedAt < self.policyUntil)
+        require(self.floor.minSeq == self.floor.headSeq == 1 and self.floor.headId == rotation.head_id())
+        rows = [
+            dict(kind="owner-rotate", soul=self.floor.headId, record=rotation.model_dump()),
+            dict(kind="object", soul=ownership.object, record=ownership.model_dump()),
+        ]
+        raw = encoded(dict(forum=ownership.object, rows=rows, rotationMode="owner-chain",
+                           policy=self.policy, policyUntil=self.policyUntil))
+        require(len(raw) <= 65536)
+        return raw
+
+
+def initialize_statement(db, body):
+    owner = body.rotation.principal
+    raw = body.initial_document()
+    journal = Journal(db, body, STATEMENT, {"scope": body.scope}, [body.tenant, body.scope], 4 * MIB)
+    keys = scope(body) | {"scope": body.scope}
+    if journal.held.raw is None:
+        journal.save(raw)
+        for limits, floors in FLOOR_TABLES:
+            db.execute(limits.insert().values(**keys, principal_limit=4096))
+            db.execute(floors.insert().values(**keys, principal=owner, min_seq=1, head_seq=1,
+                                              head_id=body.floor.headId))
+    saved = journal.read()
+    require(saved.revision == 0 and saved.raw == raw)
+    held = owner_floors(db, body, True)
+    require(held == {owner: body.floor.model_dump()})
+    return dict(scope=body.scope, forum=body.ownership.object, floors=held, **saved.response(False))
+
+
+@router.post("/statements/initialize")
+def statement_initialize(request: Request, body: StatementInit):
+    return transaction(request, body, initialize_statement, required_owner=body.rotation.principal)

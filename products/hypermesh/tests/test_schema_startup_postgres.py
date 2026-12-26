@@ -655,7 +655,7 @@ def test_budget_uuid_attribution_postgres(owner_schema):
 
 
 @pytest.fixture
-def credential_domain(owner_schema, monkeypatch):
+def credential_domain(owner_schema, monkeypatch, request):
     from types import SimpleNamespace
     from fastapi import FastAPI
     from hypermesh_service import credential_source as api
@@ -674,6 +674,8 @@ def credential_domain(owner_schema, monkeypatch):
     directory = root / "owner-schema" if (root / "owner-schema").exists() else root / "src/hypermesh_service/migrations"
     rotation, revoke = b'{"kind":"rotate","seq":1}', b'{"kind":"revoke"}'
     accounts = {"alice": (b"founder", [rotation, revoke], 0), "bob": (b"genesis", [], None)}
+    if hasattr(request, "param"):
+        accounts = {request.param: (b"initial", [], None)}
     checkpoint = api.authority_digest(accounts)
     with engine.begin() as db:
         db.exec_driver_sql("CREATE TABLE tenants (id uuid PRIMARY KEY, is_active boolean NOT NULL)")
@@ -1020,3 +1022,49 @@ def test_operator_bans_require_live_authority_and_atomic_audit(owner_schema):
         with engine.begin() as db:
             db.exec_driver_sql(f'DROP OWNED BY "{role}"')
             db.exec_driver_sql(f'DROP ROLE "{role}"')
+
+
+_INITIAL_OWNER = "A" * 64 + "." + "A" * 64
+
+
+@pytest.mark.parametrize("credential_domain", [_INITIAL_OWNER], indirect=True)
+def test_initialize_squad_postgres(journals, credential_domain):
+    from concurrent.futures import ThreadPoolExecutor
+    from base64 import b64decode
+    from hypermesh_service.acl_journal_store import parse
+    from hypermesh_service.acl_journals import Rotation
+
+    client, domain, _ = journals
+    rotation = Rotation(v=1, kind="owner-rotate", principal=_INITIAL_OWNER, seq=1, prevKey=_INITIAL_OWNER,
+                        nextKey="B" * 64 + "." + "B" * 64, prevId="0" * 64, issuedAt=99,
+                        prevSig="p" * 128, nextSig="n" * 128)
+    ownership = dict(object="forum_p_" + "0" * 192 + "_" + "a" * 32,
+                     owner=_INITIAL_OWNER, issuedAt=100, sig="s" * 128)
+    selector = dict(domain, scope="fresh_squad")
+    body = dict(selector, authorityDigest=credential_domain[-1].hex(), rotation=rotation.model_dump(),
+                ownership=ownership, policy={}, policyUntil=120,
+                floor=dict(minSeq=1, headSeq=1, headId=rotation.head_id()))
+    route = "statements/initialize"
+    for key in ("tenant", "source"):
+        assert client.post(route, json=body | {key: str(uuid.uuid4())}).status_code == 403
+    assert client.post(route, json=body, headers={"Authorization": "Bearer verifier"}).status_code in (401, 403)
+    for change in (dict(evaluatedAt=100), dict(authorityDigest="0"*64), dict(policyUntil=101),
+                   dict(floor=body["floor"] | {"headId": "a"*64})):
+        assert client.post(route, json=body | change).status_code == 409
+    assert client.post("statements/read", json=selector).status_code == 409
+
+    competing = body | {"ownership": ownership | {"object": ownership["object"][:-1] + "b"}}
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(lambda candidate: client.post(route, json=candidate), (body, competing)))
+    assert sorted(r.status_code for r in replies) == [200, 409]
+    index = next(i for i, r in enumerate(replies) if r.status_code == 200)
+    winner = (body, competing)[index]
+    receipt = replies[index].json()
+    assert client.post(route, json=winner).json() == receipt
+    assert client.post(route, json=(competing, body)[index]).status_code == 409
+    held = client.post("statements/read", json=selector).json()
+    assert held["revision"] == 0 and held["checkpoint"] == receipt["checkpoint"]
+    assert held["floors"] == {_INITIAL_OWNER: body["floor"]}
+    doc = parse(b64decode(held["document"]))
+    assert doc["forum"] == receipt["forum"] == winner["ownership"]["object"]
+    assert [r["record"] for r in doc["rows"]] == [body["rotation"], winner["ownership"]]

@@ -85,3 +85,28 @@ inconsistent data, capacity conflicts and expired decisions 409, unavailable
 persistence or configuration 503. On failure discard the decision. On
 success check the echoed scope, clock and current ACL policy again. Responses
 are private and uncached. Never log history, tokens or document bytes.
+
+## Initialize a new Squad scope
+
+Only ACL calls POST `statements/initialize` under the private prefix above.
+ACL must first verify the user's current credential, exclusive grant for the
+scope and forum, both owner rotation signatures and the object signature.
+The browser cannot call Plane. The operation uses the journal bearer,
+`tenant`, `source`, `scope`, `evaluatedAt` and the current `authorityDigest`.
+Also send these fields.
+
+* `rotation` is the signed SociACL v1 owner-rotate record at sequence one.
+  The previous key is the enrolled principal and the previous ID is 64 zeros.
+* `ownership` is the signed object record with that owner and a forum ID
+  embedding that principal. Its issue time falls between rotation and evaluation.
+* `floor` has minSeq and headSeq equal to one and the rotation ID as headId.
+* `policy` is the verified trust object and `policyUntil` is its exclusive expiry.
+
+Plane constructs the canonical owner-chain document (maximum 64 KiB). It
+creates revision zero, its independent checkpoint and both floor copies
+atomically under the source lock. The response includes the common fields,
+scope, forum, revision, checkpoint and floors. An identical request against
+the unchanged initial state returns the same checkpoint. A different document,
+advanced scope, expired policy, stale authority or concurrent write conflicts
+with HTTP 409. Verify the current state before retrying. Malformed records
+return 422. Subsequent changes use the existing fenced commit.
