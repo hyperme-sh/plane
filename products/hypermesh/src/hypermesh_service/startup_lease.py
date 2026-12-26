@@ -58,7 +58,7 @@ def reconcile(db, catalog, foreign):
            kind,status,purpose,gateway_run_state,self_use,reserved_hours,token_count,
            loaded_hours,created_at,ended_at)
         VALUES (:lease,:tenant,:owner,:org,:catalog,:hardware,'p2_loaded_model',
-                'ended','renter','cancelled',true,0,0,0,now(),now())
+                'ended','renter','cancelled',true,1,0,0,now(),now())
         ON CONFLICT (id) DO NOTHING
     """), params)
     if not db.execute(text("""
@@ -66,10 +66,10 @@ def reconcile(db, catalog, foreign):
         WHERE id=:lease AND tenant_id=:tenant AND renter_user_id=:owner
           AND renter_organization_id=:org AND catalog_id=:catalog AND class_id=:hardware
           AND kind='p2_loaded_model' AND status='ended' AND purpose='renter'
-          AND gateway_run_state='cancelled' AND self_use AND reserved_hours=0
+          AND gateway_run_state='cancelled' AND self_use AND reserved_hours=1
           AND token_count=0 AND loaded_hours=0 AND created_at=ended_at
           AND device_id IS NULL AND host_org_id IS NULL AND billing_record_id IS NULL
-          AND accounting_ref IS NULL AND contract_id IS NULL AND checkout_url IS NULL
+          AND accounting_backend IS NULL AND NOT payment_test_credit_available AND accounting_ref IS NULL AND contract_id IS NULL AND checkout_url IS NULL
           AND gross_cents IS NULL AND payment_amount_atoms IS NULL
           AND financial_activity_at IS NULL AND activated_at IS NULL
         FOR SHARE

@@ -24,6 +24,7 @@ def test_repeat():
     assert result["lease_id"] == str(lease.LEASE)
     inserts = [str(c.args[0]) for c in db.execute.call_args_list if "INSERT" in str(c.args[0])]
     assert len(inserts) == 2
+    assert all("'cancelled',true,1,0,0,now(),now()" in sql for sql in inserts)
     assert all("ON CONFLICT (id) DO NOTHING" in sql for sql in inserts)
 
 

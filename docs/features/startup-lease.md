@@ -13,3 +13,7 @@ qualify. A repeat preserves the original ended lease. A conflict fails
 deployment. This command never allocates a host, creates a ticket or calls
 checkout. No HTTP endpoint or automatic service startup hook is installed.
 The scheduled consumer must still verify lease visibility and foreign refusal.
+
+The self-use trigger requires one reserved hour. Start and end timestamps
+coincide, with zero loaded hours and zero tokens. See the
+[cross-service contract](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md).
