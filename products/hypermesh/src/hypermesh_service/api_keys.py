@@ -99,7 +99,7 @@ def discovery(request, tenant_id=None):
     if engine is None:
         return []
     query = """
-        SELECT tenant_id, fingerprint, CASE WHEN purpose='ir' THEN 'ir' ELSE 'renter' END,
+        SELECT tenant_id, organization_id, fingerprint, CASE WHEN purpose='ir' THEN 'ir' ELSE 'renter' END,
                revoked_at IS NOT NULL OR expires_at <= now() AS inactive
         FROM api_key_discovery
     """
@@ -112,27 +112,34 @@ def discovery(request, tenant_id=None):
         raise HTTPException(503, "Key discovery unavailable") from None
 
 
-def ticket_registry(request, store, tid):
-    renter = set(store.renter_key_fingerprints_for(tid))
-    ir = set(store.ir_key_fingerprints_for(tid))
-    revoked = set(store.revoked_key_fingerprints_for(tid))
-    for _, fingerprint, purpose, inactive in discovery(request, tid):
-        if inactive:
+def scoped_discovery(request, store, tid=None):
+    from hypermesh_service.domain.models import OrganizationKeyEntry
+
+    projected, revoked, active = set(), set(), []
+    for tenant, org, fingerprint, kind, inactive in discovery(request, tid):
+        projected.add(fingerprint)
+        if inactive or fingerprint in store.revoked_key_fingerprints_for(tenant):
             revoked.add(fingerprint)
         else:
-            (ir if purpose == "ir" else renter).add(fingerprint)
-    return sorted(renter - revoked), sorted(ir - revoked), sorted(revoked)
+            active.append(OrganizationKeyEntry(
+                tenant_id=tenant, organization_id=org, fingerprint=fingerprint, kind=kind
+            ))
+    return projected, revoked, active
+
+
+def ticket_registry(request, store, tid):
+    projected, revoked, active = scoped_discovery(request, store, tid)
+    revoked.update(store.revoked_key_fingerprints_for(tid))
+    # Even overlapping legacy registrations must not upgrade a scoped key.
+    renter = set(store.renter_key_fingerprints_for(tid)) - revoked - projected
+    ir = set(store.ir_key_fingerprints_for(tid)) - revoked - projected
+    return sorted(renter), sorted(ir), sorted(revoked), active
 
 
 def gateway_index(request, store):
-    active = set(store.renter_key_index())
-    for tenant_id, fingerprint, purpose, inactive in discovery(request):
-        entry = (tenant_id, fingerprint, purpose)
-        if inactive or fingerprint in store.revoked_key_fingerprints_for(tenant_id):
-            active.discard(entry)
-        else:
-            active.add(entry)
-    return sorted(active)
+    projected, _, active = scoped_discovery(request, store)
+    legacy = [entry for entry in store.renter_key_index() if entry[1] not in projected]
+    return legacy, active
 
 
 @router.post("/api-keys", status_code=201)

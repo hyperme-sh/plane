@@ -119,10 +119,17 @@ def test_gateway_discovery_survives_restart_and_revocation(monkeypatch):
     store.renter_key_fingerprints_for.return_value = set()
     store.ir_key_fingerprints_for.return_value = set()
     store.revoked_key_fingerprints_for.return_value = set()
-    rows = [(tid, "fp", "renter", False)]
+    org = uuid4()
+    rows = [(tid, org, "fp", "renter", False)]
     monkeypatch.setattr(keys, "discovery", lambda *args: rows)
-    assert keys.gateway_index(None, store) == [(tid, "fp", "renter")]
-    assert keys.ticket_registry(None, store, tid) == (["fp"], [], [])
-    rows[0] = (tid, "fp", "renter", True)
-    assert keys.gateway_index(None, store) == []
-    assert keys.ticket_registry(None, store, tid) == ([], [], ["fp"])
+    for overlap in (False, True):
+        if overlap:
+            store.renter_key_index.return_value = [(tid, "fp", "renter")]
+            store.renter_key_fingerprints_for.return_value = {"fp"}
+        legacy, scoped = keys.gateway_index(None, store)
+        assert not legacy and len(scoped) == 1
+        assert scoped[0].organization_id == org and scoped[0].tenant_id == tid
+        assert keys.ticket_registry(None, store, tid) == ([], [], [], scoped)
+    rows[0] = (tid, org, "fp", "renter", True)
+    assert keys.gateway_index(None, store) == ([], [])
+    assert keys.ticket_registry(None, store, tid) == ([], [], ["fp"], [])

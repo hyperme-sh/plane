@@ -15,6 +15,7 @@ CREATE UNIQUE INDEX api_keys_owner_issuance ON api_keys
 -- Gateway discovery has no tenant until a fingerprint is resolved.
 -- Project only discovery facts, never the secret verifier or owner.
 CREATE TABLE api_key_discovery (
+    organization_id uuid NOT NULL,
     key_id uuid PRIMARY KEY REFERENCES api_keys(id) ON DELETE CASCADE,
     tenant_id uuid NOT NULL,
     fingerprint text NOT NULL UNIQUE,
@@ -29,7 +30,7 @@ BEGIN
     DELETE FROM api_key_discovery WHERE key_id=NEW.id;
     IF NEW.organization_id IS NOT NULL AND NEW.key_fingerprint IS NOT NULL THEN
         INSERT INTO api_key_discovery VALUES
-            (NEW.id, NEW.tenant_id, NEW.key_fingerprint, NEW.purpose, NEW.revoked_at, NEW.expires_at);
+            (NEW.organization_id, NEW.id, NEW.tenant_id, NEW.key_fingerprint, NEW.purpose, NEW.revoked_at, NEW.expires_at);
     END IF;
     RETURN NEW;
 END;

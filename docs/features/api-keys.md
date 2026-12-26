@@ -28,3 +28,9 @@ file containing the 64 hexadecimal characters of the dedicated User credential.
   Both check current owner authority and stamp only active keys. Gateway filters
   tickets using organization_id. No model name is accepted as a substitute for
   the organization grant.
+
+Gateway ticket pulls and the internal renter key index expose organization
+keys only in organization_keys with tenant_id, organization_id, fingerprint
+and kind. Legacy arrays never authorize a scoped key. Gateway must require
+remote validation and enforce ticket organization before consuming this field.
+See [Gateway #164](https://github.com/hyperme-sh/gateway/issues/164).
