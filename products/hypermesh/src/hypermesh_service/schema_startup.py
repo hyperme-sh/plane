@@ -694,6 +694,7 @@ def _domain_schema(connection):
         ("status_probes", base.with_name("0061.sql")),
         ("storage_recovery", base.with_name("0062.sql")),
         ("sea_enrollment", base.with_name("0063.sql")),
+        ("network_authority", base.with_name("0064.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

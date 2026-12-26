@@ -898,3 +898,43 @@ def test_sea_enrollment_is_tenant_bound_single_use_and_non_replacing(owner_schem
     with pytest.raises(HTTPException) as foreign:
         challenge(request, account.model_copy(update={"tenant": uuid.uuid4()}))
     assert foreign.value.status_code == 403
+
+
+def test_network_authority_scopes_and_platform_admins(owner_schema):
+    from sqlalchemy.exc import IntegrityError
+
+    engine, _ = owner_schema
+    tenant, platform, member = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    role = "authority_" + uuid.uuid4().hex
+    # Roll back the test role along with its grants.
+    with engine.connect() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY)")
+        db.exec_driver_sql("CREATE TABLE users(id uuid PRIMARY KEY, tenant_id uuid)")
+        db.execute(text("INSERT INTO tenants VALUES (:id)"), {"id": tenant})
+        db.execute(text("INSERT INTO users VALUES (:platform,NULL), (:member,:tenant)"),
+                   {"platform": platform, "member": member, "tenant": tenant})
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0064.sql").read_text())
+        db.exec_driver_sql(f'CREATE ROLE "{role}" NOLOGIN NOBYPASSRLS')
+        db.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')
+        db.exec_driver_sql(f'GRANT SELECT ON users TO "{role}"')
+        db.exec_driver_sql(f'GRANT SELECT, INSERT ON authority_networks, authority_network_admins, '
+                           f'authority_tenants TO "{role}"')
+        db.exec_driver_sql(f'SET LOCAL ROLE "{role}"')
+        db.exec_driver_sql("SET LOCAL app.current_network_id = 'one'")
+        db.exec_driver_sql("INSERT INTO authority_networks VALUES ('one', true)")
+        grant = text("INSERT INTO authority_network_admins VALUES ('one', :id, true)")
+        with pytest.raises(IntegrityError, match="platform identity"), db.begin_nested():
+            db.execute(grant, {"id": member})
+        db.execute(grant, {"id": platform})
+        db.execute(text("SELECT set_config('app.current_tenant_id', :id, true)"), {"id": str(tenant)})
+        db.execute(text("INSERT INTO authority_tenants VALUES (:id, 'one')"), {"id": tenant})
+        assert db.scalar(text("SELECT user_id FROM authority_network_admins")) == platform
+        db.exec_driver_sql("SET LOCAL app.current_network_id = 'two'")
+        assert db.scalar(text("SELECT network_id FROM authority_tenants")) == "one"
+        assert db.scalar(text("SELECT count(*) FROM authority_networks")) == 0
+        assert db.scalar(text("SELECT count(*) FROM authority_network_admins")) == 0
+        with pytest.raises(ProgrammingError, match="row-level security"), db.begin_nested():
+            db.execute(grant, {"id": platform})
+        db.exec_driver_sql("SET LOCAL app.current_tenant_id = ''")
+        assert db.scalar(text("SELECT count(*) FROM authority_tenants")) == 0
