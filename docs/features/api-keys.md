@@ -2,7 +2,7 @@
 
 Plane migration 0070 adds organization, network, authority generation, expiry and
 issuance bindings to api_keys. Unbound legacy rows cannot be used as scoped keys.
-See the [design paper](https://github.com/hyperme-sh/docs/blob/main/design/v0-plus-design-paper.md)
+See the [startup consumer contract](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md)
 and [startup consumer spec](https://github.com/hyperme-sh/spanopticon/blob/main/docs/startup-consumer-nightly.md).
 
 Send an organization tenant-session bearer and matching X-Tenant-ID. User's
