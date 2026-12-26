@@ -2819,14 +2819,14 @@ async def gateway_list_tickets(request: Request) -> GatewayTicketPull:
                 digest_meters=digest_meter_selection(lease),
             )
         )
+    from hypermesh_service.api_keys import ticket_registry
+    renter_keys, ir_keys, revoked_keys = ticket_registry(request, store, record.tenant_id)
     return GatewayTicketPull(
         tickets=tickets,
         revoked_lease_ids=revoked,
-        key_fingerprints=sorted(store.renter_key_fingerprints_for(record.tenant_id)),
-        ir_key_fingerprints=sorted(store.ir_key_fingerprints_for(record.tenant_id)),
-        revoked_key_fingerprints=sorted(
-            store.revoked_key_fingerprints_for(record.tenant_id)
-        ),
+        key_fingerprints=renter_keys,
+        ir_key_fingerprints=ir_keys,
+        revoked_key_fingerprints=revoked_keys,
     )
 
 
@@ -2918,7 +2918,8 @@ async def renter_key_index(request: Request) -> RenterKeyIndex:
 
     require_internal_settle(request)
     keys: list[RenterKeyIndexEntry] = []
-    for tenant_id, fingerprint, kind in _store(request).renter_key_index():
+    from hypermesh_service.api_keys import gateway_index
+    for tenant_id, fingerprint, kind in gateway_index(request, _store(request)):
         filed: Literal["renter", "ir"] = "ir" if kind == "ir" else "renter"
         keys.append(
             RenterKeyIndexEntry(

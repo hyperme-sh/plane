@@ -52,7 +52,7 @@ def test_scoped_crud(api):
     assert created.status_code == 201 and created.headers["cache-control"] == "no-store"
     assert created.json()["api_key"] == created.json()["secret_plaintext"]
     assert "secret_hash" not in created.json()
-    api.store.publish_renter_key_fingerprint.assert_called_once()
+    assert created.json()["organization_id"] == str(api.grant.organization_id)
     api.result.__iter__ = Mock(return_value=iter([api.row]))
     listed = api.client.get(path).json()
     assert len(listed) == 1 and "api_key" not in listed[0] and "secret_plaintext" not in listed[0]
@@ -62,7 +62,7 @@ def test_scoped_crud(api):
     assert api.client.patch(target, json={"name":"renamed"}).status_code == 200
     assert api.db.execute.call_args.args[1]["name"] == "renamed"
     assert api.client.delete(target).status_code == 204
-    api.store.revoke_renter_key_fingerprint.assert_called_once()
+    assert "revoked_at=coalesce" in str(api.db.execute.call_args.args[0])
     api.result.one_or_none.return_value = None
     assert api.client.post(path, json={}).status_code == 409
     assert api.client.delete(target).status_code == 404
@@ -110,3 +110,19 @@ def test_validation_and_touch_only_active(api, condition):
     api.client.post("/api/v1/internal/touch", headers=headers, json={"key_id": str(api.row["id"])})
     assert condition in str(api.db.execute.call_args.args[0])
     api.db.scalar.assert_not_called()
+
+
+def test_gateway_discovery_survives_restart_and_revocation(monkeypatch):
+    tid = uuid4()
+    store = Mock()
+    store.renter_key_index.return_value = []
+    store.renter_key_fingerprints_for.return_value = set()
+    store.ir_key_fingerprints_for.return_value = set()
+    store.revoked_key_fingerprints_for.return_value = set()
+    rows = [(tid, "fp", "renter", False)]
+    monkeypatch.setattr(keys, "discovery", lambda *args: rows)
+    assert keys.gateway_index(None, store) == [(tid, "fp", "renter")]
+    assert keys.ticket_registry(None, store, tid) == (["fp"], [], [])
+    rows[0] = (tid, "fp", "renter", True)
+    assert keys.gateway_index(None, store) == []
+    assert keys.ticket_registry(None, store, tid) == ([], [], ["fp"])

@@ -94,13 +94,45 @@ def public(row):
                              for key, value in row.items() if key in ApiKeyResponse.model_fields})
 
 
-def registry(request, row, *, revoke=False):
-    store = request.app.state.hm_store
-    if row["purpose"] == "ir":
-        operation = store.revoke_ir_key_fingerprint if revoke else store.publish_ir_key_fingerprint
-    else:
-        operation = store.revoke_renter_key_fingerprint if revoke else store.publish_renter_key_fingerprint
-    operation(row["tenant_id"], row["key_fingerprint"])
+def discovery(request, tenant_id=None):
+    engine = getattr(getattr(request.app.state, "hm_persist", None), "engine", None)
+    if engine is None:
+        return []
+    query = """
+        SELECT tenant_id, fingerprint, CASE WHEN purpose='ir' THEN 'ir' ELSE 'renter' END,
+               revoked_at IS NOT NULL OR expires_at <= now() AS inactive
+        FROM api_key_discovery
+    """
+    if tenant_id is not None:
+        query += " WHERE tenant_id=:tenant"
+    try:
+        with engine.connect() as db:
+            return db.execute(text(query), {"tenant": tenant_id}).all()
+    except SQLAlchemyError:
+        raise HTTPException(503, "Key discovery unavailable") from None
+
+
+def ticket_registry(request, store, tid):
+    renter = set(store.renter_key_fingerprints_for(tid))
+    ir = set(store.ir_key_fingerprints_for(tid))
+    revoked = set(store.revoked_key_fingerprints_for(tid))
+    for _, fingerprint, purpose, inactive in discovery(request, tid):
+        if inactive:
+            revoked.add(fingerprint)
+        else:
+            (ir if purpose == "ir" else renter).add(fingerprint)
+    return sorted(renter - revoked), sorted(ir - revoked), sorted(revoked)
+
+
+def gateway_index(request, store):
+    active = set(store.renter_key_index())
+    for tenant_id, fingerprint, purpose, inactive in discovery(request):
+        entry = (tenant_id, fingerprint, purpose)
+        if inactive or fingerprint in store.revoked_key_fingerprints_for(tenant_id):
+            active.discard(entry)
+        else:
+            active.add(entry)
+    return sorted(active)
 
 
 @router.post("/api-keys", status_code=201)
@@ -127,7 +159,6 @@ async def create(request: Request, body: ApiKeyCreateRequest, selection=Depends(
         """), params).mappings().one_or_none()
         if row is None:
             raise HTTPException(409, "Key already issued")
-    registry(request, row)
     return ApiKeyCreatedResponse(**public(row).model_dump(), api_key=raw, secret_plaintext=raw)
 
 
@@ -161,8 +192,6 @@ async def change(request, key_id, selection, body=None):
         """), params).mappings().one_or_none()
         if updated is None:
             raise HTTPException(404, "Key unavailable")
-    if body is None:
-        registry(request, updated, revoke=True)
     return public(updated)
 
 
