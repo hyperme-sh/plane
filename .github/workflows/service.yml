@@ -67,6 +67,7 @@ jobs:
           products/hypermesh/tests/test_acl_journals.py
           products/hypermesh/tests/test_status_probes.py
           products/hypermesh/tests/test_auth_issuance_schema.py
+          products/hypermesh/tests/test_operator_ban_api.py
           products/hypermesh/tests/test_storage_recovery.py
           products/hypermesh/tests/test_certification_shape.py
           products/hypermesh/tests/test_s3rch_forum_test_catalog.py

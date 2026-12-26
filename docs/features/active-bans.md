@@ -36,6 +36,21 @@ Under tenant scope it checks both platform and tenant user IDs for active bans.
 Each create or lift and its audit row commit in one serializable transaction.
 A failed audit, revoked grant or transaction conflict aborts the change.
 
-No HTTP caller can invoke these writes yet. A future adapter must verify the
-actor and tenant before calling the store. The lookup credential grants no
-write access. Live grants and the User cutover are still pending.
+## Private User writes
+
+Over private HTTPS, User sends the dedicated `PLANE_USER_BAN_WRITE_TOKEN`
+as a bearer, the original tenant-session JWT in `X-Operator-Session` and
+one canonical `X-Tenant-ID`. Treat both credentials as secrets. Plane checks
+the signed session and requires every tenant claim to match the header and
+body. The signed subject supplies the audit actor. The lookup credential
+cannot authorize changes.
+
+- POST `/api/v1/hypermesh/internal/user/bans` with `tenant_id`, `reason`,
+  `subject_kind` (user, group or device), `subject_id` and optional `subject_label`.
+- POST `/api/v1/hypermesh/internal/user/bans/{ban_id}/lift` with `tenant_id` and `reason`.
+
+Both return the committed ban record with HTTP 200 and no-store. An existing
+active ban returns 409 on create. An absent or already lifted ban returns
+404 on lift. Authorization failures return 403 and unavailable operations
+return 503. Reconcile ambiguous outcomes before retrying. Leave both
+credentials unset pending live authority provisioning and the User adapter.
