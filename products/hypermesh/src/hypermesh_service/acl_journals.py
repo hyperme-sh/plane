@@ -63,6 +63,8 @@ Floors = Annotated[dict[Owner, Floor], Field(max_length=4096)]
 
 
 class Statement(Evaluation):
+    reader: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")
+    readerDigest: Digest | None = None
     scope: str = Field(pattern="^[A-Za-z0-9_-]{1,128}$")
 
 

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from hypermesh_service.credential_source import authority_digest, binding, snapshot
+from hypermesh_service.credential_source import authority_digest, binding, principal_source, snapshot
 
 
 class Attested(BaseModel):
@@ -42,7 +42,7 @@ def records(body):
 def enroll(db, body):
     genesis, link = records(body)
     require(str(body.tenant) == binding("TENANT"))
-    scope = dict(tenant=str(body.tenant), source=binding("SOURCE"))
+    scope = dict(tenant=str(body.tenant), source=principal_source(binding("SOURCE"), body.principal))
     db.execute(text("SELECT set_config('app.acl_source_id',:source,true)"), scope)
     # Serialize the first insert, then follow the same source lock order as observations.
     created = db.scalar(text("""
@@ -62,7 +62,8 @@ def enroll(db, body):
     """), scope)
     accounts = {} if created else snapshot(db, scope)
     require(digest == authority_digest(accounts))
-    if body.principal in accounts:
+    if not created:
+        require(set(accounts) == {body.principal})
         stored, entries, _ = accounts[body.principal]
         require(json.loads(stored)["epub"] == genesis["epub"] and entries
                 and json.loads(entries[0])["cred"] == link["cred"])

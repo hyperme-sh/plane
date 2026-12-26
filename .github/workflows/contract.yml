@@ -147,3 +147,49 @@ jobs:
           expected = baseline[baseline.index('CREATE TABLE host_organization_bindings'):baseline.index('CREATE TABLE hypermesh_auditor_tickets')].strip() + '\n'
           assert Path('products/hypermesh/contracts/tests/owner-binding.sql').read_text() == expected
           OWNER
+
+  squad-scale:
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *actions-checkout
+      - *astral-sh-setup-uv
+      - *build-locked-dependency-wheels
+      - name: Install locked Plane fixture dependencies
+        env:
+          OWNER_TEST_FIXTURES: '1'
+        run: |
+          source scripts/fixture-options.sh --neutral
+          uv sync --frozen --all-packages "${sync_options[@]}"
+          uv pip install --no-config --python .venv/bin/python --no-deps "${fixture_wheels[@]}"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hyperme-sh/acl-service
+          ref: ce795596bfc2a98e5c28d98ca90b5a2651c9ad65
+          path: candidates/acl
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hyperme-sh/auth-service
+          ref: d2e3485c130107ad4e12b1aad0f4affe0f1bb3e4
+          path: candidates/auth
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: FyberLabs/s3r.ch
+          ref: d97c96e9a5216a2e97cdf241273e13059446fd30
+          path: candidates/web
+          persist-credentials: false
+      - name: Verify fresh owner 65 against isolated PostgreSQL and native admission
+        run: |
+          npm ci --ignore-scripts --prefix candidates/acl/admission
+          npm ci --ignore-scripts --prefix candidates/web
+          cp scripts/squad-scale.ts candidates/web/
+          export PYTHONPATH="$PWD/candidates/acl/src:$PWD/candidates/acl/admission:$PWD/candidates/auth/src/auth_service"
+          export SQUAD_SCALE_CI=1
+          bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -qs products/hypermesh/tests/test_schema_startup_postgres.py::test_squad_owner_65
