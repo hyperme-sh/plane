@@ -717,6 +717,7 @@ def _domain_schema(connection):
         ("storage_recovery", base.with_name("0062.sql")),
         ("sea_enrollment", base.with_name("0063.sql")),
         ("network_authority", base.with_name("0064.sql")),
+        ("room_webhooks", base.with_name("0065.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

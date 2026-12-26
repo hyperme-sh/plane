@@ -65,6 +65,7 @@ jobs:
           products/hypermesh/tests/test_payment_budgets.py
           products/hypermesh/tests/test_credential_source.py
           products/hypermesh/tests/test_acl_journals.py
+          products/hypermesh/tests/test_room_webhooks.py
           products/hypermesh/tests/test_status_probes.py
           products/hypermesh/tests/test_auth_issuance_schema.py
           products/hypermesh/tests/test_operator_ban_api.py
@@ -131,6 +132,7 @@ jobs:
           products/hypermesh/tests/test_native_closure_fences_postgres.py
           products/hypermesh/tests/test_schema_startup_postgres.py::test_budget_uuid_attribution_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_credential_domain_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_room_inbox_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_contact_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_forum_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_initialize_squad_postgres
