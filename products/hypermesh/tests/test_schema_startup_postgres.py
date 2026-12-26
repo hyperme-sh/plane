@@ -1077,3 +1077,56 @@ def test_initialize_squad_postgres(journals, credential_domain):
     doc = parse(b64decode(held["document"]))
     assert doc["forum"] == receipt["forum"] == winner["ownership"]["object"]
     assert [r["record"] for r in doc["rows"]] == [body["rotation"], winner["ownership"]]
+
+
+def test_room_inbox_postgres(owner_schema, monkeypatch):
+    from current_schema import migration_sql
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import room_webhooks as rooms
+
+    engine, _ = owner_schema
+    tenant = str(uuid.uuid4())
+    monkeypatch.setenv("PLANE_ROOM_EVENTS_TENANT_ID", tenant)
+    monkeypatch.setenv(rooms.ROOM_EVENTS, "room-service")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql(migration_sql("0065.sql"))
+    app = FastAPI()
+    app.include_router(rooms.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    owner = "a" * 64 + "." + "b" * 64
+    recipient = "c" * 64 + "." + "d" * 64
+    scope = dict(tenant=tenant, owner=owner, room="room")
+    create = scope | {"recipient": recipient}
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/room-webhooks/") as client:
+        client.headers["Authorization"] = "Bearer room-service"
+        sub = client.post("subscribe", json=create).json()["subscription"]
+        assert client.post("subscribe", json=create).json()["subscription"] == sub
+        assert client.post("list", json=scope).json()["subscriptions"] == [
+            dict(subscription=sub, recipient=recipient)]
+        inbox = dict(tenant=tenant, subscription=sub, room="room", recipient=recipient)
+        event = dict(type="room.message.created", author=owner, message="m", text="hello", createdAt=1)
+        delivery = dict(inbox, eventId="event", event=event)
+        for _ in range(2):
+            assert client.post("receive", json=delivery).status_code == 200
+        changed = delivery | {"event": event | {"text": "other"}}
+        assert client.post("receive", json=changed).status_code == 409
+        for invalid in ({"room": "other"}, {"recipient": owner}):
+            assert client.post("inbox", json=inbox | invalid).status_code == 404
+            assert client.post("receive", json=delivery | invalid).status_code == 404
+        remove = dict(scope, subscription=sub)
+        client.post("remove", json=remove | {"owner": recipient})
+        row, = client.post("inbox", json=inbox).json()["events"]
+        assert row["event"] == event
+        assert client.post("inbox", json=dict(inbox, after=row["position"])).json()["events"] == []
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), {"tenant": tenant})
+            db.execute(text("UPDATE room_inbox SET received_at=now()-interval '25 hours'"))
+        assert client.post("inbox", json=inbox).json()["events"] == []
+        assert client.post("receive", json=delivery).status_code == 200
+        assert client.post("remove", json=remove).status_code == 200
+        assert client.post("inbox", json=inbox).status_code == 404
+        assert client.post("receive", json=delivery).status_code == 404
