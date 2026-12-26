@@ -904,6 +904,7 @@ def test_sea_enrollment_is_tenant_bound_single_use_and_non_replacing(owner_schem
 
 @pytest.mark.parametrize("destination", ["farcaster", "atproto", "nostr"])
 def test_social_grants_postgres(owner_schema, monkeypatch, destination):
+    from current_schema import migration_sql
     from time import time
     from types import SimpleNamespace
     from fastapi import FastAPI
@@ -917,7 +918,7 @@ def test_social_grants_postgres(owner_schema, monkeypatch, destination):
     with engine.begin() as db:
         db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
         db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
-        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/social_grants.sql").read_text())
+        db.exec_driver_sql(migration_sql("social_grants.sql"))
     app = FastAPI()
     app.include_router(social.router)
     app.state.hm_persist = SimpleNamespace(engine=engine)
