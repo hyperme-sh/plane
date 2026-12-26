@@ -1144,7 +1144,8 @@ def test_initialize_squad_postgres(journals, credential_domain):
     assert [r["record"] for r in doc["rows"]] == [body["rotation"], winner["ownership"]]
 
 
-def test_stream_reservations_postgres(owner_schema, monkeypatch):
+@pytest.mark.parametrize("disable", ["UPDATE stream_policies SET enabled=false", "UPDATE tenants SET is_active=false"])
+def test_stream_reservations_postgres(disable, owner_schema, monkeypatch):
     from current_schema import migration_sql
     from test_stream_reservations import ROOT, client_for
 
@@ -1217,7 +1218,24 @@ def test_stream_reservations_postgres(owner_schema, monkeypatch):
                              reservation_id=str(uuid.uuid4()), token_hash="c"*64), 409)
         new_policy = replacement
         assert post("outstanding", new_policy)["sessions"] == [reader]
-        post("close", dict(cleanup, controller_id=new_policy["controller_id"]))
+        target = dict(tenant_id=tenant)
+        post("acquire-cleanup", target, 403)
+        with engine.begin() as db:
+            db.exec_driver_sql(disable)
+        post("acquire-cleanup", target, 409)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE stream_policies SET controller_until=clock_timestamp()-interval '1 second'")
+        recovery = post("acquire-cleanup", target)
+        assert recovery["sessions"] == [reader]
+        post("close", dict(cleanup, controller_id=new_policy["controller_id"]), 409)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE tenants SET is_active=true")
+            db.exec_driver_sql("UPDATE stream_policies SET enabled=true")
+        post("outstanding", dict(new_policy, controller_id=recovery["controller_id"]), 409)
+        post("close", dict(cleanup, controller_id=recovery["controller_id"]))
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE stream_policies SET controller_until=clock_timestamp()-interval '1 second'")
+        new_policy = post("acquire", dict(target, generation=new_policy["generation"]))
         assert post("outstanding", new_policy)["sessions"] == []
         with engine.begin() as db:
             assert db.scalar(text("SELECT sum(reserved_bytes) FROM stream_sessions")) == (

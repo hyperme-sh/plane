@@ -27,6 +27,11 @@ a stale controller receives 409. A successful `/outstanding` poll renews
 ownership for five seconds. No other call renews it. A lost acquisition
 response requires waiting for expiry.
 
+When the tenant or policy is disabled, POST `/acquire-cleanup` with only
+`tenant_id` after any existing lease expires. Plane returns the tenant,
+a fresh controller ID and open sessions. This five-second lease allows
+only close, even if admission resumes. It cannot renew or replace a live lease.
+
 The five-second lease covers the existing 1.1-second restart delay and
 controller startup. The independent one-second media watchdog remains
 mandatory. Stop on a failed poll. A successor must wait out the predecessor's
@@ -34,7 +39,7 @@ watchdog and close stale rows before accepting new sessions.
 
 ## Ledger operations
 
-All operations except close require the enabled policy's `generation` UUID.
+All ledger operations except close require the enabled policy's `generation` UUID.
 They lock the tenant, check the daily limit of 32 billion bytes and commit
 before responding. Each successful response has Cache-Control no-store.
 
