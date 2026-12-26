@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import (
     JOURNAL_ACCESS_ENV as JOURNAL_ACCESS_ENV, SOURCE_ACCESS_ENV as SOURCE_ACCESS_ENV,
-    KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, WEBHOOK, authorize_data,
+    BANS, KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, WEBHOOK, authorize_data,
 )
 
 router = APIRouter(prefix="/hypermesh/internal")
@@ -329,3 +329,41 @@ def webhook_settings(request: Request, tenant: UUID | None = None, after: UUID |
     except SQLAlchemyError:
         raise HTTPException(503, "Webhook settings unavailable") from None
     return result(bindings=bindings, next_after=str(tenants[63]) if len(tenants) > 64 else None)
+
+
+class BanQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    tenant_id: UUID
+    users: list[UUID] = Field(max_length=16)
+    groups: list[UUID] = Field(max_length=16)
+    devices: list[UUID] = Field(max_length=16)
+
+
+@router.post("/user/active-ban")
+def active_ban(body: BanQuery, request: Request):
+    engine = database(request, BANS)
+    if request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]:
+        raise HTTPException(403, "Tenant mismatch")
+    if not all(key.int for key in (body.tenant_id, body.request_id, *body.users, *body.groups, *body.devices)):
+        raise HTTPException(422, "Nonzero identifiers required")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
+                       {"tenant": str(body.tenant_id)})
+            banned = db.scalar(text("""
+                SELECT EXISTS (
+                    SELECT 1 FROM operator_bans b
+                    WHERE b.tenant_id=t.id AND b.lifted_at IS NULL AND (
+                        (b.subject_kind='user' AND b.subject_id=ANY(CAST(:users AS uuid[])))
+                        OR (b.subject_kind='group' AND b.subject_id=ANY(CAST(:groups AS uuid[])))
+                        OR (b.subject_kind='device' AND b.subject_id=ANY(CAST(:devices AS uuid[])))
+                    )
+                ) FROM tenants t WHERE t.id=:tenant_id AND t.is_active
+            """), body.model_dump(exclude={"request_id"}))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Ban status unavailable") from None
+    if type(banned) is not bool:
+        raise HTTPException(503, "Ban status unavailable")
+    return result(tenant_id=str(body.tenant_id), request_id=str(body.request_id), banned=banned)
