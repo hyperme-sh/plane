@@ -134,6 +134,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_contact_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_forum_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_initialize_squad_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_media_journal_access_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_media_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_financial_upgrade_preserves_legacy_lease_and_tenant_scope
 

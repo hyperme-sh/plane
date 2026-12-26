@@ -1,4 +1,5 @@
 """Validation contracts independent of PostgreSQL."""
+from hashlib import sha256
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -6,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from hypermesh_service import acl_journals as acl
-from hypermesh_service.acl_journal_store import decode, parse
+from hypermesh_service.acl_journal_store import decode, encoded, parse
 from hypermesh_service.acl_media import Grant, group_binding
 
 
@@ -33,15 +34,25 @@ def test_canonical_documents_and_size_bounds():
         parse(b'{"scope":"one","scope":"another"}')
 
 
-def test_wrong_resource_and_malformed_grants_refused():
+def test_nil_grant_refused():
     with pytest.raises(ValidationError):
         Grant(id="00000000-0000-0000-0000-000000000000", digest="a"*64)
-    body = SimpleNamespace(tenant="tenant", source="source", predicate="same-group", setId="set_b", evaluatedAt=1)
-    grant = {"id": "grant", "digest": "1"*64}
-    doc = {"policyUntil": 10, "policy": {}, "allocation": {"allocation": "grant",
-           "claims": dict(tenant="tenant", source="source", predicate="same-group", set="set_a")}}
-    with pytest.raises(HTTPException):
-        group_binding(body, doc, grant)
+
+
+@pytest.mark.parametrize("change", [
+    {"tenant": "other"}, {"source": "other"}, {"predicate": "named-circle"},
+    {"setId": "set_b"}, {"evaluatedAt": 10},
+])
+def test_group_grant_requires_matching_scope_and_fresh_policy(change):
+    scope = dict(tenant="tenant", source="source", predicate="same-group", setId="set_a", evaluatedAt=1)
+    bound = dict(allocation="grant", claims=dict(tenant="tenant", source="source",
+                                               predicate="same-group", set="set_a"))
+    grant = {"id": "grant", "digest": sha256(encoded(bound)).hexdigest()}
+    doc = {"policyUntil": 10, "policy": {}, "allocation": bound}
+    group_binding(SimpleNamespace(**scope), doc, grant)
+    with pytest.raises(HTTPException) as rejected:
+        group_binding(SimpleNamespace(**(scope | change)), doc, grant)
+    assert rejected.value.status_code == 409
 
 
 def test_initial_owner_chain_binds_owner_object_time_and_floor():
