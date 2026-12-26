@@ -33,3 +33,13 @@ with budget, allocation, attribution and outbox privileges returns 204
 with no response body. Invalid credentials return 403. Unavailable
 configuration or persistence returns 503. The check reads no tenant rows
 and creates no budget or event. It covers only the budget operations.
+
+## Shared TEST verification
+
+The VPN-scheduled Spanopticon suites use a fixed copy of
+`scripts/test_vm_integration.py` installed by Infra on the TEST guest.
+Payment checks its authenticated budget writer and the unauthenticated denial.
+Plane checks pricing transparency, the web application and catalog, and the
+Conductor reservation and receipt validation paths. The read-only accounting
+sample reports how many existing attempts it examined. An empty sample cannot
+establish that a real lease settled. No new lease or payment is created.
