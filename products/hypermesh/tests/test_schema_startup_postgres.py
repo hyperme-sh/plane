@@ -587,17 +587,26 @@ def test_storage_recovery_postgres(owner_schema, monkeypatch, group):
         commands = [dict(item, command=c*64, location=ref["location"]) for item,c in [(first,"6"), (second,"7")]]
         with ThreadPoolExecutor(2) as workers:
             states = list(workers.map(lambda body: post("retire", body), commands))
-        assert sorted(len(s["references"]) for s in states) == [0, 1]
+        if group:
+            for state in states:
+                assert state["references"] == [dict(kind="wrap", digest=ref["digest"], length=64)]
+        else:
+            assert sorted(len(s["references"]) for s in states) == [0, 1]
         for command, state in zip(commands, states, strict=True):
             assert post("retire", command)["references"] == state["references"]
             post("retire", dict(command, command="8"*64), 409)
             finished = post("finish", command)
             assert finished["phase"] == 2 and finished["references"] == []
             assert post("finish", command) == finished
+            post("reference", dict(first, object=command["object"]) | ref, 409)
         third = dict(first, object=scope(group)["object"])
         post("allocate", allocate(third))
-        post("reference", third | ref, 409)
-        if not group:
+        if group:
+            # A new set owns a different key even at the same provider.
+            assert post("reference", third | ref)["references"] == states[0]["references"]
+            post("allocate", allocate(first), 409)
+        else:
+            post("reference", third | ref, 409)
             post("reference", dict(third | ref, digest="9"*64, length=api.MAX_BYTES))
             fourth = dict(first, object=scope(group)["object"])
             post("allocate", allocate(fourth))

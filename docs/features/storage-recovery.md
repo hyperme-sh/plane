@@ -24,9 +24,12 @@ must encode the same owner. Use the signed grant values only.
   byte `length`. This binds the provider and charges quota before create-only
   provider writes. Recheck active state after provider access.
 - `retire` takes the location and verified deletion `command`. Phase 1
-  returns only remaining last references for provider tombstoning. Shared
-  references have already been released. Retry with the same command on
-  interruption. Permanent fences prevent reuse of retired provider keys.
+  returns the references Storage must tombstone. Media keys share bytes by
+  tenant, provider, kind and digest. Only the last reference is returned.
+  Group wrap keys include the set ID, so every retiring set returns all its
+  wraps even when a different set has identical bytes. The permanent set
+  phase prevents reuse of those keys. Existing digest-wide retirement
+  markers remain enforced. Retry with the same command on interruption.
 - `finish` takes the same input after all provider tombstones succeed and
   releases remaining charges. Phase 2 is permanent and repeatable.
 
