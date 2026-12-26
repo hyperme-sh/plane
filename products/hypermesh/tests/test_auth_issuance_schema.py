@@ -33,7 +33,7 @@ def test_domain_migrations_install_in_order_and_refuse_drift():
     db.scalar.side_effect = lambda query, params: installed.get(params["name"])
     db.execute.side_effect = lambda query, params: installed.update({params["name"]: params["digest"]})
     _domain_schema(db)
-    assert list(installed) == ["identity_scope", "acl_policy", "payment_ledger", "storage_settings", "consumer_event_inbox", "storage_metadata", "acl_history", "budget_operations", "status_probes", "storage_recovery", "sea_enrollment", "network_authority", "room_webhooks", "social_post_grants", "acl_vault_pointers"]
+    assert list(installed) == ["identity_scope", "acl_policy", "payment_ledger", "storage_settings", "consumer_event_inbox", "storage_metadata", "acl_history", "budget_operations", "status_probes", "storage_recovery", "sea_enrollment", "network_authority", "room_webhooks", "social_post_grants", "acl_vault_pointers", "stream_controller"]
     _domain_schema(db)
     assert db.exec_driver_sql.call_count == len(installed)
     installed["acl_policy"] = "unexpected"

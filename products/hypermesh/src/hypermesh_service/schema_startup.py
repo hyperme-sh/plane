@@ -720,6 +720,7 @@ def _domain_schema(connection):
         ("room_webhooks", base.with_name("0065.sql")),
         ("social_post_grants", base.with_name("0066.sql")),
         ("acl_vault_pointers", base.with_name("0067.sql")),
+        ("stream_controller", base.with_name("0068.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
