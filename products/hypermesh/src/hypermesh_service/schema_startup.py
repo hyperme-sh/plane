@@ -211,6 +211,27 @@ def ensure_schema(engine) -> None:
                 raise ValueError('provision the owner schema before service startup')
 
 
+def ensure_s3rch_test_tenant(engine):
+    """Load the declared TEST fixture before serving, never from a browser request."""
+    name = os.environ.get("PLANE_TEST_S3RCH_TENANT_NAME")
+    if name is None:
+        return
+    tenant = os.environ.get("SEA_ENROLLMENT_TENANT_ID")
+    if (name != "s3r.ch TEST" or tenant != "afee9b29-1706-5590-bbbf-e58df8945ac0"
+            or os.environ.get("HYPERMESH_DEPLOYMENT_TIER", "test") != "test"):
+        raise ValueError("Invalid s3r.ch TEST tenant fixture")
+    with engine.begin() as connection:
+        values = {"tenant": tenant, "name": name}
+        connection.execute(text(
+            "INSERT INTO tenants (id, name, is_active) VALUES (:tenant, :name, true) "
+            "ON CONFLICT DO NOTHING"
+        ), values)
+        if not connection.scalar(text(
+            "SELECT is_active FROM tenants WHERE id = :tenant AND name = :name"
+        ), values):
+            raise ValueError("Missing, conflicting or inactive s3r.ch TEST tenant")
+
+
 def main() -> int:
     from hypermesh_service.accounting import accounting_database_url
     from hypermesh_service.database_budget import pool_options
@@ -221,6 +242,7 @@ def main() -> int:
     engine = create_engine(normalize_sync_url(url), **pool_options(1))
     try:
         ensure_schema(engine)
+        ensure_s3rch_test_tenant(engine)
     finally:
         engine.dispose()
     if os.environ.get("ACCOUNTING_BACKEND", "internal") == "internal":

@@ -550,3 +550,16 @@ def test_shape_schema_uses_the_isolated_plane_owner(monkeypatch):
     connection.markers["certification_shape_owner_schema"] = "unexpected"
     with pytest.raises(ValueError, match="migration identity differs"):
         schema_startup._certification_shape_schema(connection)
+
+
+def test_sea_fixture_requires_explicit_test_configuration(monkeypatch):
+    monkeypatch.delenv("PLANE_TEST_S3RCH_TENANT_NAME", raising=False)
+    schema_startup.ensure_s3rch_test_tenant(None)
+    monkeypatch.setenv("PLANE_TEST_S3RCH_TENANT_NAME", "s3r.ch TEST")
+    monkeypatch.setenv("SEA_ENROLLMENT_TENANT_ID", "other")
+    with pytest.raises(ValueError, match="Invalid"):
+        schema_startup.ensure_s3rch_test_tenant(None)
+    monkeypatch.setenv("SEA_ENROLLMENT_TENANT_ID", "afee9b29-1706-5590-bbbf-e58df8945ac0")
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    with pytest.raises(ValueError, match="Invalid"):
+        schema_startup.ensure_s3rch_test_tenant(None)

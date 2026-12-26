@@ -13,3 +13,9 @@ supersedes the previous challenge. Complete accepts the nonce and verified
 public principal exactly once within two minutes. It never changes an
 existing principal. Conflict returns 409. No private key, raw subject,
 browser session, recovery secret or third-party token is stored.
+
+On the TEST VM, Infra supplies `PLANE_TEST_S3RCH_TENANT_NAME` alongside the
+enrollment tenant ID. Plane inserts the declared active s3r.ch TEST tenant
+after schema startup, before Auth can request a challenge. Repeated starts
+preserve the row. A name conflict or inactive tenant stops startup. Without
+the fixture setting, Plane skips this step. Requests cannot create tenants.
