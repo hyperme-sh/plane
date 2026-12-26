@@ -110,3 +110,29 @@ the unchanged initial state returns the same checkpoint. A different document,
 advanced scope, expired policy, stale authority or concurrent write conflicts
 with HTTP 409. Verify the current state before retrying. Malformed records
 return 422. Subsequent changes use the existing fenced commit.
+
+## Fresh vault publication
+
+[Plane #77](https://github.com/hyperme-sh/plane/issues/77) and
+[ACL #337](https://github.com/hyperme-sh/acl-service/issues/337) serve
+[Spanopticon #245](https://github.com/hyperme-sh/spanopticon/issues/245).
+Use only for fresh vaults. There is no lookup of old Storage records.
+
+POST to `vault/read` or `vault/commit` under the private ACL prefix with
+the journal bearer, tenant, source, evaluatedAt, authorityDigest, principal
+(SEA owner), vaultId and objectId. Use null for the head objectId, otherwise
+the SHA-256 of the ciphertext. IDs, digests and revisions use 64 lowercase
+hex digits. Both responses echo the read selector and return version 1,
+revision and digest, without accounts. Both values are null for absence.
+
+ACL checks the signed operation and uploads immutable ciphertext to private
+Storage before publication. A commit adds digest, expectedRevision and
+expiresAt (exclusive Unix second within 60 seconds of evaluatedAt).
+Plane checks the enrolled principal and authority digest under the same lock
+as rotations and revocations. Head creation requires a null expectedRevision.
+Replacement requires the current revision and always assigns a fresh opaque
+revision. Object creation requires a null expectedRevision and matching
+digest and objectId. Repeating it returns the same pointer. On conflict (409)
+read again under fresh authority. Only published pointers authorize candidate
+lookup. ACL verifies the selected ciphertext against the returned digest.
+Rejected uploads can leave unreferenced data in Storage.
