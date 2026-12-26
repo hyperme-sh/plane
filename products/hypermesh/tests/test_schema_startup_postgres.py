@@ -1402,6 +1402,9 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         assert post(headers={"Authorization": "Bearer invalid"}).status_code == 403
         assert post(headers={"X-Tenant-ID": str(uuid.uuid4())}).status_code == 403
         assert post(headers={"Idempotency-Key": str(uuid.uuid4())}).status_code == 403
+        payload["tenant_id"] = str(uuid.uuid4())
+        assert post().status_code == 400
+        payload["tenant_id"] = tenant
         payload["user_id"] = str(uuid.uuid4())
         assert post().status_code == 400
         payload["user_id"] = subject

@@ -8,7 +8,6 @@ from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.payloads import AclPolicyUpdatedPayload
 from controlplane_events.payloads.user_created import UserCreatedEvent
 from fastapi import APIRouter, HTTPException, Request
-from jsonschema import ValidationError
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -35,14 +34,18 @@ def facts(body):
                 or "occurred_at" not in body.envelope
                 or body.envelope.get("event_id") not in (None, str(body.event_id))):
             raise ValueError()
-        validate_event_envelope(envelope)
+        try:
+            validate_event_envelope(envelope)
+        except Exception:
+            # The events library raises implementation-specific schema errors.
+            raise ValueError("Invalid user event contract") from None
         user = UserCreatedEvent.model_validate(envelope.payload)
         if (user.tenant_id != str(tenant) or not user.user_id.int or
                 body.event_id != uuid5(NAMESPACE_URL, f"user-service:{tenant}:user.created.v1:{user.user_id}")):
             raise ValueError()
         encoded = json.dumps(body.envelope, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return tenant, str(user.user_id), sha256(encoded.encode()).hexdigest()
-    except (ValueError, ValidationError, TypeError):
+    except (ValueError, TypeError):
         raise HTTPException(400, "Invalid directory fact") from None
 
 
