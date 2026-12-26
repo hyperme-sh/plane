@@ -955,3 +955,68 @@ def test_sea_test_fixture_survives_restart_without_reactivating(owner_schema, mo
         db.execute(text("UPDATE tenants SET is_active=false WHERE id=:id"), {"id": tenant})
     with pytest.raises(ValueError, match="inactive"):
         schema_startup.ensure_s3rch_test_tenant(engine)
+
+
+def test_operator_bans_require_live_authority_and_atomic_audit(owner_schema):
+    from sqlalchemy.exc import IntegrityError
+    from hypermesh_service.operator_bans import create_ban, lift_ban
+
+    engine, _ = owner_schema
+    tenant, other, platform, member, target = [uuid.uuid4() for _ in range(5)]
+    role = "operator_" + uuid.uuid4().hex
+    with engine.begin() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+        for name in ("0053.sql", "0064.sql"):
+            db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations" / name).read_text())
+        db.execute(text("INSERT INTO tenants(id,name,is_active) VALUES (:id,:name,true)"),
+                   [{"id": tenant, "name": "first"}, {"id": other, "name": "second"}])
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+            VALUES (:id,:tenant,'admin','A','B',:email,'unknown',true)
+        """), [{"id": platform, "tenant": None, "email": "admin@example.org"},
+               {"id": member, "tenant": tenant, "email": "member@example.org"}])
+        db.exec_driver_sql("INSERT INTO authority_networks VALUES ('one',true),('two',true)")
+        db.execute(text("INSERT INTO authority_tenants VALUES (:id,:network)"),
+                   [{"id": tenant, "network": "one"}, {"id": other, "network": "two"}])
+        db.execute(text("INSERT INTO authority_network_admins VALUES ('one',:id,true)"), {"id": platform})
+        db.exec_driver_sql(f'CREATE ROLE "{role}" NOLOGIN NOBYPASSRLS')
+        db.exec_driver_sql(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')
+        db.exec_driver_sql(f'GRANT SELECT, UPDATE ON tenants, users, authority_tenants, '
+                           f'authority_networks, authority_network_admins TO "{role}"')
+        db.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON operator_bans TO "{role}"')
+        db.exec_driver_sql(f'GRANT INSERT ON operator_audit TO "{role}"')
+    runtime = create_engine(engine.url.update_query_dict({"options": f"-csearch_path={schema} -crole={role}"}))
+    try:
+        def ban(scope=tenant):
+            return create_ban(runtime, scope, "admin", "reason", "device", target)
+
+        with pytest.raises(PermissionError):
+            ban(other)
+        row = ban()
+        with pytest.raises(IntegrityError):
+            ban()
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        with pytest.raises(PermissionError):
+            lift_ban(runtime, tenant, "admin", "retry", row["id"])
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=true")
+            db.exec_driver_sql("ALTER TABLE operator_audit ADD CHECK (reason <> 'reject')")
+        with pytest.raises(IntegrityError):
+            lift_ban(runtime, tenant, "admin", "reject", row["id"])
+        assert lift_ban(runtime, tenant, "admin", "ok", row["id"])["lifted_by"] == "admin"
+        with pytest.raises(LookupError):
+            lift_ban(runtime, tenant, "admin", "again", row["id"])
+        with engine.begin() as db:
+            assert sorted(db.scalars(text("SELECT action FROM operator_audit"))) == ["ban", "lift_ban"]
+        for identity in (platform, member):
+            create_ban(runtime, tenant, "admin", "blocked", "user", identity)
+            with pytest.raises(PermissionError):
+                ban()
+            with engine.begin() as db:
+                db.exec_driver_sql("UPDATE operator_bans SET lifted_at=now() WHERE lifted_at IS NULL")
+    finally:
+        runtime.dispose()
+        with engine.begin() as db:
+            db.exec_driver_sql(f'DROP OWNED BY "{role}"')
+            db.exec_driver_sql(f'DROP ROLE "{role}"')
