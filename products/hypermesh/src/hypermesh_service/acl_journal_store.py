@@ -3,6 +3,7 @@ from base64 import b64decode, b64encode
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import re
 import secrets
 from typing import Annotated
 
@@ -160,15 +161,83 @@ class Journal:
         return Document(revision, nonce, raw, digest)
 
 
+def squad_partition(body):
+    match = re.fullmatch(r"squad_([a-f0-9]{64})_[a-f0-9]{32}", body.scope)
+    require(match and body.readerDigest is not None)
+    return source.partition(body.source, match[1])
+
+
+def participant(db, root, domain, principal):
+    peer = dict(domain, source=source.principal_source(root, principal))
+    expected = source.locked_checkpoint(db, peer, started=True)
+    history = source.snapshot(db, peer)
+    require(set(history) == {principal} and source.authority_digest(history) == expected)
+    return history[principal]
+
+
+def wire_account(principal, history):
+    genesis, entries, floor = history
+    return dict(principal=principal, genesis=b64encode(genesis).decode(), headFloor=floor,
+                entries=[b64encode(entry).decode() for entry in entries])
+
+
+def squad_accounts(db, request, stored, domain, accounts, owner):
+    """Read only checkpointed signers of this journal and the authenticated caller."""
+    require(len(accounts) == 1)
+    creator = next(iter(accounts))
+    require(source.principal_source(request.source, creator) == domain["source"])
+    signers = {creator, request.reader}
+    if owner is not None:
+        require(owner == creator == request.reader)
+        require(request.ownership.object.endswith("_" + request.scope[-32:]))
+    else:
+        journal = Journal(db, stored, STATEMENT, {"scope": stored.scope},
+                          [stored.tenant, stored.scope], 4 * MIB)
+        require(journal.held.raw is not None)
+        doc = parse(journal.held.raw)
+        for row in doc["rows"] + doc.get("delegationRows", []):
+            record = row["record"]
+            signer = record.get("owner") or record.get("principal")
+            require(isinstance(signer, str))
+            signers.add(signer)
+    # Retain the native verifier's per-graph work bound, independent of tenant size.
+    require(len(signers) <= 64 and not getattr(request, "heads", None))
+    for signer in sorted(signers - {creator}):
+        accounts[signer] = participant(db, request.source, domain, signer)
+    # A proposed contributor is not yet part of the fenced journal. Bind the
+    # target separately so adding a grant does not invalidate its input fence.
+    grant = {}
+    target = request.grantTarget
+    if target is not None:
+        require(owner is None and request.reader == creator and target != creator)
+        history = accounts.get(target) or participant(db, request.source, domain, target)
+        proof = source.authority_digest({target: history}).hex()
+        if isinstance(request, Commit):
+            require(request.grantDigest == proof)
+        else:
+            grant = dict(grantAccount=wire_account(target, history), grantDigest=proof)
+    db.execute(text("SELECT set_config('app.acl_source_id',:source,true)"), domain)
+    actor = request.reader
+    require(source.authority_digest({actor: accounts[actor]}).hex() == request.readerDigest)
+    return dict(sorted(accounts.items())), grant
+
+
 def transaction(request, body, operate, *, include_accounts=True, required_owner=None):
     engine = source.authorize(request, body, JOURNAL_ACCESS_ENV)
     source.current(body)
-    domain = {"tenant": body.tenant, "source": body.source}
+    public = {"tenant": body.tenant, "source": body.source}
+    scoped = getattr(body, "reader", None) is not None
+    domain = dict(public, source=squad_partition(body)) if scoped else public
+    stored = body.model_copy(update={"source": domain["source"]}) if scoped else body
     try:
         with engine.begin() as db:
             digest = source.locked_checkpoint(db, domain)
             accounts = source.snapshot(db, domain)
             require(source.authority_digest(accounts) == digest)
+            grant = {}
+            if scoped:
+                accounts, grant = squad_accounts(db, body, stored, domain, accounts, required_owner)
+                digest = source.authority_digest(accounts)
             if isinstance(body, AuthorityBound):
                 require(body.authorityDigest == digest.hex())
             if isinstance(body, JournalWrite):
@@ -181,14 +250,10 @@ def transaction(request, body, operate, *, include_accounts=True, required_owner
                     digest = source.observe_heads(db, domain, accounts, body, digest)
             if required_owner is not None:
                 require(required_owner in accounts)
-            payload = operate(db, body)
+            payload = operate(db, stored) | grant
             if include_accounts and not isinstance(body, JournalWrite):
-                payload["accounts"] = [
-                    dict(principal=p, genesis=b64encode(genesis).decode(), headFloor=floor,
-                         entries=[b64encode(entry).decode() for entry in entries])
-                    for p, (genesis, entries, floor) in accounts.items()
-                ]
-            response = result(**domain, version=1, evaluatedAt=body.evaluatedAt,
+                payload["accounts"] = [wire_account(p, history) for p, history in accounts.items()]
+            response = result(**public, version=1, evaluatedAt=body.evaluatedAt,
                               authorityDigest=digest.hex(), **payload)
             source.current(body)
     except SQLAlchemyError as exc:

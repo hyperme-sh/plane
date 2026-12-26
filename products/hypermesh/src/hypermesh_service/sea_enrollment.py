@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from hypermesh_service.enrollment_history import Attested, enroll
 from hypermesh_service.credential_guard import check_strength, guard_credential
 
 
@@ -31,6 +32,7 @@ class Account(BaseModel):
 
 
 class Proof(Account):
+    history: Attested | None = None
     challenge: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
     principal: str = Field(pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")
 
@@ -44,7 +46,10 @@ def execute(request, body, query, **params):
         raise HTTPException(503, "Enrollment unavailable")
     with engine.begin() as db:
         db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), {"tenant": tenant})
-        return db.execute(text(query), dict(tenant=body.tenant, account=body.account, **params)).one_or_none()
+        row = db.execute(text(query), dict(tenant=body.tenant, account=body.account, **params)).one_or_none()
+        if row is not None and isinstance(body, Proof) and body.history is not None:
+            enroll(db, body)
+        return row
 
 
 @router.post("/challenge")

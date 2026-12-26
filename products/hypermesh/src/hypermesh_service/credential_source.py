@@ -4,7 +4,7 @@ from hashlib import sha256
 import os
 from time import time
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,7 +32,11 @@ class Evaluation(BaseModel):
     evaluatedAt: int = Field(ge=0, le=MAX_HEAD)
 
 
-class Observation(Evaluation):
+class Lookup(Evaluation):
+    account: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+
+class Observation(Lookup):
     authorityDigest: str = Field(pattern="^[a-f0-9]{64}$")
     heads: dict[Principal, Head] = Field(min_length=1, max_length=64)
 
@@ -76,8 +80,21 @@ def current(body):
         raise HTTPException(409, CONFLICT)
 
 
-def locked_checkpoint(db, scope):
+def partition(root, principal_hash):
+    return str(uuid5(UUID(root), "sea-history-v1:" + principal_hash))
+
+
+def principal_source(root, principal):
+    return partition(root, sha256(principal.encode()).hexdigest())
+
+
+def start_snapshot(db):
     db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+
+
+def locked_checkpoint(db, scope, *, started=False):
+    if not started:
+        start_snapshot(db)
     db.execute(text("""
         SELECT set_config('statement_timeout','1000ms',true),
                set_config('lock_timeout','500ms',true),
@@ -212,8 +229,21 @@ def evaluate(request, body):
     payload = dict(scope, version=1, evaluatedAt=body.evaluatedAt)
     try:
         with engine.begin() as db:
-            digest = locked_checkpoint(db, scope)
+            start_snapshot(db)
+            principal = None
+            if body.account is not None:
+                db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), scope)
+                principal = db.scalar(text("""
+                    SELECT principal FROM auth_sea_enrollment
+                    WHERE tenant_id=:tenant AND account=:account
+                """), dict(scope, account=body.account))
+                if not principal:
+                    raise HTTPException(409, CONFLICT)
+                scope["source"] = principal_source(body.source, principal)
+            digest = locked_checkpoint(db, scope, started=True)
             accounts = snapshot(db, scope)
+            if principal and set(accounts) != {principal}:
+                raise HTTPException(409, CONFLICT)
             if authority_digest(accounts) != digest:
                 raise HTTPException(409, CONFLICT)
             if isinstance(body, Observation):
@@ -235,7 +265,7 @@ def evaluate(request, body):
 
 
 @router.post("/read", response_model=Domain)
-def read(request: Request, body: Evaluation):
+def read(request: Request, body: Lookup):
     return evaluate(request, body)
 
 

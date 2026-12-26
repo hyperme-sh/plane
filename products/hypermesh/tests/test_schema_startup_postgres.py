@@ -1354,3 +1354,16 @@ def test_revocation_before_pointer_lock_rejects_inflight_upload(journals, creden
         assert response.result().status_code == 409
     after = client.post("vault/read", json=selector | dict(authorityDigest=digest.hex()))
     assert after.json()["digest"] is None
+
+
+@pytest.fixture
+def sea_journals(journals):
+    """Expose the enrollment and journal APIs together for isolated CI."""
+    from hypermesh_service import sea_enrollment
+
+    client, _, engine = journals
+    client.app.include_router(sea_enrollment.router)
+    root = Path(__file__).resolve().parents[1]
+    with engine.begin() as db:
+        db.exec_driver_sql((root / "src/hypermesh_service/migrations/0063.sql").read_text())
+    return journals
