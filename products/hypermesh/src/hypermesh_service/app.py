@@ -622,6 +622,8 @@ def create_app(
     app.include_router(grant_router, prefix="/api/v1")
     from hypermesh_service.interfaces.api.quota_grant_routes import router as quota_grant_router
     app.include_router(quota_grant_router, prefix="/api/v1")
+    from hypermesh_service.api_keys import router as api_keys_router
+    app.include_router(api_keys_router, prefix="/api/v1")
     from hypermesh_service.safety_flags import router as safety_flags_router
 
     app.include_router(safety_flags_router, prefix="/api/v1")

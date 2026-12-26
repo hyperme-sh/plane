@@ -1,0 +1,30 @@
+# Organization API keys
+
+Plane migration 0071 adds organization, network, authority generation, expiry and
+issuance bindings to api_keys. Unbound legacy rows cannot be used as scoped keys.
+See the [design paper](https://github.com/hyperme-sh/docs/blob/main/design/v0-plus-design-paper.md)
+and [startup consumer spec](https://github.com/hyperme-sh/spanopticon/blob/main/docs/startup-consumer-nightly.md).
+
+Send an organization tenant-session bearer and matching X-Tenant-ID. User's
+current key-authority decision gates read, mint, manage and use. Smoke sessions,
+network/deployment issuance and unbound identities cannot use these routes.
+Set API_KEYS_USER_AUTHORITY_URL to the User HTTPS origin, optionally
+API_KEYS_USER_AUTHORITY_CA_FILE, and API_KEYS_AUTHORITY_TOKEN_FILE to a private
+file containing the 64 hexadecimal characters of the dedicated User credential.
+
+* POST /api/v1/api-keys accepts name, purpose (default renter), scopes (default
+  empty) and optional future expires_at. 201 includes api_key and secret_plaintext
+  once. Send a stable UUID Idempotency-Key to prevent duplicate active issuance.
+  A conflict returns 409 without returning the secret. Compare metadata and
+  validate the key from the dedicated vault slot before reusing an existing key.
+  Stop if either binding differs or the secret is unavailable.
+* GET /api/v1/api-keys lists metadata for this owner, or this organization for
+  administrators. PATCH /api/v1/api-keys/{id} renames via name. DELETE revokes
+  and unpublishes the fingerprint. Both operations require current authority.
+* Gateway and Edge send X-Internal-Token from API_KEYS_INTERNAL_TOKEN to
+  POST /api/v1/internal/validate with tenant_id and api_key. A valid response
+  carries key_id, purpose, scopes, tenant_id, scope_kind and organization_id.
+  POST /api/v1/internal/touch accepts key_id with X-Tenant-ID and returns 204.
+  Both check current owner authority and stamp only active keys. Gateway filters
+  tickets using organization_id. No model name is accepted as a substitute for
+  the organization grant.
