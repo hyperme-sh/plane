@@ -1300,7 +1300,7 @@ Plane and the caller that needs it. Each name below is prefixed with
 | Caller | Operation names |
 | --- | --- |
 | Auth | AUTH_ISSUANCE |
-| User | USER_STATUS, USER_RESET |
+| User | USER_STATUS, USER_RESET, USER_BANS |
 | ACL | ACL_CHECKPOINT, ACL_KEYRING, ACL_CREDENTIAL, ACL_JOURNAL |
 | Storage recovery | STORAGE_MEDIA |
 | Storage runtime | STORAGE_READ, STORAGE_ADMIN, STORAGE_WIRE |

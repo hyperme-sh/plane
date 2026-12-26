@@ -157,3 +157,41 @@ def test_webhook_scope_and_paging(peer, monkeypatch):
     db.scalars.return_value.all.return_value = [tenants[-1]]
     assert client.get(path, params={"after": str(tenants[63])}).json()["next_after"] is None
     assert db.scalars.call_args.args[1] == {"after": tenants[63]}
+
+
+@pytest.mark.parametrize("banned", [False, True])
+def test_active_ban_scopes_facts(peer, monkeypatch, banned):
+    client, tx = peer
+    monkeypatch.setenv(data.BANS, data.BANS)
+    tenant = uuid4()
+    query = dict(tenant_id=str(tenant), request_id=str(uuid4()), users=[str(uuid4())], devices=[], groups=[])
+    headers = {"Authorization": "Bearer " + data.BANS, "X-Tenant-ID": str(tenant)}
+    db = tx.__enter__.return_value
+    db.scalar.return_value = banned
+    response = client.post("user/active-ban", json=query, headers=headers)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == dict(tenant_id=str(tenant), request_id=query["request_id"], banned=banned)
+    assert db.execute.call_args.args[1] == {"tenant": str(tenant)}
+    assert db.scalar.call_args.args[1] == data.BanQuery(**query).model_dump(exclude={"request_id"})
+
+
+def test_active_ban_refuses_unbound_or_unavailable(peer, monkeypatch):
+    client, tx = peer
+    monkeypatch.setenv(data.BANS, data.BANS)
+    query = dict(tenant_id=str(uuid4()), request_id=str(uuid4()), users=[], devices=[], groups=[])
+    client.headers["Authorization"] = "Bearer " + data.STATUS
+    path = "user/active-ban"
+    assert client.post(path, json=query).status_code == 403
+    client.headers["Authorization"] = "Bearer " + data.BANS
+    client.headers["X-Tenant-ID"] = str(uuid4())
+    assert client.post(path, json=query).status_code == 403
+    client.headers["X-Tenant-ID"] = query["tenant_id"]
+    assert client.post(path, json=dict(query, groups=[str(uuid4())]*17)).status_code == 422
+    assert client.post(path, json=dict(query, reason="extra")).status_code == 422
+    tx.__enter__.assert_not_called()
+    db = tx.__enter__.return_value
+    db.scalar.side_effect = [None, 0, SQLAlchemyError("private")]
+    for _ in range(3):
+        response = client.post(path, json=query)
+        assert response.status_code == 503
+        assert "private" not in response.text
