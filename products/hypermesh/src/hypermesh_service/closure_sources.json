@@ -147,6 +147,7 @@
     "room_subscriptions": "other_owner_or_payload",
     "safety_flag_retry_markers": "fleet_or_policy",
     "service_outbox": "other_owner_or_payload",
+    "social_post_grants": "other_owner_or_payload",
     "sociacl_checkpoint_requests": "other_owner_or_payload",
     "sociacl_keyring_state": "other_owner_or_payload",
     "sociacl_recovery_sessions": "other_owner_or_payload",
