@@ -69,6 +69,12 @@ and lowercase hex `digest`). Media responses also report `active`, which
 tracks the capacity index until cleanup completes. ACL must check deletion
 and current policy in the document before permitting any access.
 
+The journal credential and fixed tenant and source apply to all five operations,
+including catalog reads and commits that only confirm a decision. A credential
+for source verification cannot read or confirm a media decision. When a
+withdrawal changes the catalog between read and confirmation, discard the
+entire decision and evaluate again with fresh snapshots before releasing a wrap.
+
 Use identical authority and catalog digests across **all** reads used for a
 decision, including consent, withdrawal and wrap queries that span resources.
 Send `expectedCatalog` and `expectedAllocation` from the read on every

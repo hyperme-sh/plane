@@ -833,6 +833,27 @@ def test_forum_journal_postgres(journals):
     assert client.post("statements/commit", json=fork).status_code == 409
 
 
+def test_media_journal_access_postgres(journals):
+    client, domain, _ = journals
+    operations = {"media/catalog": domain}
+    for kind, selector in [
+        ("media", dict(domain, object="media_a")),
+        ("groups", dict(domain, predicate="same-group", setId="set_a")),
+    ]:
+        snapshot = client.post(f"{kind}/read", json=selector)
+        assert snapshot.status_code == 200
+        operations[f"{kind}/read"] = selector
+        operations[f"{kind}/commit"] = journal_commit(selector, snapshot.json())
+
+    for route, body in operations.items():
+        for key in ("tenant", "source"):
+            denied = client.post(route, json=body | {key: str(uuid.uuid4())})
+            assert denied.status_code == 403, (route, key)
+        denied = client.post(route, json=body, headers={"Authorization": "Bearer verifier"})
+        assert denied.status_code == 403, route
+        assert client.post(route, json=body | {"evaluatedAt": 100}).status_code == 409, route
+
+
 def test_media_journal_postgres(journals):
     from hypermesh_service.acl_journal_store import encoded
 
