@@ -1144,6 +1144,60 @@ def test_initialize_squad_postgres(journals, credential_domain):
     assert [r["record"] for r in doc["rows"]] == [body["rotation"], winner["ownership"]]
 
 
+def test_stream_reservations_postgres(owner_schema, monkeypatch):
+    from current_schema import migration_sql
+    from test_stream_reservations import ROOT, client_for
+
+    engine, _ = owner_schema
+    tenant = str(uuid.uuid4())
+    policy = dict(tenant_id=tenant, generation=str(uuid.uuid4()))
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql(migration_sql("0058.sql"))
+        db.execute(text("INSERT INTO stream_policies VALUES (:tenant_id,32000000000,:generation,true)"), policy)
+        now = db.scalar(text("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint"))
+    with client_for(monkeypatch, tenant, engine) as client:
+        def post(operation, body, status=200):
+            response = client.post(ROOT + operation, json=body)
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                assert "token_hash" not in response.text
+            return response.json()
+
+        publish = dict(policy, action="publish", room="alpha", principal="host", source_ip="192.0.2.1",
+                       token_hash="a"*64, reservation_id=str(uuid.uuid4()), expires_at=now+120)
+        read = dict(publish, action="read", token_hash="b"*64, principal="reader",
+                    reservation_id=str(uuid.uuid4()), expires_at=now+300)
+        post("reserve", read, 409)
+        row = post("reserve", publish)
+        assert row["reserved_bytes"] == (row["expires_at"] - row["issued_at"]) * 391000
+        lookup = dict(policy, path=row["path"], token_hash=publish["token_hash"])
+        assert post("lookup", lookup) == row
+        consume = dict(lookup, reservation_id=row["reservation_id"], media_session=str(uuid.uuid4()))
+        assert post("consume", consume)["phase"] == 1
+        post("consume", consume, 409)
+        post("lookup", lookup, 409)
+        close = dict(tenant_id=tenant, reservation_id=row["reservation_id"], pending_only=True)
+        post("close", close)
+        reader = post("reserve", read)
+        assert reader["expires_at"] == row["expires_at"] and reader["path"] == row["path"]
+        post("close", dict(close, pending_only=False))
+        post("consume", dict(consume, reservation_id=read["reservation_id"], token_hash=read["token_hash"],
+                             media_session=str(uuid.uuid4())), 409)
+        new_policy = dict(policy, generation=str(uuid.uuid4()))
+        with engine.begin() as db:
+            db.execute(text("UPDATE stream_policies SET generation=:generation"), new_policy)
+        post("outstanding", policy, 403)
+        assert post("outstanding", new_policy)["sessions"] == [reader]
+        post("close", dict(close, reservation_id=reader["reservation_id"]))
+        assert post("outstanding", new_policy)["sessions"] == []
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT sum(reserved_bytes) FROM stream_sessions")) == (
+                reader["reserved_bytes"] + row["reserved_bytes"])
+
+
 def test_room_inbox_postgres(owner_schema, monkeypatch):
     from current_schema import migration_sql
     from types import SimpleNamespace

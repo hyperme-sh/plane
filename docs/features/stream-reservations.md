@@ -1,0 +1,36 @@
+# Storage relay reservations
+
+For [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md),
+Plane owns the stream policy and session ledger installed by migration 0058.
+Storage authenticates the caller, checks current room authority before reservation
+and admission and on every watchdog tick, and controls the native relay.
+The ledger never grants room membership. No bearer for a media session crosses
+this boundary. Storage sends only its lowercase SHA-256 digest.
+
+Private HTTPS POST operations under `/api/v1/hypermesh/internal/storage/streams`
+require a dedicated `PLANE_STORAGE_STREAM_TOKEN` bearer. One canonical
+`X-Tenant-ID` must match the body UUID `tenant_id` and the configured
+`PLANE_STORAGE_STREAM_TENANT_ID`. Keep both settings absent until a scoped
+relay and policy are provisioned. No public listener is enabled here.
+
+All operations except close require the enabled policy's `generation` UUID.
+They lock the tenant, check the daily limit of 32 billion bytes and commit
+before responding. Each successful response has Cache-Control no-store.
+
+- `/reserve` accepts `reservation_id`, `room`, `principal`, `source_ip`,
+  `action` (publish or read), `token_hash` and `expires_at` in Unix seconds.
+  Plane sets the start time, charges 391000 bytes per second and caps the end
+  at one hour, UTC midnight and the active publisher's deadline for readers.
+- `/lookup` accepts the exact `path` and `token_hash` of a pending reservation.
+- `/consume` adds `reservation_id` and `media_session` to lookup. It rechecks
+  the publisher for readers and admits a session once within ten seconds.
+- `/outstanding` returns `tenant_id` and up to 22 open rows in `sessions`,
+  including stale generations so the controller can shut them down.
+- `/close` accepts `tenant_id`, `reservation_id` and boolean `pending_only`.
+  It echoes the request even for an already closed or absent reservation.
+  Cleanup remains available after policy changes and never refunds usage.
+
+Reserve, lookup and consume return a session row with the reservation fields
+except the digest, plus generation, tenant, path, issued_at, reserved_bytes,
+phase (0 pending, 1 active) and nullable media_session. Reject any failure,
+timeout or mismatched response. Never retry an uncertain admission as a grant.
