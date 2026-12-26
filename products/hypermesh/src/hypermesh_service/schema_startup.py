@@ -721,6 +721,7 @@ def _domain_schema(connection):
         ("social_post_grants", base.with_name("0066.sql")),
         ("acl_vault_pointers", base.with_name("0067.sql")),
         ("stream_controller", base.with_name("0068.sql")),
+        ("marketplace_listings", base.with_name("0069.sql")),
         ("api_key_scope", base.with_name("0070.sql")),
     ):
         ddl = path.read_text()

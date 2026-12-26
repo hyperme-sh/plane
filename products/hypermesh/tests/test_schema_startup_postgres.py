@@ -1367,3 +1367,30 @@ def sea_journals(journals):
     with engine.begin() as db:
         db.exec_driver_sql((root / "src/hypermesh_service/migrations/0063.sql").read_text())
     return journals
+
+
+def test_marketplace_replay_and_scope(owner_schema):
+    from controlplane_events.outbox import OUTBOX_DDL
+    from current_schema import migration_sql
+    from hypermesh_service import marketplace
+
+    engine, _ = owner_schema
+    tenant = uuid.uuid4()
+    with engine.begin() as db:
+        db.exec_driver_sql(COMMON_DDL)
+        db.exec_driver_sql(OUTBOX_DDL)
+        db.exec_driver_sql(migration_sql("0069.sql"))
+    command = marketplace.CreateListing(
+        operation_id=uuid.uuid4(), seller_id=uuid.uuid4(),
+        listing={"title": "item", "listing_type": "config", "price_type": "free"},
+    )
+    first = marketplace.create(tenant, command, engine)
+    assert marketplace.create(tenant, command, engine) == first
+    with marketplace.transaction(engine, tenant) as db:
+        assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 1
+        assert db.scalar(text("SELECT count(*) FROM plane_marketplace_listings")) == 1
+    with marketplace.transaction(engine, uuid.uuid4()) as db:
+        assert db.scalar(text("SELECT relforcerowsecurity AND relrowsecurity FROM pg_class "
+                              "WHERE oid='plane_marketplace_listings'::regclass"))
+        if not db.scalar(text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user")):
+            assert db.scalar(text("SELECT count(*) FROM plane_marketplace_listings")) == 0

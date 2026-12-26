@@ -143,6 +143,7 @@
     "payment_outcome_inbox": "other_owner_or_payload",
     "payment_provider_settings": "other_owner_or_payload",
     "payment_settlement_intents": "other_owner_or_payload",
+    "plane_marketplace_listings": "other_owner_or_payload",
     "roles": "other_owner_or_payload",
     "room_inbox": "other_owner_or_payload",
     "room_subscriptions": "other_owner_or_payload",
