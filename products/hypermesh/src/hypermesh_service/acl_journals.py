@@ -12,10 +12,12 @@ from hypermesh_service.acl_journal_store import (
     CONTACT, STATEMENT, Commit, Digest, Journal, JournalWrite, MIB, encoded, parse, relation, require, scope, transaction, where,
 )
 from hypermesh_service.acl_media import router as media_router
+from hypermesh_service.acl_vault import router as vault_router
 from hypermesh_service.credential_source import Evaluation, Head
 
 router = APIRouter(prefix="/hypermesh/internal/acl")
 router.include_router(media_router)
+router.include_router(vault_router)
 
 
 class Contact(Evaluation):

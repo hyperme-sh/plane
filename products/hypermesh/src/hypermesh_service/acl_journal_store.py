@@ -19,8 +19,12 @@ Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 MIB = 1024 * 1024
 
 
-class JournalWrite(source.Evaluation):
+class AuthorityBound(source.Evaluation):
     authorityDigest: Digest
+
+
+class JournalWrite(AuthorityBound):
+    pass
 
 
 class Commit(JournalWrite):
@@ -234,8 +238,9 @@ def transaction(request, body, operate, *, include_accounts=True, required_owner
             if scoped:
                 accounts, grant = squad_accounts(db, body, stored, domain, accounts, required_owner)
                 digest = source.authority_digest(accounts)
-            if isinstance(body, JournalWrite):
+            if isinstance(body, AuthorityBound):
                 require(body.authorityDigest == digest.hex())
+            if isinstance(body, JournalWrite):
                 # Also serialize changes to distinct objects sharing one quota or
                 # catalog. A waiting repeatable-read writer must restart its view.
                 require(db.execute(text("""

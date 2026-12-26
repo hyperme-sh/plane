@@ -65,8 +65,10 @@ jobs:
           products/hypermesh/tests/test_payment_budgets.py
           products/hypermesh/tests/test_credential_source.py
           products/hypermesh/tests/test_acl_journals.py
+          products/hypermesh/tests/test_acl_vault.py
           products/hypermesh/tests/test_room_webhooks.py
           products/hypermesh/tests/test_status_probes.py
+          products/hypermesh/tests/test_social_grants.py
           products/hypermesh/tests/test_auth_issuance_schema.py
           products/hypermesh/tests/test_operator_ban_api.py
           products/hypermesh/tests/test_storage_recovery.py
@@ -125,6 +127,7 @@ jobs:
           products/hypermesh/tests/test_network_health_postgres.py
           products/hypermesh/tests/test_schema_startup_postgres.py::test_storage_recovery_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_network_authority_scopes_and_platform_admins
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_social_grants_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_bans_require_live_authority_and_atomic_audit
           products/hypermesh/tests/test_public_network_health_postgres.py
           products/hypermesh/tests/test_reboot_hold_contract.py
@@ -134,6 +137,8 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_credential_domain_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_room_inbox_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_contact_journal_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_vault_publication_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_revocation_before_pointer_lock_rejects_inflight_upload
           products/hypermesh/tests/test_schema_startup_postgres.py::test_forum_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_initialize_squad_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_media_journal_access_postgres

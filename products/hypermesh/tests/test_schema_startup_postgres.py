@@ -689,6 +689,7 @@ def credential_domain(owner_schema, monkeypatch, request):
     with engine.begin() as db:
         db.exec_driver_sql("CREATE TABLE tenants (id uuid PRIMARY KEY, is_active boolean NOT NULL)")
         db.exec_driver_sql((directory / "0059.sql").read_text())
+        db.exec_driver_sql((directory / "0067.sql").read_text())
         db.execute(text("INSERT INTO tenants VALUES(:tenant,true)"), {"tenant": tenant})
         for domain in (source, str(uuid.uuid4())):
             scope = {"tenant": tenant, "source": domain}
@@ -932,6 +933,49 @@ def test_sea_enrollment_is_tenant_bound_single_use_and_non_replacing(owner_schem
     assert foreign.value.status_code == 403
 
 
+@pytest.mark.parametrize("destination", ["farcaster", "atproto", "nostr"])
+def test_social_grants_postgres(owner_schema, monkeypatch, destination):
+    from current_schema import migration_sql
+    from time import time
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import social_grants as social
+
+    engine, _ = owner_schema
+    tenant = str(uuid.uuid4())
+    monkeypatch.setenv("PLANE_SOCIAL_TENANT_ID", tenant)
+    monkeypatch.setenv(social.SOCIAL, "connector-only")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql(migration_sql("0066.sql"))
+    app = FastAPI()
+    app.include_router(social.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    grant = dict(tenant=tenant, grant=str(uuid.uuid4()), account=str(uuid.uuid4()),
+                 destination=destination, principal="a"*64 + "." + "b"*64)
+    consent = dict(grant, expires=int(time()) + 600)
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/social-grants/") as client:
+        client.headers["Authorization"] = "Bearer connector-only"
+        assert client.post("check", json=grant).json() == {"allowed": False}
+        for expiry in (1, int(time()) + 32*86400):
+            assert client.post("consent", json=dict(grant, expires=expiry)).status_code == 409
+        for _ in range(2):
+            assert client.post("consent", json=consent).json() == {"grant": grant["grant"]}
+        other = "nostr" if destination != "nostr" else "atproto"
+        for change in ({"destination": other}, {"account": str(uuid.uuid4())},
+                       {"principal": "c"*64 + "." + "d"*64}):
+            assert client.post("check", json=grant | change).json() == {"allowed": False}
+            assert client.post("revoke", json=grant | change).status_code == 404
+            assert client.post("consent", json=consent | change).status_code == 409
+        assert client.post("check", json=grant).json() == {"allowed": True}
+        for _ in range(2):
+            assert client.post("revoke", json=grant).status_code == 200
+        assert client.post("consent", json=consent).status_code == 409
+        assert client.post("check", json=grant).json() == {"allowed": False}
+
+
 def test_network_authority_scopes_and_platform_admins(owner_schema):
     from sqlalchemy.exc import IntegrityError
 
@@ -1151,6 +1195,67 @@ def test_room_inbox_postgres(owner_schema, monkeypatch):
         assert client.post("remove", json=remove).status_code == 200
         assert client.post("inbox", json=inbox).status_code == 404
         assert client.post("receive", json=delivery).status_code == 404
+
+
+@pytest.mark.parametrize("credential_domain", [_INITIAL_OWNER], indirect=True)
+def test_vault_publication_postgres(journals, credential_domain):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, domain, _ = journals
+    selector = dict(domain, authorityDigest=credential_domain[-1].hex(), principal=_INITIAL_OWNER,
+                    vaultId="a"*64, objectId=None)
+    write = dict(selector, digest="b"*64, expectedRevision=None, expiresAt=120)
+    route = "vault/commit"
+    for key in ("tenant", "source"):
+        assert client.post(route, json=write | {key: str(uuid.uuid4())}).status_code == 403
+    for change in (dict(authorityDigest="0"*64), dict(principal="B"*64 + "." + "B"*64), dict(expiresAt=101)):
+        assert client.post(route, json=write | change).status_code == 409
+    assert client.post("vault/read", json=selector).json()["revision"] is None
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(lambda body: client.post(route, json=body), (write, write | dict(digest="c"*64))))
+    assert sorted(r.status_code for r in replies) == [200, 409]
+    winner = next(r.json() for r in replies if r.status_code == 200)
+    assert "accounts" not in winner
+    assert client.post("vault/read", json=selector).json() == winner
+    assert client.post(route, json=write).status_code == 409
+
+
+@pytest.mark.parametrize("credential_domain", [_INITIAL_OWNER], indirect=True)
+def test_revocation_before_pointer_lock_rejects_inflight_upload(journals, credential_domain, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from hypermesh_service import credential_source as authority
+
+    client, domain, engine = journals
+    selector = dict(domain, authorityDigest=credential_domain[-1].hex(), principal=_INITIAL_OWNER,
+                    vaultId="d"*64, objectId="e"*64)
+    write = dict(selector, digest=selector["objectId"], expectedRevision=None, expiresAt=120)
+    lock = authority.locked_checkpoint
+    waiting, resume = Event(), Event()
+
+    def pause(db, scope):
+        waiting.set()
+        assert resume.wait(10)
+        return lock(db, scope)
+
+    monkeypatch.setattr(authority, "locked_checkpoint", pause)
+    revoked = credential_domain[-2]
+    digest = authority.authority_digest({_INITIAL_OWNER: (b"initial", [revoked], None)})
+    with ThreadPoolExecutor(1) as pool:
+        response = pool.submit(client.post, "vault/commit", json=write)
+        try:
+            assert waiting.wait(10)
+            with engine.begin() as db:
+                lock(db, domain)
+                db.execute(text("""INSERT INTO acl_history_entries VALUES
+                    (:tenant,:source,:principal,1,:entry)"""), domain | dict(principal=_INITIAL_OWNER, entry=revoked))
+                db.execute(text("""UPDATE acl_authority_checkpoint SET digest=:digest
+                    WHERE tenant_id=:tenant AND source_id=:source"""), domain | dict(digest=digest))
+        finally:
+            resume.set()
+        assert response.result().status_code == 409
+    after = client.post("vault/read", json=selector | dict(authorityDigest=digest.hex()))
+    assert after.json()["digest"] is None
 
 
 @pytest.fixture

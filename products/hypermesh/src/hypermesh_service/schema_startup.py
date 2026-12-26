@@ -718,6 +718,8 @@ def _domain_schema(connection):
         ("sea_enrollment", base.with_name("0063.sql")),
         ("network_authority", base.with_name("0064.sql")),
         ("room_webhooks", base.with_name("0065.sql")),
+        ("social_post_grants", base.with_name("0066.sql")),
+        ("acl_vault_pointers", base.with_name("0067.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
