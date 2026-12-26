@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-import bcrypt
 from controlplane_identity.configuration import api_keys_internal_tokens
 from controlplane_identity.security.tenant_session_jwt import try_decode_tenant_session_jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -19,6 +18,11 @@ from hypermesh_service.key_schemas import (
     ApiKeyCreateRequest, ApiKeyCreatedResponse, ApiKeyRenameRequest, ApiKeyResponse,
     InternalTouchRequest, InternalValidateRequest, InternalValidateResponse,
 )
+
+
+def verifier(secret, prefix):
+    # Each generated 256-bit secret has an independent, unique public prefix.
+    return hashlib.pbkdf2_hmac("sha256", secret.encode(), prefix.encode(), 600_000).hex()
 
 
 def no_store(response: Response):
@@ -107,8 +111,8 @@ async def create(request: Request, body: ApiKeyCreateRequest, selection=Depends(
     await authority.authorize(selection, "mint", purpose=body.purpose, scopes=body.scopes)
     prefix, secret = secrets.token_hex(8), secrets.token_urlsafe(32)
     raw = f"{prefix}.{secret}"
-    hashed = await asyncio.to_thread(bcrypt.hashpw, secret.encode(), bcrypt.gensalt())
-    params = dict(**binding(selection), id=uuid4(), prefix=prefix, hashed=hashed.decode(),
+    hashed = await asyncio.to_thread(verifier, secret, prefix)
+    params = dict(**binding(selection), id=uuid4(), prefix=prefix, hashed=hashed,
                   fingerprint=hashlib.sha256(raw.encode()).hexdigest(), name=body.name,
                   purpose=body.purpose, scopes=json.dumps(body.scopes), expires=body.expires_at,
                   issuance=idempotency_key)
@@ -200,7 +204,7 @@ async def use(request, tid, *, raw=None, key_id=None):
     if raw is not None:
         if not secrets.compare_digest(hashlib.sha256(raw.encode()).hexdigest(), row["key_fingerprint"]):
             return None
-        if not await asyncio.to_thread(bcrypt.checkpw, secret.encode(), row["secret_hash"].encode()):
+        if not secrets.compare_digest(await asyncio.to_thread(verifier, secret, prefix), row["secret_hash"]):
             return None
     selection = authority.Selection(tid, row["organization_id"], row["network_id"], "organization",
                                     row["created_by_sub"], row["scope_generation"], row["scope_manifest_sha256"])

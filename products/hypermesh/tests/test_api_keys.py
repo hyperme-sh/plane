@@ -85,7 +85,7 @@ def test_validation_and_touch(api):
     raw = "prefix.secret"
     body = {"tenant_id": str(api.grant.tenant_id), "api_key": raw}
     api.row.update(key_fingerprint=keys.hashlib.sha256(raw.encode()).hexdigest(),
-                   secret_hash=keys.bcrypt.hashpw(b"secret", keys.bcrypt.gensalt(4)).decode())
+                   secret_hash=keys.verifier("secret", "prefix"))
     assert api.client.post(path, json=body).status_code == 401
     assert api.client.post(path, headers=headers, json=dict(body, tenant_id=str(uuid4()))).status_code == 403
     assert not api.client.post(path, headers=headers, json=dict(body, api_key="prefix.wrong")).json()["valid"]
