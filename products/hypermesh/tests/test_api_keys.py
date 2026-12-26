@@ -133,3 +133,19 @@ def test_gateway_discovery_survives_restart_and_revocation(monkeypatch):
     rows[0] = (tid, org, "fp", "renter", True)
     assert keys.gateway_index(None, store) == ([], [])
     assert keys.ticket_registry(None, store, tid) == ([], [], ["fp"], [])
+
+
+@pytest.mark.parametrize("purpose, scopes", [
+    ("service", []), ("service-account", []), ("ir", []), ("renter", ["extra"])
+])
+def test_organization_keys_cannot_supply_wider_authority(api, purpose, scopes):
+    response = api.client.post("/api/v1/api-keys", json={"purpose": purpose, "scopes": scopes})
+    assert response.status_code == 403
+    api.db.execute.assert_not_called()
+    api.row.update(purpose=purpose, scopes=scopes)
+    headers = {"X-Internal-Token":"gateway"}
+    body = {"tenant_id": str(api.grant.tenant_id), "api_key":"prefix.secret"}
+    assert not api.client.post("/api/v1/internal/validate", headers=headers, json=body).json()["valid"]
+    api.client.post("/api/v1/internal/touch", headers=headers, json={"key_id": str(api.row["id"])})
+    api.authorize.assert_not_called()
+    api.db.scalar.assert_not_called()

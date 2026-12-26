@@ -145,6 +145,9 @@ def gateway_index(request, store):
 @router.post("/api-keys", status_code=201)
 async def create(request: Request, body: ApiKeyCreateRequest, selection=Depends(actor),
                  idempotency_key: UUID | None = Header(None)) -> ApiKeyCreatedResponse:
+    # Organization keys must never become tenant-wide fleet credentials.
+    if body.purpose != "renter" or body.scopes:
+        raise HTTPException(403, "Only organization renter keys without extra scopes are supported")
     if body.expires_at is not None and body.expires_at <= datetime.now(UTC):
         raise HTTPException(422, "Future expiry required")
     await authority.authorize(selection, "mint", purpose=body.purpose, scopes=body.scopes)
@@ -215,6 +218,7 @@ async def revoke(request: Request, key_id: UUID, selection=Depends(actor)):
 
 ACTIVE = """
     tenant_id=:tenant AND revoked_at IS NULL AND organization_id IS NOT NULL
+    AND purpose='renter' AND scopes=CAST('[]' AS jsonb)
     AND (expires_at IS NULL OR expires_at > clock_timestamp())
     AND NOT EXISTS (SELECT 1 FROM account_lifecycles WHERE subject=created_by_sub)
     AND NOT EXISTS (SELECT 1 FROM identity_retirements WHERE subject=created_by_sub)
@@ -235,7 +239,7 @@ async def use(request, tid, *, raw=None, key_id=None):
     with transaction(request, tid) as db:
         row = db.execute(text(f"SELECT * FROM api_keys WHERE {ACTIVE} AND {condition}"),
                          params).mappings().one_or_none()
-    if row is None:
+    if row is None or row["purpose"] != "renter" or row["scopes"] != []:
         return None
     if raw is not None:
         if not secrets.compare_digest(hashlib.sha256(raw.encode()).hexdigest(), row["key_fingerprint"]):

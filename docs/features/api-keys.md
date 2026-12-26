@@ -7,12 +7,12 @@ and [startup consumer spec](https://github.com/hyperme-sh/spanopticon/blob/main/
 
 Send an organization tenant-session bearer and matching X-Tenant-ID. User's
 current key-authority decision gates read, mint, manage and use. Smoke sessions,
-network/deployment issuance and unbound identities cannot use these routes.
+service, IR, network and deployment issuance and unbound identities cannot use these routes.
 Set API_KEYS_USER_AUTHORITY_URL to the User HTTPS origin, optionally
 API_KEYS_USER_AUTHORITY_CA_FILE, and API_KEYS_AUTHORITY_TOKEN_FILE to a private
 file containing the 64 hexadecimal characters of the dedicated User credential.
 
-* POST /api/v1/api-keys accepts name, purpose (default renter), scopes (default
+* POST /api/v1/api-keys accepts name, purpose (renter only), scopes (must be
   empty) and optional future expires_at. 201 includes api_key and secret_plaintext
   once. Send a stable UUID Idempotency-Key to prevent duplicate active issuance.
   A conflict returns 409 without returning the secret. Compare metadata and

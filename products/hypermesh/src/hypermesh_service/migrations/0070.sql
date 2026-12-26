@@ -6,6 +6,7 @@ ALTER TABLE api_keys
     ADD COLUMN scope_manifest_sha256 text,
     ADD COLUMN expires_at timestamptz,
     ADD COLUMN issuance_id uuid,
+    ADD CHECK (organization_id IS NULL OR (purpose='renter' AND scopes IS NOT NULL AND scopes='[]'::jsonb)),
     ADD FOREIGN KEY(tenant_id,organization_id) REFERENCES organizations(tenant_id,id);
 
 CREATE UNIQUE INDEX api_keys_owner_issuance ON api_keys
