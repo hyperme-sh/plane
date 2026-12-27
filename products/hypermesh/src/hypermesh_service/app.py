@@ -619,8 +619,10 @@ def create_app(
     from hypermesh_service.updates.control import router as software_router
     from hypermesh_service.wire_budget import router as wire_budget_router
     app.include_router(wire_budget_router, prefix="/api/v1")
+    from hypermesh_service.acl_policies import router as acl_policy_router
     from hypermesh_service.acl_user_created import router as acl_created_router
     from hypermesh_service.stream_reservations import router as stream_router
+    app.include_router(acl_policy_router, prefix="/api/v1")
     app.include_router(acl_created_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
     app.include_router(software_router, prefix="/api/v1")
