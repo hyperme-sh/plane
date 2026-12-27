@@ -2524,7 +2524,7 @@ async def _finish_job_result_effects(store, tenant_id, result, *, program=None, 
     return store.jobs_for(tenant_id).get(result.id, latest)
 
 
-async def _apply_certification_result(store, tenant_id, job, *, passed, image_hash,
+async def _apply_certification_result(store, tenant_id, job, *, passed, image_hash, unbenchable_reason=None,
     environment_hash=None, payment=None, program=None, egress_ok=None, egress_reason=None):
     from hypermesh_service.events import CERT_PATH_B_FAILED_V1, CERT_PATH_B_PASSED_V1
 
@@ -2544,7 +2544,7 @@ async def _apply_certification_result(store, tenant_id, job, *, passed, image_ha
         from hypermesh_service.fleet_benchmarks import record_result
 
         return record_result(store, device, job, passed=passed, image_hash=_result_image_hash(image_hash),
-                             environment_hash=environment_hash)
+                             environment_hash=environment_hash, unbenchable_reason=unbenchable_reason)
     if job.status is JobStatus.PENDING:
         now = datetime.now(UTC)
         job = job.model_copy(update={"sandbox_result": {
@@ -2569,6 +2569,8 @@ async def _apply_certification_result(store, tenant_id, job, *, passed, image_ha
             and job.lab_binding.get("admission_id") is not None
             and result_hash != job.lab_binding.get("file_hash")))
         passed = passed and not missing_hash
+        if not passed and unbenchable_reason:
+            job = job.model_copy(update={"dispatch_skip_reason": "unbenchable:" + unbenchable_reason})
         rejection_reason = ""
         if passed and job.kind is JobKind.COMPACT_CERT:
             passed, rejection_reason = await _compact_cert_band_ok(store, tenant_id, device, job, program=program)
@@ -2638,6 +2640,7 @@ async def apply_job_result(
     payment: PaymentClient | None = None,
     program: object | None = None,
     reauthenticate=None,
+    unbenchable_reason: str | None = None,
     environment_hash: str | None = None,
 ):
     store.reload_host_eligibility(tenant_id, tables=("jobs",))
@@ -2647,7 +2650,7 @@ async def apply_job_result(
     ):
         return job
     if job.kind in {JobKind.COMPACT_CERT, JobKind.PATH_B}:
-        return await _apply_certification_result(store, tenant_id, job,
+        return await _apply_certification_result(store, tenant_id, job, unbenchable_reason=unbenchable_reason,
             passed=passed, image_hash=image_hash, environment_hash=environment_hash,
             payment=payment, program=program, egress_ok=egress_ok, egress_reason=egress_reason)
     now = datetime.now(UTC)

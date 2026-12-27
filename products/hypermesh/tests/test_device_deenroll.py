@@ -129,7 +129,7 @@ async def test_deenroll_fails_live_lease_and_revokes_host_peer():
     )
     assert retired.enrolled is False
     assert retired.device_secret_hash is None
-    assert retired.sell_state is SellState.PAUSED
+    assert retired.sell_state is SellState.OFF
     assert lease_id not in store.tickets_for(MARKETPLACE_TENANT_ID)
     assert lease_id in store.revoked_tickets_for(MARKETPLACE_TENANT_ID)
     assert store.leases_for(MARKETPLACE_TENANT_ID)[lease_id].status is LeaseStatus.FAILED

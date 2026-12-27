@@ -136,13 +136,19 @@ async def test_live_listing_is_paged_bounded_and_read_only(device, monkeypatch):
     class Session:
         async def execute(self, stmt):
             assert tenant in stmt.compile().params.values()
-            return SimpleNamespace(one=lambda: (6, 4, 3))
+            return SimpleNamespace(one=lambda: (8, 1, 1, 1, 1, 1, 6, 2))
         async def scalars(self,stmt):
             calls.append(stmt)
             assert tenant in stmt.compile().params.values()
             if len(calls)==1:
                 assert stmt.compile().params['_param_1' if '_param_1' in stmt.compile().params else 'param_1']==3
                 return SimpleNamespace(all=lambda:devices)
+            if len(calls) == 5:
+                return SimpleNamespace(all=lambda: [
+                    SimpleNamespace(device_id=devices[0].id, status="failed",
+                                    dispatch_skip_reason="unbenchable:runtime_rejected"),
+                    SimpleNamespace(device_id=devices[1].id, status="passed", dispatch_skip_reason=None),
+                ])
             # Only the current page's IDs may enter dependent queries.
             for value in stmt.compile().params.values():
                 if isinstance(value,list) and value and all(isinstance(v,uuid.UUID) for v in value):
@@ -160,8 +166,11 @@ async def test_live_listing_is_paged_bounded_and_read_only(device, monkeypatch):
     assert response.status_code==200,response.text
     body=response.json()
     assert len(body['hosts'])==2 and body['next_cursor']==str(devices[1].id)
-    assert body['measurement_models']==[] and len(calls)==10
-    assert body['fleet_counts'] == {'selling': 3, 'offline': 2, 'paused': 1}
+    assert body["hosts"][0]["certification_state"] == "unbenchable"
+    assert body["hosts"][0]["unbenchable_reason"] == "runtime_rejected"
+    assert body["hosts"][1]["certification_state"] != "unbenchable"
+    assert body['measurement_models']==[] and len(calls)==11
+    assert body['fleet_counts'] == {'selling': 2, 'offline': 2, 'paused': 1, 'off': 1, 'draining': 1, 'n/a': 1, 'unbenchable': 1}
     assert response.headers['cache-control']=='no-store'
 
 
@@ -401,3 +410,10 @@ def test_measurement_history_keeps_old_and_pending_runs_visible(device):
     assert [row["coverage"] for row in measurement_history(device, jobs, now)] == [
         "pending", "incompatible_environment", "stale", "current_environment",
     ]
+
+
+def test_unbenchable_reason_is_bounded():
+    from hypermesh_service.domain.models import JobResultBody
+    assert JobResultBody(passed=False, unbenchable_reason="runtime_rejected").unbenchable_reason
+    with pytest.raises(ValueError):
+        JobResultBody(passed=False, unbenchable_reason="x" * 97)

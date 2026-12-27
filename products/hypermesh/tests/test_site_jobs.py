@@ -411,7 +411,7 @@ def test_site_id_bind_and_job_survive_persist_session():
 
 
 @pytest.mark.asyncio
-async def test_site_device_sell_state_follows_heartbeat_and_sell_pause(
+async def test_site_device_heartbeat_cannot_create_pause(
     http_client, tenant_headers
 ):
     token = await _mint_site(http_client, tenant_headers)
@@ -434,12 +434,12 @@ async def test_site_device_sell_state_follows_heartbeat_and_sell_pause(
         json={"device_id": str(FYBER_AGX_DEVICE_ID), "sell_state": "paused"},
     )
     assert beat.status_code == 200
-    assert beat.json()["sell_state"] == "paused"
+    assert beat.json()["sell_state"] == SellState.NA
     assert beat.json()["path_b_state"] == "green"
 
     live = await http_client.get(path, headers=headers)
     assert live.status_code == 200
-    assert live.json()["sell_state"] == SellState.PAUSED
+    assert live.json()["sell_state"] == SellState.NA
     assert live.json()["last_heartbeat_at"] is not None
 
     omit = await http_client.post(
@@ -448,9 +448,9 @@ async def test_site_device_sell_state_follows_heartbeat_and_sell_pause(
         json={"device_id": str(FYBER_AGX_DEVICE_ID)},
     )
     assert omit.status_code == 200
-    assert omit.json()["sell_state"] == "paused"
+    assert omit.json()["sell_state"] == SellState.NA
     kept = await http_client.get(path, headers=headers)
-    assert kept.json()["sell_state"] == SellState.PAUSED
+    assert kept.json()["sell_state"] == SellState.NA
 
     resume = await http_client.post(
         "/api/v1/hypermesh/agent/heartbeat",
@@ -483,12 +483,12 @@ async def test_lease_stop_result_does_not_set_site_sell_state(
     secret = await enroll_seed_secret(http_client, tenant_headers)
     agent = agent_headers(tenant_headers, secret)
 
-    paused = await http_client.post(
+    draining = await http_client.post(
         "/api/v1/hypermesh/agent/heartbeat",
         headers=agent,
-        json={"device_id": str(FYBER_AGX_DEVICE_ID), "sell_state": "paused"},
+        json={"device_id": str(FYBER_AGX_DEVICE_ID), "sell_state": "draining"},
     )
-    assert paused.status_code == 200
+    assert draining.status_code == 200
 
     created = await http_client.post(
         "/api/v1/hypermesh/site/jobs",
@@ -515,7 +515,7 @@ async def test_lease_stop_result_does_not_set_site_sell_state(
         f"/api/v1/hypermesh/site/devices/{FYBER_AGX_DEVICE_ID}",
         headers=headers,
     )
-    assert live.json()["sell_state"] == SellState.PAUSED
+    assert live.json()["sell_state"] == SellState.DRAINING
 
 
 @pytest.mark.asyncio

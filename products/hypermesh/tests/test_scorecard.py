@@ -347,3 +347,16 @@ def test_channel_scorecard_preserves_runtime_reference_and_model_hash(monkeypatc
     assert catalog[entry.id].image_ref == repository+":test"
     assert catalog[entry.id].file_hash == row.image_hash == model_hash
     assert row.image_ref == (None if reported == "unapproved" else image)
+
+
+@pytest.mark.asyncio
+async def test_catalog_not_benchable_clears_when_a_pin_is_restored(http_client, app):
+    catalog = app.state.hm_store.catalog_for(MARKETPLACE_TENANT_ID)
+    original = catalog[CATALOG_LLAMA_8B]
+    for key, row in list(catalog.items()):
+        catalog[key] = row.model_copy(update={"file_hash": None})
+    response = await http_client.get("/api/v1/hypermesh/catalog")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "catalog not benchable"
+    catalog[original.id] = original
+    assert (await http_client.get("/api/v1/hypermesh/catalog")).status_code == 200
