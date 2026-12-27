@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 from sqlalchemy import bindparam, text
+from controlplane_api.event_types import GROUP_MEMBER_ADDED_V1, GROUP_MEMBER_REMOVED_V1
 from controlplane_events.contracts import validate_event_envelope
 from controlplane_events.envelope import ControlPlaneEventEnvelope
 from controlplane_events.http_relay import HttpEventSender
@@ -37,7 +38,7 @@ def relay_owner_batch(engine, tenant_id, sender, *, limit=100):
     return _relay(engine, tenant_id, sender, EVENT_TYPES, limit)
 
 
-def _relay(engine, tenant_id, sender, event_types, limit):
+def _relay(engine, tenant_id, sender, event_types, limit, *, producer=None):
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError("Invalid owner event batch limit")
     with engine.begin() as db:
@@ -60,6 +61,7 @@ def _relay(engine, tenant_id, sender, event_types, limit):
             if (
                 envelope.tenant_id != tenant_id
                 or envelope.event_type not in event_types
+                or (producer is not None and envelope.service != producer)
             ):
                 raise ValueError("Owner event scope differs")
             sender(identifier, envelope)
@@ -128,4 +130,20 @@ def start_listing_relay(database_url, stop, *, blocked, engine):
     return asyncio.create_task(run_lease_outcome_relay(
         database_url, HttpEventSender(url, token), stop,
         blocked=blocked, batch=relay_listing_batch, engine=engine,
+    ))
+
+
+def relay_membership_batch(engine, tenant_id, sender, *, limit=100):
+    return _relay(engine, tenant_id, sender, (GROUP_MEMBER_ADDED_V1, GROUP_MEMBER_REMOVED_V1),
+                  limit, producer="user-service")
+
+
+def start_membership_relay(database_url, stop, *, blocked, engine):
+    url = os.getenv("HYPERMESH_EVENTS_INGEST_URL", "").strip()
+    token = os.getenv("USER_EVENTS_PRODUCER_TOKEN", "").strip()
+    if not database_url or not url or not token:
+        return None
+    return asyncio.create_task(run_lease_outcome_relay(
+        database_url, HttpEventSender(url, token), stop,
+        blocked=blocked, batch=relay_membership_batch, engine=engine,
     ))

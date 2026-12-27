@@ -270,6 +270,7 @@ def create_app(
         owner_event_relay = None
         auth_relay = None
         budget_relay = None
+        membership_relay = None
         listing_relay = None
         meter_relay = None
         if enable_db_middleware and test_event_sink is None:
@@ -281,6 +282,10 @@ def create_app(
             from hypermesh_service.owner_event_relay import start_owner_event_relay, start_auth_relay
             from hypermesh_service.owner_event_relay import start_budget_relay
             from hypermesh_service.owner_event_relay import start_listing_relay
+            from hypermesh_service.owner_event_relay import start_membership_relay
+            membership_relay = start_membership_relay(
+                settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
+            )
             listing_relay = start_listing_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
@@ -315,6 +320,8 @@ def create_app(
             if meter_relay is not None:
                 await _join_worker(meter_relay)
             if store.meter_sender is not None:store.meter_sender.close()
+            if membership_relay is not None:
+                await _join_worker(membership_relay)
             if listing_relay is not None:
                 await _join_worker(listing_relay)
             if budget_relay is not None:
@@ -621,10 +628,12 @@ def create_app(
     app.include_router(wire_budget_router, prefix="/api/v1")
     from hypermesh_service.acl_lanes import router as acl_lanes_router
     from hypermesh_service.acl_policies import router as acl_policy_router
+    from hypermesh_service.user_memberships import router as membership_router
     from hypermesh_service.acl_user_created import router as acl_created_router
     from hypermesh_service.stream_reservations import router as stream_router
     app.include_router(acl_lanes_router, prefix="/api/v1")
     app.include_router(acl_policy_router, prefix="/api/v1")
+    app.include_router(membership_router, prefix="/api/v1")
     app.include_router(acl_created_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
     app.include_router(software_router, prefix="/api/v1")

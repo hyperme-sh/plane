@@ -1678,13 +1678,8 @@ def test_staged_host_setup_read_only(owner_schema, monkeypatch):
         assert client.post(path, json=query, headers=headers).status_code == 403
 
 
-def test_user_group_membership(owner_schema, monkeypatch):
-    from secrets import token_hex
-    from types import SimpleNamespace
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from hypermesh_service import private_data as api
-
+@pytest.fixture
+def directory_membership(owner_schema):
     engine, _ = owner_schema
     ids = {key: uuid.uuid4() for key in ("tenant", "other", "role", "group_id", "person", "link")}
     with engine.begin() as db:
@@ -1700,6 +1695,17 @@ def test_user_group_membership(owner_schema, monkeypatch):
             INSERT INTO user_group_memberships(id,tenant_id,user_id,group_id)
             VALUES (:link,:tenant,:person,:group_id)
         """), ids)
+    return engine, ids
+
+
+def test_user_group_membership(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import private_data as api
+
+    engine, ids = directory_membership
     app = FastAPI()
     app.include_router(api.router)
     app.state.hm_persist = SimpleNamespace(engine=engine)
@@ -1776,3 +1782,87 @@ def test_current_tenant_switch(owner_schema, monkeypatch):
         assert grant() is None
         monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
         assert client.post(path, json=query, headers=headers).status_code == 403
+
+
+def test_group_changes_and_outbox(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import private_data, user_memberships
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(user_memberships.router)
+    app.include_router(private_data.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    read, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(private_data.USER_MEMBERSHIP, read)
+    monkeypatch.setenv(user_memberships.USER_MEMBERSHIP_WRITE, write)
+    tenant = str(ids["tenant"])
+    actor = str(uuid.uuid4())
+    path = "/hypermesh/internal/user/group-membership"
+    query = dict(tenant_id=tenant, group_id=str(ids["group_id"]))
+    with TestClient(app) as client:
+        def change(operation, status, *, token=write, header=tenant, **fields):
+            body = dict(query, operation=operation, user_id=str(ids["person"]), actor_id=actor)
+            headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": header}
+            response = client.post(path + "/change", json={**body, **fields}, headers=headers)
+            assert response.status_code == status, response.text
+            return response.json().get("id")
+
+        def member():
+            response = client.post(path, json=dict(query, subject="verified"),
+                                   headers={"Authorization": "Bearer " + read})
+            assert response.status_code == 200
+            return response.json()["member"]
+
+        change("remove", 403, token=read)
+        change("remove", 403, header=str(ids["other"]))
+        change("remove", 404, header=str(ids["other"]), tenant_id=str(ids["other"]))
+        with engine.begin() as db:
+            db.exec_driver_sql("CREATE TABLE service_tenants(tenant_id uuid PRIMARY KEY)")
+        change("remove", 503)  # Missing outbox must roll back the delete.
+        assert member() is True
+        with engine.begin() as db:
+            db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb, created_at timestamptz DEFAULT now(), delivered_at timestamptz)")
+        assert change("remove", 200) == str(ids["link"])
+        assert member() is False
+        change("remove", 404)
+        change("add", 404, group_id=str(uuid.uuid4()))
+        second = change("add", 200)
+        assert second and second != str(ids["link"])
+        assert member() is True
+        change("add", 409)
+        assert change("remove", 200) == second
+        assert member() is False
+        with engine.begin() as db:
+            events = dict(db.execute(text("SELECT id,envelope FROM service_outbox")).all())
+        assert len(events) == 3
+        for verb, link in [("removed", ids["link"]), ("added", second), ("removed", second)]:
+            kind = f"group.member.{verb}.v1"
+            event = events[uuid.uuid5(uuid.NAMESPACE_URL, f"user-service:{tenant}:{kind}:{link}")]
+            assert event["service"] == "user-service" and event["event_type"] == kind
+            assert event["payload"] == {**query, "user_id": str(ids["person"]), f"{verb}_by_user_id": actor}
+
+
+    from hypermesh_service.owner_event_relay import relay_membership_batch
+
+    sent = []
+
+    def fail(identifier, envelope):
+        sent.append(identifier)
+        raise RuntimeError("Unavailable")
+
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT tenant_id FROM service_tenants")) == ids["tenant"]
+    with pytest.raises(RuntimeError, match="Unavailable"):
+        relay_membership_batch(engine, ids["tenant"], fail)
+
+    def deliver(identifier, envelope):
+        sent.append(identifier)
+
+    assert relay_membership_batch(engine, ids["other"], deliver) == 0
+    assert relay_membership_batch(engine, ids["tenant"], deliver) == 3
+    assert sent[0] == sent[1] and set(sent) == set(events)
+    assert relay_membership_batch(engine, ids["tenant"], deliver) == 0
