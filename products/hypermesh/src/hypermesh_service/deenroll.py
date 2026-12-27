@@ -86,7 +86,7 @@ async def deenroll_device(
             "device_secret_hash": None,
             "credential_prefix": None,
             "enroll_token_hash": None,
-            "sell_state": SellState.OFF if drained_owner_close else SellState.PAUSED,
+            "sell_state": SellState.OFF,
         }
     )
     already = not device.enrolled and device.device_secret_hash is None

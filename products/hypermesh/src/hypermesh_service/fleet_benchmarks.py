@@ -273,7 +273,7 @@ async def dispatchable(device, job):
             return False
         return not await model_blocked(session, device.tenant_id, network, row, job.catalog_id)
 
-def record_result(store, device, job, *, passed, image_hash, environment_hash, now=None):
+def record_result(store, device, job, *, passed, image_hash, environment_hash, now=None, unbenchable_reason=None):
     if job.status != "pending":
         return job
     now = now or datetime.now(UTC)
@@ -287,7 +287,7 @@ def record_result(store, device, job, *, passed, image_hash, environment_hash, n
     elif job.until is None or job.until <= now:
         reason = FLEET_EXPIRED
     elif not passed:
-        reason = "model-run-failed"
+        reason = "unbenchable:" + (unbenchable_reason or "model-run-failed")
     elif not image_hash or not measurement.get("decode_tok_s") or not measurement.get("sample_ms"):
         reason = "no-timed-benchmark-sample"
     _, current = store.claim_job_result(device.tenant_id, job.id, {

@@ -87,3 +87,9 @@ def catalog_is_public(catalog_id: str, *, certified: bool, image_ref: str | None
     if catalog_id == CATALOG_LLAMA_8B:
         return True
     return bool(certified and runtime_reference(image_ref))
+
+
+def benchable(row) -> bool:
+    return bool(row.runtime and row.onboarding_source_ref and (row.size_bytes or 0) > 0
+                and re.fullmatch(r"sha256:[a-f0-9]{64}", row.file_hash or "")
+                and runtime_reference(row.image_ref))

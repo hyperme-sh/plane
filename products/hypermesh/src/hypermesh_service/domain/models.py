@@ -1511,6 +1511,7 @@ class CatalogPromote(BaseModel):
 
 
 class JobResultBody(BaseModel):
+    unbenchable_reason: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,95}$")
     environment_hash: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     passed: bool
     image_hash: str | None = Field(default=None, max_length=128)

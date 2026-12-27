@@ -646,6 +646,10 @@ async def list_catalog(request: Request) -> list[CatalogStatus]:
         store = _store(request)
         store.reload_host_eligibility(tenant_id, tables=("classes", "catalog", "jobs"))
         public_ids = _public_class_ids(store, tenant_id)
+        from hypermesh_service.catalog_pack import benchable
+        if not any(row.class_id in public_ids and benchable(row)
+                   for row in store.catalog_for(tenant_id).values()):
+            raise HTTPException(503, "catalog not benchable")
         pending = pending_soak_catalog_ids(store, tenant_id)
         return [
             CatalogStatus(**row.model_dump(), certification_state=catalog_certification_state(row, pending))
@@ -1981,7 +1985,8 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
                 "last_loaded_model_hash": body.loaded_model_hash or device.last_loaded_model_hash,
                 "last_uptime_s": body.uptime_s if body.uptime_s is not None else device.last_uptime_s,
                 "last_thermal_c": body.thermal_c if body.thermal_c is not None else device.last_thermal_c,
-                "sell_state": body.sell_state if body.sell_state is not None else device.sell_state,
+                "sell_state": (device.sell_state if body.sell_state in (None, SellState.PAUSED)
+                               or device.sell_state == SellState.PAUSED else body.sell_state),
             }
         )
         reported_shape = body.hardware_shape if updated.role is PlaneRole.HOST else None
@@ -2256,6 +2261,7 @@ async def _apply_agent_job_result(request, store, tenant_id, job_id, job, body):
         environment_hash=body.environment_hash,
         image_hash=body.image_hash,
         sell_state=body.sell_state,
+        unbenchable_reason=body.unbenchable_reason,
         until=body.until,
         result_device_id=body.device_id,
         egress_ok=body.egress_ok,

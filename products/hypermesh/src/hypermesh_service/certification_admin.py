@@ -210,12 +210,25 @@ def reserved_device_ids(tenant, devices):
         HypermeshLease.status.notin_(cert.INACTIVE_TERMINAL_LEASE_STATUSES)).distinct()
 
 
+def last_result(tenant, devices):
+    job = HypermeshJob
+    return latest_ids(job, tenant, devices, job.kind.in_(("compact_cert", "path_b")),
+                      job.status.in_(("passed", "failed")))
+
+
 def fleet_count_query(tenant, now):
     device = HypermeshDevice
     online = and_(device.last_heartbeat_at >= now - timedelta(minutes=2),
                   device.last_heartbeat_at <= now)
+    job = HypermeshJob
+    result_ids = last_result(tenant, select(device.id).where(device.tenant_id == tenant).correlate(None))
+    failures = select(job.device_id).where(job.id.in_(result_ids), job.status == "failed",
+                                           job.dispatch_skip_reason.startswith("unbenchable:"))
     return select(
         func.count().label("total"),
+        *(func.count().filter(online, device.sell_state == state)
+          for state in ("paused", "draining", "off", "n/a")),
+        func.count().filter(online, device.id.in_(failures)),
         func.count().filter(online).label("online"),
         func.count().filter(online, device.sell_state == "selling").label("selling"),
     ).where(device.tenant_id == tenant, device.enrolled.is_(True),
@@ -237,6 +250,7 @@ async def hosts(request: Request, response: Response, after: uuid.UUID | None = 
         page = devices[:limit]
         ids = [d.id for d in page]
         benchmarks, jobs, health = {}, {}, {}
+        results = {}
         recent_jobs = defaultdict(list)
         pending_devices, leased_devices, plans = set(), set(), {}
         available_classes, registered_devices = set(), set()
@@ -256,6 +270,9 @@ async def hosts(request: Request, response: Response, after: uuid.UUID | None = 
             for row in (await session.scalars(job_query)).all():
                 recent_jobs[row.device_id].append(row)
                 jobs.setdefault(row.device_id, row)
+            completed = select(HypermeshJob).where(HypermeshJob.tenant_id == tenant,
+                HypermeshJob.id.in_(last_result(tenant, ids)))
+            results = {r.device_id: r for r in (await session.scalars(completed)).all()}
             pending_devices = set((await session.scalars(select(HypermeshJob.device_id).where(
                 HypermeshJob.tenant_id == tenant, HypermeshJob.device_id.in_(ids),
                 HypermeshJob.status == "pending").distinct())).all())
@@ -304,7 +321,7 @@ async def hosts(request: Request, response: Response, after: uuid.UUID | None = 
                 "context_tokens": entry.advertised_context, "file_hash": entry.file_hash,
                 "source_ref": entry.onboarding_source_ref, "image_ref": entry.image_ref})
         now = datetime.now(UTC)
-        total, online, selling = (await session.execute(fleet_count_query(tenant, now))).one()
+        total, paused, draining, off, na, unbenchable, online, selling = (await session.execute(fleet_count_query(tenant, now))).one()
         from hypermesh_service.threshold_suggestions import cohort_digest, recent_suggestions, series_cohort_key
 
         calibrations = []
@@ -314,6 +331,10 @@ async def hosts(request: Request, response: Response, after: uuid.UUID | None = 
                             registration_complete=d.id in registered_devices, health=health.get(d.id))
                  for d in page]
         for device, row in zip(page, hosts, strict=True):
+            result = results.get(device.id)
+            if result and result.status == "failed" and (result.dispatch_skip_reason or "").startswith("unbenchable:"):
+                row["certification_state"] = "unbenchable"
+                row["unbenchable_reason"] = result.dispatch_skip_reason.split(":", 1)[1]
             row["recent_certification_jobs"] = measurement_history(device, recent_jobs[device.id], now)
             job = row["latest_job"]
             if job is None:
@@ -333,6 +354,7 @@ async def hosts(request: Request, response: Response, after: uuid.UUID | None = 
             if snapshot is not None:
                 calibration["suggestion"] = {k: v for k, v in snapshot.items() if k != "source_job_ids"}
         return {"observed_at": now, "measurement_models": models,
-                "fleet_counts": {"selling": selling, "offline": total - online, "paused": online - selling},
+                "fleet_counts": {"selling": selling, "offline": total - online, "paused": paused,
+                                 "draining": draining, "off": off, "n/a": na, "unbenchable": unbenchable},
                 "hosts": hosts,
                 "next_cursor": str(page[-1].id) if len(devices) > limit else None}

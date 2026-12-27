@@ -63,3 +63,13 @@ registration. The existing HTTPS transport remains separate.
 The nightly runs `hypermesh_service.host_registration_probe` in a read-only
 transaction. Only the fixed success marker confirms the registration owner
 check. It never submits a registration or approves a device.
+
+### Benchmark failures and retirement
+
+Host can submit a failed certification job with an `unbenchable_reason` code
+such as `runtime_rejected`. The latest completed benchmark determines the
+operator's `unbenchable` indicator. A successful retry clears it. This count
+overlaps online selling posture counts. Only an owner-requested pause job
+can introduce a pause. Retirement sets the device off. Catalog reads return
+503 with detail `catalog not benchable` while no public class has a pinned
+benchmark candidate.
