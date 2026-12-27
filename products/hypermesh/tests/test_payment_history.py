@@ -39,7 +39,7 @@ def test_scoped_snapshot_and_projection(peer):
         sql, params = call.args
         assert "tenant_id=:tenant" in str(sql) and "metadata->>'actor_sub'=:subject" in str(sql)
         assert params["tenant"] == row["tenant_id"] and params["subject"] == "owner"
-    assert "REPEATABLE READ, READ ONLY" in str(db.execute.call_args_list[0])
+    assert "REPEATABLE READ, READ ONLY" in str(db.execute.call_args_list[0].args[0])
     assert client.post(path, json={"subject": "other"}).status_code == 503
 
 

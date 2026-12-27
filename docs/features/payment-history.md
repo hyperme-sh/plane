@@ -15,3 +15,5 @@ currency, payment_type, created_at, a stablecoin flag and optional original tax
 capture facts. Provider identifiers and raw metadata stay in Plane.
 Missing configuration or unavailable storage returns 503. No legacy data
 is imported and no billing writer is switched by this change.
+
+See [customer billing history in the shared payments guide](https://github.com/hyperme-sh/docs/blob/main/public-bundle/payments.md#customer-billing-history).
