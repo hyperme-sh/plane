@@ -63,6 +63,7 @@ jobs:
           .venv/bin/python -m pytest -q
           products/hypermesh/tests/test_database_budget.py
           products/hypermesh/tests/test_payment_budgets.py
+          products/hypermesh/tests/test_payment_history.py
           products/hypermesh/tests/test_credential_source.py
           products/hypermesh/tests/test_acl_journals.py
           products/hypermesh/tests/test_acl_vault.py
