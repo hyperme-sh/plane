@@ -1396,6 +1396,69 @@ def test_marketplace_replay_and_scope(owner_schema):
             assert db.scalar(text("SELECT count(*) FROM plane_marketplace_listings")) == 0
 
 
+def test_acl_policy_operations(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from current_schema import migration_sql
+    from hypermesh_service import acl_policies as api
+
+    engine, _ = owner_schema
+    tenant, other = str(uuid.uuid4()), str(uuid.uuid4())
+    read, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.ACL_POLICY_READ, read)
+    monkeypatch.setenv(api.ACL_POLICY_WRITE, write)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:a,true),(:b,true)"), dict(a=tenant, b=other))
+        db.exec_driver_sql(migration_sql("0054.sql"))
+
+    with TestClient(app) as client:
+        def post(action, body, token=write, header=tenant, status=200):
+            response = client.post("/hypermesh/internal/acl/policies/" + action, json=body,
+                                   headers={"Authorization": "Bearer " + token, "X-Tenant-ID": header})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                assert response.json()["tenant_id"] == header
+            return response.json()
+
+        target = dict(tenant_id=tenant)
+        body = dict(target, ptype="p", rule=["alice", "resource", "read"], actor_sub="admin")
+        post("list", target, status=403)
+        post("add", body, read, status=403)
+        post("add", body, header=other, status=403)
+        post("add", dict(body, rule=["a"]*7), status=422)
+        post("add", body, status=503)
+        assert post("list", target, read)["rules"] == []
+        with engine.begin() as db:
+            db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb)")
+        first = post("add", body)["rule"]
+        assert post("add", body)["rule"] == first
+        assert first["v3"] is None
+        longer = post("add", dict(body, rule=body["rule"] + [""]))["rule"]
+        assert longer["id"] > first["id"]
+        assert post("list", target, read)["rules"] == [first, longer]
+        assert post("list", dict(tenant_id=other), read, other)["rules"] == []
+        post("remove", dict(body, tenant_id=other), header=other, status=404)
+        assert post("remove", body)["rule"] == first
+        post("remove", body, status=404)
+        assert post("list", target, read)["rules"] == [longer]
+        with engine.begin() as db:
+            rows = db.execute(text("SELECT id,envelope FROM service_outbox")).all()
+            assert len(rows) == 3
+            key = f"acl-service:{tenant}:{api.UPDATED}:{first['id']}:removed:admin"
+            removed = dict(rows)[uuid.uuid5(uuid.NAMESPACE_URL, key)]
+            assert removed["payload"]["operation"] == "removed"
+            db.execute(text("UPDATE tenants SET is_active=false WHERE id=:id"), {"id": tenant})
+        post("list", target, read, status=403)
+        post("add", body, status=403)
+
+
 def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
