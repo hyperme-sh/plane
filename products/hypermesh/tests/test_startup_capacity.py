@@ -167,3 +167,31 @@ def test_mismatch_never_selects_another_tenant(rows, monkeypatch):
     assert session.scalar.call_args_list[-1].args[1]["tenant"] == capacity.STARTUP_TENANT
     store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
     assert " candidate" not in capacity.report(store, states)
+
+
+@pytest.mark.parametrize("condition,expected", [
+    ("ready", "candidate"), ("empty", "unavailable"), ("held", "unavailable"),
+    ("inactive", "unavailable"), ("uncertified", "unavailable"), ("pending", "tunnel_pending"),
+])
+def test_fleet_request(rows, condition, expected, monkeypatch, capsys):
+    host = rows["devices"]["host"]
+    host["host_name"] = "private-future-name"
+    reserved = {host["id"]} if condition == "held" else set()
+    if condition == "empty":
+        rows["devices"].clear()
+    if condition == "uncertified":
+        rows["catalog"][CATALOG]["certified"] = False
+    if condition == "pending":
+        rows["tunnels"].clear()
+    store = capacity.HypermeshStore(capacity.Inventory(rows, reserved))
+    states = dict(marketplace="inactive" if condition == "inactive" else "active", startup="absent")
+    snapshot = MagicMock(return_value=(store, states))
+    monkeypatch.setattr(capacity, "snapshot", snapshot)
+    raw = json.dumps({"catalogs": capacity.CATALOGS}).encode()
+    monkeypatch.setattr(capacity.sys, "stdin", SimpleNamespace(buffer=BytesIO(raw)))
+    capacity.main()
+    snapshot.assert_called_once_with(capacity.os.environ, fleet=True)
+    output = capsys.readouterr().out
+    assert f"TEST capacity fleet {CATALOG} {expected}" in output
+    assert len(output.splitlines()) == 7
+    assert "private" not in output and str(host["id"]) not in output
