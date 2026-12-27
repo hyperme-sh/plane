@@ -207,6 +207,6 @@ def test_azure_identity_is_limited_to_the_registry_mirror():
     caller = yaml.load((WORKFLOWS / 'service.yml').read_text(), Loader=yaml.BaseLoader)
     mirror = yaml.load((WORKFLOWS / 'publish-azure-runtime.yml').read_text(), Loader=yaml.BaseLoader)
     assert caller['jobs']['mirror']['permissions']['id-token'] == 'write'
-    assert caller['jobs']['mirror']['with']['digest'] == '${{ needs.publish-test-image.outputs.digest }}'
+    assert 'digest' not in caller['jobs']['mirror']['with']
     assert all('id-token' not in job.get('permissions', {}) for name, job in caller['jobs'].items() if name != 'mirror')
     assert mirror['jobs']['publish']['environment'] == 'plane-azure-release'
