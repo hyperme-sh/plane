@@ -17,3 +17,23 @@ Missing configuration or unavailable storage returns 503. No legacy data
 is imported and no billing writer is switched by this change.
 
 See [customer billing history in the shared payments guide](https://github.com/hyperme-sh/docs/blob/main/public-bundle/payments.md#customer-billing-history).
+
+## Internal usage
+
+Payment sends `POST /api/v1/hypermesh/internal/payments/{tenant}/usage` with
+a dedicated `PLANE_PAYMENT_USAGE_TOKEN` bearer over HTTPS. The body contains
+the authenticated subject, commitment_billing_record_id and positive integer
+quantity up to one billion. An identifier (1–255 characters) and listing_id
+UUID are optional. Plane returns 200 with the submitted fields, tenant_id,
+billing_record_id and status recorded. The operation never invokes Stripe.
+
+The tenant and customer must own the commitment. A missing or foreign parent
+returns 404. A settled, unsuccessful or usage parent returns 400. Plane locks
+the commitment and serializes each tenant identifier in the same transaction.
+Identical retries against a valid commitment return the original row. Changed
+inputs conflict (409). Without an identifier, each request creates a row.
+
+[TEST configuration](https://github.com/FyberLabs/infra/pull/5439) declares a
+single zero-value commitment for the primary payer. The existing TEST-only
+marketplace setup prepares it without editing conflicting records or restoring
+retired identities. No provider, wallet or payment event is involved.
