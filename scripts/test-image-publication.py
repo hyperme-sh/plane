@@ -25,6 +25,12 @@ class AzureRuntimeContract(unittest.TestCase):
         self.assertIn("scripts/mirror-test-image.sh", PUBLISH)
         self.assertNotIn("gh release", WORKFLOW + PUBLISH)
 
+    def test_bundle_selects_the_version_for_the_main_push(self):
+        workflow = (ROOT / ".github/workflows/test-bundles.yml").read_text()
+        self.assertIn(".commit.sha == $sha", workflow)
+        self.assertIn("plane/runtime:$version", workflow)
+        self.assertNotIn("Qualified runtime ", workflow)
+
     def test_release_line_numbers_and_retry(self):
         select_tag = runpy.run_path(ROOT / "scripts/allocate-test-tag.py")["select_tag"]
         tags = ["v0.1.2", "v0.1.9", "v0.1.10", "v0.1.11-rc.1", "v0.2.20", "v0.1.099"]

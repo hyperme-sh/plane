@@ -13,7 +13,7 @@ jobs:
   public-core:
     outputs:
       version: ${{ steps.candidate.outputs.version }}
-
+      digest: ${{ steps.candidate.outputs.digest }}
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     defaults:
       run:
