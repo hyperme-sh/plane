@@ -1986,7 +1986,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
                 "last_uptime_s": body.uptime_s if body.uptime_s is not None else device.last_uptime_s,
                 "last_thermal_c": body.thermal_c if body.thermal_c is not None else device.last_thermal_c,
                 "sell_state": (device.sell_state if body.sell_state in (None, SellState.PAUSED)
-                               or device.sell_state == SellState.PAUSED else body.sell_state),
+                               else body.sell_state),
             }
         )
         reported_shape = body.hardware_shape if updated.role is PlaneRole.HOST else None

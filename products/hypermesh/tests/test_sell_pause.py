@@ -215,6 +215,13 @@ async def test_sell_pause_openapi_and_agent_contract(http_client, tenant_headers
     assert portal.status_code == 200
     agx = next(row for row in portal.json() if row["id"] == str(FYBER_AGX_DEVICE_ID))
     assert agx["sell_state"] == "paused"
+    for posture in ("selling", "paused"):
+        heartbeat = await http_client.post(
+            "/api/v1/hypermesh/agent/heartbeat", headers=headers,
+            json={"device_id": str(FYBER_AGX_DEVICE_ID), "sell_state": posture},
+        )
+        assert heartbeat.status_code == 200
+        assert heartbeat.json()["sell_state"] == "selling"
     assert agx["path_b_state"] == "green"
 
 
