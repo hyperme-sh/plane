@@ -1547,3 +1547,70 @@ def test_marketplace_atomic_replay_and_conflicts(owner_schema):
     with engine.begin() as db:
         assert not db.scalar(text("SELECT count(*) FROM tenants"))
         assert db.scalar(text("SELECT legal_name FROM organizations")) == "unrelated"
+
+
+@pytest.mark.parametrize("channel,minimum,maximum,rate", [
+    ("first-contact", 94, 8192, 10), ("contact-lanes", 32, 65536, 30),
+])
+def test_acl_lane_storage(owner_schema, monkeypatch, channel, minimum, maximum, rate):
+    import base64
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from current_schema import migration_sql
+    from hypermesh_service import acl_lanes as api
+
+    engine, _ = owner_schema
+    with engine.begin() as db:
+        db.exec_driver_sql(migration_sql("0071.sql"))
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.ACL_LANES, token)
+    lane = dict(channel=channel, lane_id=token_hex(32))
+    root = "/hypermesh/internal/acl/lanes/"
+    with TestClient(app, headers={"Authorization": "Bearer " + token}) as client:
+        def append(data, status=200):
+            encoded = base64.b64encode(data).decode("ascii")
+            response = client.post(root + "append", json=dict(lane, ciphertext=encoded))
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.json() == dict(lane, id=hashlib.sha256(data).hexdigest())
+            if status == 429:
+                assert response.headers["retry-after"] == "60"
+
+        def read(**changes):
+            target = {**lane, **changes}
+            response = client.post(root + "read", json=target)
+            assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+            assert response.json()["lane_id"] == target["lane_id"]
+            return response.json()["messages"]
+
+        assert client.post(root + "read", json=lane, headers={"Authorization": "Bearer wrong"}).status_code == 403
+        assert client.post(root + "append", json=dict(lane, ciphertext="!")).status_code == 400
+        append(b"x" * (minimum - 1), 400)
+        append(b"x" * (maximum + 1), 400)
+        first = b"x" * maximum
+        append(first)
+        with engine.begin() as db:
+            expiry = db.scalar(text("SELECT expires_at FROM sociacl_lane_messages"))
+        for i in range(rate - 1):
+            append(bytes([i]) * minimum)
+        append(first)
+        append(b"z" * minimum, 429)
+        rows = read()
+        assert len(rows) == rate
+        assert rows[0]["ciphertext"] == base64.b64encode(first).decode("ascii")
+        assert read(lane_id=token_hex(32)) == []
+        assert read(channel="first-contact" if channel == "contact-lanes" else "contact-lanes") == []
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT min(expires_at) FROM sociacl_lane_messages")) == expiry
+            db.exec_driver_sql("UPDATE sociacl_lane_messages SET created_at=now()-interval '8 days', "
+                               "expires_at=now()-interval '1 day'")
+        assert read() == []
+        append(first)
+        assert read() == rows[:1]
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM sociacl_lane_messages")) == 1

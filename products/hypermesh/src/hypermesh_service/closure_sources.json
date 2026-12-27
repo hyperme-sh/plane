@@ -153,6 +153,7 @@
     "social_post_grants": "other_owner_or_payload",
     "sociacl_checkpoint_requests": "other_owner_or_payload",
     "sociacl_keyring_state": "other_owner_or_payload",
+    "sociacl_lane_messages": "other_owner_or_payload",
     "sociacl_recovery_sessions": "other_owner_or_payload",
     "sociacl_share_links": "other_owner_or_payload",
     "sociacl_witness_policy": "other_owner_or_payload",
