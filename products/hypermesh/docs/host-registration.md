@@ -298,3 +298,12 @@ commits af15e810, a78a9356 and 6d5f0374. Destination service dependency/containe
 closure and runtime cutover remain separate Phase C gates. Owner integration
 regressions are retained here and must run against a qualified fixture before
 claiming standalone service or live MACMINI-1 acceptance.
+
+## TEST marketplace prerequisite
+
+On the TEST Compose deployment, schema startup accepts the fixed active tenant
+and primary organization IDs in `PLANE_TEST_MARKETPLACE_FIXTURE`. It creates
+missing rows together and rejects conflicting or inactive records. The startup
+renter remains separate. An absent fixture leaves the database unchanged by
+this step. The operator still completes the verified Host grant, browser
+approval and device proof above. No device or certification is seeded.

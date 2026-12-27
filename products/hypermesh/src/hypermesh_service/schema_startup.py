@@ -243,6 +243,8 @@ def main() -> int:
     try:
         ensure_schema(engine)
         ensure_s3rch_test_tenant(engine)
+        from hypermesh_service import marketplace_fixture
+        marketplace_fixture.ensure(engine)
     finally:
         engine.dispose()
     if os.environ.get("ACCOUNTING_BACKEND", "internal") == "internal":
