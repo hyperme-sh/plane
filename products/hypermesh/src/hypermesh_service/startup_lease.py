@@ -61,10 +61,18 @@ def reconcile(db, catalog, foreign):
                 'ended','renter','cancelled',true,1,0,0,now(),now())
         ON CONFLICT (id) DO NOTHING
     """), params)
-    if not db.execute(text("""
+    if not matches_lease(db, params, check_catalog=True):
+        raise ValueError("Conflicting lease")
+    return dict(organization_id=str(ORG), lease_id=str(LEASE), catalog_id=catalog,
+                foreign_catalog_id=foreign)
+
+
+def matches_lease(db, params, *, check_catalog=False):
+    match = " AND catalog_id=:catalog AND class_id=:hardware FOR SHARE" if check_catalog else " FOR SHARE"
+    return db.execute(text("""
         SELECT 1 FROM hypermesh_leases
         WHERE id=:lease AND tenant_id=:tenant AND renter_user_id=:owner
-          AND renter_organization_id=:org AND catalog_id=:catalog AND class_id=:hardware
+          AND renter_organization_id=:org
           AND kind='p2_loaded_model' AND status='ended' AND purpose='renter'
           AND gateway_run_state='cancelled' AND self_use AND reserved_hours=1
           AND token_count=0 AND loaded_hours=0 AND created_at=ended_at
@@ -72,11 +80,8 @@ def reconcile(db, catalog, foreign):
           AND accounting_backend IS NULL AND NOT payment_test_credit_available AND accounting_ref IS NULL AND contract_id IS NULL AND checkout_url IS NULL
           AND gross_cents IS NULL AND payment_amount_atoms IS NULL
           AND financial_activity_at IS NULL AND activated_at IS NULL
-        FOR SHARE
-    """), params).scalar_one_or_none():
-        raise ValueError("Conflicting lease")
-    return dict(organization_id=str(ORG), lease_id=str(LEASE), catalog_id=catalog,
-                foreign_catalog_id=foreign)
+
+    """ + match), params).scalar_one_or_none()
 
 
 def main():
