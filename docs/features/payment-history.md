@@ -33,7 +33,7 @@ the commitment and serializes each tenant identifier in the same transaction.
 Identical retries against a valid commitment return the original row. Changed
 inputs conflict (409). Without an identifier, each request creates a row.
 
-[TEST configuration](https://github.com/FyberLabs/infra/pull/5439) declares a
+The TEST fixture catalog declares a
 single zero-value commitment for the primary payer. The existing TEST-only
 marketplace setup prepares it without editing conflicting records or restoring
 retired identities. No provider, wallet or payment event is involved.
