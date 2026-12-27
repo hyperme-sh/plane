@@ -1820,10 +1820,12 @@ def test_group_changes_and_outbox(directory_membership, monkeypatch):
         change("remove", 403, token=read)
         change("remove", 403, header=str(ids["other"]))
         change("remove", 404, header=str(ids["other"]), tenant_id=str(ids["other"]))
+        with engine.begin() as db:
+            db.exec_driver_sql("CREATE TABLE service_tenants(tenant_id uuid PRIMARY KEY)")
         change("remove", 503)  # Missing outbox must roll back the delete.
         assert member() is True
         with engine.begin() as db:
-            db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb)")
+            db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb, created_at timestamptz DEFAULT now(), delivered_at timestamptz)")
         assert change("remove", 200) == str(ids["link"])
         assert member() is False
         change("remove", 404)
@@ -1842,3 +1844,25 @@ def test_group_changes_and_outbox(directory_membership, monkeypatch):
             event = events[uuid.uuid5(uuid.NAMESPACE_URL, f"user-service:{tenant}:{kind}:{link}")]
             assert event["service"] == "user-service" and event["event_type"] == kind
             assert event["payload"] == {**query, "user_id": str(ids["person"]), f"{verb}_by_user_id": actor}
+
+
+    from hypermesh_service.owner_event_relay import relay_membership_batch
+
+    sent = []
+
+    def fail(identifier, envelope):
+        sent.append(identifier)
+        raise RuntimeError("Unavailable")
+
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT tenant_id FROM service_tenants")) == ids["tenant"]
+    with pytest.raises(RuntimeError, match="Unavailable"):
+        relay_membership_batch(engine, ids["tenant"], fail)
+
+    def deliver(identifier, envelope):
+        sent.append(identifier)
+
+    assert relay_membership_batch(engine, ids["other"], deliver) == 0
+    assert relay_membership_batch(engine, ids["tenant"], deliver) == 3
+    assert sent[0] == sent[1] and set(sent) == set(events)
+    assert relay_membership_batch(engine, ids["tenant"], deliver) == 0

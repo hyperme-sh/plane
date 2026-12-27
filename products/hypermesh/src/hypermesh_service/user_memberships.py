@@ -38,6 +38,8 @@ def publish(db, body, membership_id):
                                          event_type=kind, payload=payload.to_envelope_payload())
     validate_event_envelope(envelope)
     event_id = uuid5(NAMESPACE_URL, f"user-service:{body.tenant_id}:{kind}:{membership_id}")
+    db.execute(text("INSERT INTO service_tenants(tenant_id) VALUES (:tenant) ON CONFLICT DO NOTHING"),
+               {"tenant": body.tenant_id})
     db.execute(text("""
         INSERT INTO service_outbox(id, tenant_id, envelope)
         VALUES (:id, :tenant, CAST(:envelope AS jsonb))

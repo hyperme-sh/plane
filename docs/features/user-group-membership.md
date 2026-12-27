@@ -29,3 +29,8 @@ the User directory event together. Each re-add gets a fresh ID. Duplicate
 adds return 409 and absent removals return 404. After an ambiguous transport
 failure, reconcile current membership before issuing another change.
 No User traffic switches with this contract.
+
+The Plane membership relay uses `HYPERMESH_EVENTS_INGEST_URL` and the User
+producer credential `USER_EVENTS_PRODUCER_TOKEN`. Configure both before
+switching writes. Without them events remain pending. The relay sends only
+User membership facts and retries failed deliveries with the original event ID.
