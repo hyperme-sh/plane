@@ -8,6 +8,7 @@ from hypermesh_service.startup_lease import database
 
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
 PAYER = "305c5037-e850-5069-a782-b65ff6320d80"
+USAGE_COMMITMENT = "eac34891-0f81-4c04-9247-ebd5b9ad1c60"
 PRIMARY = "6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04"
 
 
@@ -25,10 +26,16 @@ def ensure(engine):
     payer = os.environ.get("PLANE_TEST_PRIMARY_PAYER")
     if payer is not None and payer != PAYER:
         raise ValueError("Unexpected TEST primary payer")
-    reconcile(engine, payer=payer)
+    commitment = os.environ.get("PLANE_TEST_USAGE_COMMITMENT")
+    if commitment is not None:
+        if commitment != USAGE_COMMITMENT or payer != PAYER:
+            raise ValueError("Unexpected TEST usage commitment")
+        reconcile(engine, payer=payer, commitment=commitment)
+    else:
+        reconcile(engine, payer=payer)
 
 
-def reconcile(engine, *, payer=None):
+def reconcile(engine, *, payer=None, commitment=None):
     params = dict(tenant=TENANT, name="hyperme.sh TEST", org=PRIMARY, legal="Primary TEST organization")
     with engine.begin() as db:
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), params)
@@ -49,7 +56,8 @@ def reconcile(engine, *, payer=None):
         """), params):
             raise ValueError("Conflicting TEST primary organization")
         if payer is not None:
-            prepare_payer(db, params)
+            if prepare_payer(db, params) and commitment:
+                prepare_usage(db, commitment)
 
 
 def prepare_payer(db, params):
@@ -75,3 +83,24 @@ def prepare_payer(db, params):
           AND keycloak_sub=:payer AND email=:email AND role_id IS NULL
     """), values):
         raise ValueError("Conflicting TEST primary payer")
+    return True
+
+
+def prepare_usage(db, commitment):
+    """Prepare one non-provider record for the declared TEST payer."""
+    params = dict(id=commitment, tenant=TENANT, payer=PAYER, owner=PAYER)
+    db.execute(text("""
+        INSERT INTO billing_records
+          (id, tenant_id, scope, actor, user_id, payment_type, currency, amount, status, metadata)
+        VALUES (:id, :tenant, 'commitment', 'user', CAST(:owner AS uuid), 'test_internal',
+                'usd', 0, 'recorded', jsonb_build_object('actor_sub', CAST(:payer AS text)))
+        ON CONFLICT DO NOTHING
+    """), params)
+    if not db.scalar(text("""
+        SELECT 1 FROM billing_records WHERE id=:id AND tenant_id=:tenant
+          AND user_id=CAST(:owner AS uuid) AND scope='commitment' AND actor='user'
+          AND payment_type='test_internal' AND currency='usd' AND amount=0 AND status='recorded'
+          AND customer_reference IS NULL AND subscription_reference IS NULL
+          AND metadata=jsonb_build_object('actor_sub', CAST(:payer AS text)) FOR SHARE
+    """), params):
+        raise ValueError("Conflicting TEST usage commitment")
