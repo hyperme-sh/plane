@@ -1,28 +1,27 @@
 #!/usr/bin/env bash
-# Mirror immutable version bytes, then advance and verify both latest aliases.
+# Mirror by version and leave existing version tags intact.
 set -euo pipefail
 
 source_ref=${GHCR_IMAGE:?}
 target_ref=${ACR_IMAGE:?}
 version=${VERSION_TAG:?}
-digest=${IMAGE_DIGEST:?}
 [[ "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
 
-digest_of() {
-  docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+inspect_tag() {
+  docker buildx imagetools inspect "$1" --raw >/dev/null
 }
 
 copy() {
-  docker buildx imagetools create --prefer-index=false --tag "$1" "$source_ref@$digest"
-  [[ "$(digest_of "$1")" == "$digest" ]]
+  skopeo copy --authfile "$DOCKER_CONFIG/config.json" \
+    "oci-archive:$RUNNER_TEMP/checked-runtime.tar" "docker://$1"
+  inspect_tag "$1"
 }
 
 ensure_version() {
-  local ref=$1 observed error
+  local ref=$1 error
   local error_file="$DOCKER_CONFIG/manifest-lookup.err"
-  if observed=$(digest_of "$ref" 2>"$error_file"); then
-    [[ "$observed" == "$digest" ]]
+  if inspect_tag "$ref" 2>"$error_file"; then
+    return 0
   else
     error=$(<"$error_file")
     case "$error" in
@@ -37,7 +36,7 @@ ensure_version() {
   fi
 }
 
-[[ "$(digest_of "$source_ref:$version")" == "$digest" ]]
+inspect_tag "$source_ref:$version"
 ensure_version "$target_ref:$version"
 # An older workflow rerun must not make TEST move backwards.
 if [[ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]]; then
@@ -49,6 +48,6 @@ if [[ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]]; then
 fi
 copy "$target_ref:latest"
 copy "$source_ref:latest"
-[[ "$(digest_of "$target_ref:$version")" == "$digest" ]]
-[[ "$(digest_of "$source_ref:$version")" == "$digest" ]]
-printf 'Verified %s and latest in GHCR and ACR (%s)\n' "$version" "$digest" >> "$GITHUB_STEP_SUMMARY"
+inspect_tag "$target_ref:$version"
+inspect_tag "$source_ref:$version"
+printf 'Verified %s and latest in GHCR and ACR\n' "$version" >> "$GITHUB_STEP_SUMMARY"

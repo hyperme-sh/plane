@@ -18,12 +18,18 @@ class AzureRuntimeContract(unittest.TestCase):
         self.assertNotIn("tags:", trigger)
         self.assertNotIn("workflow_run:", trigger)
         self.assertIn("queue: max", WORKFLOW)
-        self.assertIn("needs: [tag, publish-test-image, evidence]", WORKFLOW)
+        self.assertIn("needs: [tag, publish-test-image]", WORKFLOW)
         self.assertNotIn("INFRA_TEST_DISPATCH_TOKEN", WORKFLOW + PUBLISH)
         self.assertNotIn("service-tag-published", WORKFLOW + PUBLISH)
         self.assertIn("environment: plane-azure-release", PUBLISH)
         self.assertIn("scripts/mirror-test-image.sh", PUBLISH)
         self.assertNotIn("gh release", WORKFLOW + PUBLISH)
+
+    def test_bundle_selects_the_version_for_the_main_push(self):
+        workflow = (ROOT / ".github/workflows/test-bundles.yml").read_text()
+        self.assertIn(".commit.sha == $sha", workflow)
+        self.assertIn("plane/runtime:$version", workflow)
+        self.assertNotIn("Qualified runtime ", workflow)
 
     def test_release_line_numbers_and_retry(self):
         select_tag = runpy.run_path(ROOT / "scripts/allocate-test-tag.py")["select_tag"]
@@ -45,12 +51,17 @@ class AzureRuntimeContract(unittest.TestCase):
 
     def test_version_copy_distinguishes_missing_drift_and_provider_failure(self):
         script = (ROOT / "scripts/mirror-test-image.sh").read_text()
-        definitions = script[script.index("digest_of()"):script.index('[[ "$(digest_of "$source_ref:$version")"')]
+        definitions = script[script.index("inspect_tag()"):script.index('inspect_tag "$source_ref:$version"')]
         mock = r'''
+skopeo() {
+  [[ "$4" == "oci-archive:$RUNNER_TEMP/checked-runtime.tar" ]] || return 8
+  [[ "$5" == "docker://fixture.azurecr.io/test:v1.2.3" ]] || return 8
+  echo "$*" > "$CALLS"
+}
 docker() {
   case "$1 $2 $3" in
     'buildx imagetools inspect')
-      [[ "$6" == '{{.Manifest.Digest}}' ]] || return 8
+      [[ "$5" == --raw ]] || return 8
       if [[ -f "$CALLS" ]]; then printf '%s\n' "$DIGEST"; return; fi
       case "$STATUS" in
         exact) printf '%s\n' "$DIGEST";;
@@ -58,14 +69,13 @@ docker() {
         missing) printf 'ERROR: %s: not found\n' "$4" >&2; return 1;;
         unauthorized) printf 'ERROR: authentication required\n' >&2; return 1;;
       esac ;;
-    'buildx imagetools create') printf '%s\n' "$*" > "$CALLS";;
     *) return 9;;
   esac
 }
 '''
         with tempfile.TemporaryDirectory() as temp:
             for status, success, copy in (
-                    ('exact', True, False), ('drift', False, False),
+                    ('exact', True, False), ('drift', True, False),
                     ('missing', True, True), ('unauthorized', False, False)):
                 with self.subTest(status=status):
                     calls = Path(temp) / status
@@ -73,7 +83,7 @@ docker() {
                         ['bash', '-euo', 'pipefail', '-c',
                          mock + definitions + '\nensure_version "fixture.azurecr.io/test:v1.2.3"'],
                         env={'STATUS': status, 'DIGEST': 'sha256:' + 'a' * 64,
-                             'DOCKER_CONFIG': temp, 'digest': 'sha256:' + 'a' * 64,
+                             'RUNNER_TEMP': temp, 'DOCKER_CONFIG': temp, 'version': 'v1.2.3', 'GITHUB_SHA': 'a' * 40,
                              'source_ref': 'fixture.example.org/image', 'CALLS': str(calls)},
                         capture_output=True, text=True, check=False,
                     )

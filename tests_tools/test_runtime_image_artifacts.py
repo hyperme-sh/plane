@@ -29,7 +29,7 @@ def uploads():
     return found
 
 
-def test_runtime_images_use_registry_handoff_instead_of_actions_archives():
+def test_legacy_runtime_archives_stay_removed():
     assert not uploads()
     for filename in ('service.yml', 'core.yml'):
         assert 'docker save ' not in (WORKFLOWS / filename).read_text()
@@ -131,9 +131,19 @@ def test_main_build_publishes_its_own_qualified_image():
         assert not any('upload-artifact' in step.get('uses', '') for step in writer['steps'])
 
 
-def test_only_on_demand_core_qualification_retains_an_actions_artifact():
+def test_main_runtime_handoff_and_on_demand_core_retention():
     for workflow in WORKFLOWS.glob("*.yml"):
         uploads = workflow_upload_steps(workflow.read_text())
+        if workflow.name == 'service.yml':
+            [(condition, upload)] = uploads
+            assert condition == MAIN_HANDOFF
+            assert 'name: checked-runtime' in upload
+            assert 'path: ${{ runner.temp }}/checked-runtime.tar' in upload
+            assert 'retention-days: 1' in map(str.strip, upload.splitlines())
+            mirror = (WORKFLOWS / 'publish-azure-runtime.yml').read_text()
+            assert 'actions/download-artifact@' in mirror
+            assert 'name: checked-runtime' in mirror
+            continue
         if workflow.name != 'core.yml':
             assert not uploads, workflow.name
             continue
@@ -165,8 +175,14 @@ def test_core_is_published_by_the_same_main_workflow_using_the_allocated_tag():
 
 def test_core_advance_aliases_exclude_obsolete_test_channel():
     core = (WORKFLOWS / 'core.yml').read_text()
-    assert 'repo:ghcr.io/hyperme-sh/plane/core' in core or 'repo=ghcr.io/hyperme-sh/plane/core' in core
-    assert 'for tag in latest test' not in core
+    assert 'GHCR_IMAGE: ghcr.io/hyperme-sh/plane/core' in core
+    assert 'CORE_ALIASES: "true"' in core
+    assert 'steps.recover' not in core
+    assert 'imagetools create' not in core
+    publisher = (ROOT / 'scripts/publish-version-image.sh').read_text()
+    assert 'for tag in latest "${VERSION_TAG%.*}"' in publisher
+    assert '--all "$snapshot" "docker://$GHCR_IMAGE:$tag"' in publisher
+    assert 'for tag in latest test' not in publisher
     assert 'plane/core:test' not in core
 
 
@@ -207,6 +223,6 @@ def test_azure_identity_is_limited_to_the_registry_mirror():
     caller = yaml.load((WORKFLOWS / 'service.yml').read_text(), Loader=yaml.BaseLoader)
     mirror = yaml.load((WORKFLOWS / 'publish-azure-runtime.yml').read_text(), Loader=yaml.BaseLoader)
     assert caller['jobs']['mirror']['permissions']['id-token'] == 'write'
-    assert caller['jobs']['mirror']['with']['digest'] == '${{ needs.publish-test-image.outputs.digest }}'
+    assert 'digest' not in caller['jobs']['mirror']['with']
     assert all('id-token' not in job.get('permissions', {}) for name, job in caller['jobs'].items() if name != 'mirror')
     assert mirror['jobs']['publish']['environment'] == 'plane-azure-release'
