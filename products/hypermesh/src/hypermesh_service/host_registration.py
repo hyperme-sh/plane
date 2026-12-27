@@ -162,7 +162,10 @@ async def owner(session, tenant_id: uuid.UUID, claims: dict, *, resolved=None, e
         user_ids.append(uuid.UUID(claims["sub"]))
     except ValueError:
         pass
-    banned = await subject_banned(session, tenant_id, users=user_ids, groups=member.group_ids)
+    banned = await subject_banned(
+        session, tenant_id, users=user_ids, groups=member.group_ids,
+        registration_org=binding.organization_id,
+    )
     if banned:
         raise HTTPException(403, "Host registration is blocked by an active ban")
     if resolved is not None:
