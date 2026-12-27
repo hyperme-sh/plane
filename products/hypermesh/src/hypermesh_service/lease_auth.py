@@ -224,6 +224,9 @@ def renter_exchange_may_access_lease(
 async def current_billing_principal(request,tenant_id,body_renter=None):
     """Current User grants supersede cached portal groups in scoped mode."""
     import os
+    from hypermesh_service.startup_lease import TENANT as startup_tenant
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test" and tenant_id == startup_tenant:
+        raise HTTPException(403, LEASE_CREATE_CAN_CHECKOUT_REQUIRED)
     principal=require_lease_create_principal(request,tenant_id)
     if os.environ.get('USER_SCOPED_AUTHORITY_REQUIRED')=='1':
         from hypermesh_service.organization_authority import billing_context

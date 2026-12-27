@@ -633,6 +633,9 @@ def create_app(
     app.include_router(quota_grant_router, prefix="/api/v1")
     from hypermesh_service.api_keys import router as api_keys_router
     app.include_router(api_keys_router, prefix="/api/v1")
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test":
+        from hypermesh_service.startup_owners import router as startup_router
+        app.include_router(startup_router, prefix="/api/v1")
     from hypermesh_service.safety_flags import router as safety_flags_router
 
     app.include_router(safety_flags_router, prefix="/api/v1")
