@@ -51,10 +51,13 @@ def tenant_state(session, tenant):
     return "active" if active else "inactive"
 
 
-def bindings(session):
+def bindings(session, *, fleet=False):
     # load_rows_snapshot already scoped this transaction to the declared
     # marketplace. No cross-tenant device or membership searches.
     marketplace = tenant_state(session, TENANT) if MARKETPLACE_TENANT_ID == TENANT else "mismatch"
+    if fleet:
+        session.execute(text("SELECT set_config('app.current_tenant_id',:tid,true)"), {"tid": str(STARTUP_TENANT)})
+        return {"marketplace": marketplace, "startup": tenant_state(session, STARTUP_TENANT)}
     primary = session.scalar(text("SELECT 1 FROM organizations WHERE tenant_id=:tenant AND id=:org"),
                              {"tenant": TENANT, "org": PRIMARY})
     org = session.scalar(text("""
@@ -67,7 +70,7 @@ def bindings(session):
             "owner": owner, "startup": tenant_state(session, STARTUP_TENANT)}
 
 
-def snapshot(env):
+def snapshot(env, *, fleet=False):
     engine = create_engine(database(env), hide_parameters=True, connect_args={
         "options": "-c default_transaction_read_only=on -c statement_timeout=10000",
         "connect_timeout": 5,
@@ -79,7 +82,7 @@ def snapshot(env):
             source = SqlPersistSession(lambda: nullcontext(session))
             rows = source.load_rows_snapshot(TABLES, TENANT)
             reserved = source.reserved_lab_devices(TENANT)
-            states = bindings(session)
+            states = bindings(session, fleet=fleet)
     finally:
         engine.dispose()
     return HypermeshStore(Inventory(rows, reserved)), states
@@ -158,7 +161,7 @@ def catalog_state(entry, expected_class):
     return "certified" if entry.certified else "uncertified"
 
 
-def report(store, bindings):
+def report(store, bindings, *, fleet=False):
     now = datetime.now(UTC)
     eligible = {catalog: {device.id for device in list_renter_host_devices(store, TENANT, catalog)}
                 for catalog in CATALOGS}
@@ -168,6 +171,27 @@ def report(store, bindings):
     for catalog, hardware in zip(CATALOGS, (HardwareClassId.AGX_LARGE, HardwareClassId.NX_VOLUME), strict=True):
         states["catalog/" + catalog] = catalog_state(store.catalog_for(TENANT).get(catalog), hardware)
     lines = []
+    if fleet:
+        hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]
+        for catalog in CATALOGS:
+            result = "unavailable"
+            if states["marketplace"] == "active" and states["catalog/" + catalog] == "certified":
+                for device in hosts:
+                    reason = assessment(store, [device], catalog, eligible[catalog], certified, now)
+                    if reason == "candidate":
+                        result = reason
+                        break
+                    if reason == "tunnel_pending":
+                        result = reason
+            lines.append(f"TEST capacity fleet {catalog} {result}")
+    else:
+        lines.extend(named_report(store, devices, states, eligible, certified, now))
+    lines.extend(f"TEST inventory {key} {value}" for key, value in states.items())
+    return "\n".join(lines)
+
+
+def named_report(store, devices, states, eligible, certified, now):
+    """Compatibility for the original Infra client during rollout."""
     for host in HOSTS:
         named = [d for d in devices if (d.host_name or "").lower() == host.lower()]
         matches = [d for d in named if d.archived_at is None]
@@ -176,9 +200,7 @@ def report(store, bindings):
             reason = assessment(store, matches, catalog, eligible[catalog], certified, now)
             if reason == "candidate" and states["marketplace"] != "active":
                 reason = "ineligible"
-            lines.append(f"TEST capacity {host} {catalog} {reason}")
-    lines.extend(f"TEST inventory {key} {value}" for key, value in states.items())
-    return "\n".join(lines)
+            yield f"TEST capacity {host} {catalog} {reason}"
 
 
 def unique(pairs):
@@ -195,10 +217,16 @@ def main():
     logging.disable(logging.CRITICAL)
     try:
         raw = sys.stdin.buffer.read(1025)
-        if len(raw) > 1024 or json.loads(raw.decode("ascii"), object_pairs_hook=unique) != {
-                "hosts": list(HOSTS), "catalogs": list(CATALOGS)}:
+        if len(raw) > 1024:
             raise ValueError("Unexpected inventory")
-        result = report(*snapshot(os.environ))
+        query = json.loads(raw.decode("ascii"), object_pairs_hook=unique)
+        catalogs = {"catalogs": list(CATALOGS)}
+        if query == catalogs:
+            result = report(*snapshot(os.environ, fleet=True), fleet=True)
+        elif query == dict(catalogs, hosts=list(HOSTS)):
+            result = report(*snapshot(os.environ))
+        else:
+            raise ValueError("Unexpected inventory")
     except Exception:
         raise SystemExit("TEST capacity unavailable") from None
     finally:

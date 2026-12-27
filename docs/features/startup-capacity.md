@@ -7,23 +7,20 @@ TEST inventory workflow runs
 It supplies the TEST deployment tier for this process. Plane checks the
 issuer and Compose database identity before opening a read-only connection.
 
-The command accepts only the following request on standard input.
+The fleet request contains only the two scenario catalogs.
 
 ```json
-{"hosts":["AGX64-1","J4012-1","MACMINI-1"],"catalogs":["llama-3.1-8b-q4","llama-3.1-8b-q4-nx"]}
+{"catalogs":["llama-3.1-8b-q4","llama-3.1-8b-q4-nx"]}
 ```
 
-It prints six capacity lines in host then catalog order. Each has the form
-`TEST capacity HOST CATALOG REASON`. A complete report exits successfully
-even when no host qualifies. An invalid request or failed snapshot exits
-with an error and no inventory.
+Plane reports one `TEST capacity fleet CATALOG RESULT` line per model.
+It checks every active marketplace Host by device identity until a candidate
+qualifies. A candidate takes precedence over a pending tunnel, which takes
+precedence over unavailable capacity. No name, owner binding or fleet size
+is prescribed. The original fixed request remains readable during rollout.
 
-Plane reads placement data and reservations for the marketplace tenant in
-one repeatable-read transaction, then evaluates a detached copy. Host names
-match case-insensitively among active records. Missing hosts or catalogs
-yield `missing` and duplicate names yield `ambiguous`. Other reasons include
-`not_enrolled`, `heartbeat_missing`, `stale`, `wrong_channel`, `paused`,
-`class_mismatch`, `uncertified`, `occupied` and `ineligible`.
+Plane reads marketplace placement data and reservations in one read-only
+snapshot. It evaluates a detached copy using native renter placement.
 The latest heartbeat must report a TEST build. The environment and the
 specific catalog pair must be certified. Plane uses its renter host chooser,
 including scheduling holds and model fit.
@@ -38,14 +35,7 @@ and foreign isolation.
 
 ## Diagnosing missing rows
 
-The same snapshot emits thirteen fixed `TEST inventory` states. The marketplace
-must match the declared TEST tenant and be active. A mismatch never widens the
-device query. Plane checks the primary organization and the declared host
-subject's organization binding separately from the startup renter tenant's
-activation. A binding does not establish login or membership validity.
-
-The fleet state distinguishes an empty host inventory from archived records
-and active records with or without enrollment. Each declared host reports
-registration and organization separately. Plane checks both catalog entries
-for presence, hardware class and certification even when every host is absent.
-Device and tenant identifiers, serials and other host names stay private.
+The five fleet diagnostics cover the marketplace, startup renter, aggregate
+Host enrollment and each catalog. An empty marketplace view says nothing
+about enrollment elsewhere. A tenant mismatch never widens the query.
+Fleet reports omit device identifiers, names and owner details.
