@@ -29,7 +29,7 @@ from hypermesh_service.experimental_classes import (
     experimental_enrollment_enabled,
     halo_vulkan_test_enabled,
 )
-from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME, runtime_image
+from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME, runtime_image_ok
 
 
 CATALOG_LLAMA_8B = "llama-3.1-8b-q4"
@@ -62,11 +62,17 @@ def _backfill_llama_8b_qualification(catalog, catalog_id=CATALOG_LLAMA_8B, class
         "quant": "Q4_K_M",
         "format": "gguf",
     }
-    if row.class_id != class_id:
+    if row.origin != CatalogOrigin.SEED or row.class_id != class_id:
         return
     image = row.image_ref or ""
-    if row.origin == CatalogOrigin.SEED and image.startswith(_LEGACY_LLAMA_REPOSITORY + "@sha256:"):
-        row = row.model_copy(update={"image_ref": SEEDED_LLAMA_RUNTIME})
+    from hypermesh_service.experimental_classes import experimental_enrollment_enabled
+    if experimental_enrollment_enabled() and (
+        image == _LEGACY_LLAMA_REPOSITORY + ":test"
+        or image.startswith(_LEGACY_LLAMA_REPOSITORY + "@sha256:")
+    ):
+        row = row.model_copy(update={
+            "image_ref": SEEDED_LLAMA_RUNTIME, "certified": False, "tokens_per_sec": None,
+        })
         catalog[catalog_id] = row
     for key, expected in pins.items():
         current = getattr(row, key)
@@ -88,7 +94,7 @@ def _seed_gateway_secret() -> str:
 def _backfill_llama_8b_size_bytes(catalog) -> None:
     """Fill missing artifact size without replacing an existing measurement."""
     row = catalog[CATALOG_LLAMA_8B]
-    if row.size_bytes is not None:
+    if row.origin != CatalogOrigin.SEED or row.class_id != HardwareClassId.AGX_LARGE or row.size_bytes is not None:
         return
     catalog[CATALOG_LLAMA_8B] = row.model_copy(
         update={"size_bytes": LLAMA_8B_SIZE_BYTES}
@@ -107,7 +113,9 @@ HALO_VULKAN_SHA256 = "sha256:fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e
 def seed_halo_vulkan_fixture(store, tenant_id) -> None:
     if not halo_vulkan_test_enabled():
         return
-    image = runtime_image(HALO_VULKAN_IMAGE)
+    if not runtime_image_ok(HALO_VULKAN_IMAGE):
+        return
+    image = HALO_VULKAN_IMAGE
     classes = store.classes_for(tenant_id)
     if HALO_VULKAN_CLASS_ID not in classes:
         classes[HALO_VULKAN_CLASS_ID] = HardwareClass(
@@ -237,6 +245,12 @@ def seed_marketplace(store) -> None:
         loaded_hour,
     ) in CATALOG_PACK:
         if catalog_id in catalog:
+            row = catalog[catalog_id]
+            if (row.origin == CatalogOrigin.SEED and row.class_id == class_id
+                    and not all((row.file_hash, row.onboarding_source_ref, row.size_bytes,
+                                 row.runtime, runtime_image_ok(row.image_ref)))
+                    and (row.certified or row.tokens_per_sec is not None)):
+                catalog[catalog_id] = row.model_copy(update={"certified": False, "tokens_per_sec": None})
             continue
         catalog[catalog_id] = CatalogEntry(
             id=catalog_id,

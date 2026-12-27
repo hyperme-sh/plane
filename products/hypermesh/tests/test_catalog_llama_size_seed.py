@@ -51,3 +51,24 @@ def test_startup_backfill_is_null_only_and_persists(existing):
             update={"size_bytes": SIZE if existing is None else existing}
         ).model_dump()
         assert actual["whisper-small"].model_dump() == other.model_dump()
+
+
+@pytest.mark.parametrize("suffix", [":test", "@sha256:" + "f" * 64])
+def test_test_channel_restart(monkeypatch, suffix):
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setenv("HYPERMESH_HALO_VULKAN_TEST_FIXTURE", "1")
+    monkeypatch.delenv("HYPERMESH_RUNTIME_IMAGE_REPOSITORIES", raising=False)
+    session = MemoryPersistSession()
+    rows = new_seeded_store(session).catalog_for(MARKETPLACE_TENANT_ID)
+    repository = "ghcr.io/hyperme-sh/llama-runtime"
+    for key in (CATALOG_LLAMA_8B, CATALOG_LLAMA_8B + "-nx"):
+        assert rows[key].image_ref == repository + ":latest"
+        rows[key] = rows[key].model_copy(update={"image_ref": repository + suffix, "certified": True})
+    for _ in range(2):
+        rows = new_seeded_store(session).catalog_for(MARKETPLACE_TENANT_ID)
+        for row in rows.values():
+            assert not row.certified
+            if row.image_ref:
+                assert row.image_ref == repository + ":latest"
+                assert row.file_hash and row.onboarding_source_ref and row.size_bytes == SIZE
+                assert row.runtime == "nvidia"
