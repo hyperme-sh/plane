@@ -6,9 +6,6 @@ on:
       version:
         required: true
         type: string
-      digest:
-        required: true
-        type: string
 
 permissions: {}
 
@@ -24,7 +21,6 @@ jobs:
       id-token: write
     env:
       VERSION_TAG: ${{ inputs.version }}
-      IMAGE_DIGEST: ${{ inputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

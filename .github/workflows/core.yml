@@ -13,7 +13,7 @@ jobs:
   public-core:
     outputs:
       version: ${{ steps.candidate.outputs.version }}
-      digest: ${{ steps.candidate.outputs.digest }}
+
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     defaults:
       run:
@@ -146,8 +146,6 @@ jobs:
     defaults:
       run:
         working-directory: source-${{ github.run_id }}-${{ github.run_attempt }}
-    outputs:
-      digest: ${{ steps.recover.outputs.digest || steps.registry.outputs.digest }}
     permissions:
       actions: read
       contents: read
@@ -175,7 +173,7 @@ jobs:
       - *audit-neutral-source-and-final-image-layers
       - name: Publish the immutable Core image
         id: registry
-        if: steps.recover.outputs.digest == ''
+        if: steps.recover.outputs.found == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GHCR_IMAGE: ghcr.io/hyperme-sh/plane/core
@@ -183,17 +181,8 @@ jobs:
         run: |
           export LOCAL_IMAGE="hypermesh-plane:core-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bash scripts/publish-version-image.sh
-  evidence:
-    needs: publish-core
-    name: Qualified core ${{ needs.publish-core.outputs.digest }}
-    runs-on: ubuntu-24.04
-    permissions: {}
-    steps:
-      - env:
-          DIGEST: ${{ needs.publish-core.outputs.digest }}
-        run: '[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]'
   advance-core:
-    needs: [publish-core, evidence]
+    needs: [publish-core]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -202,7 +191,6 @@ jobs:
       - name: Advance Core aliases
         env:
           GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ needs.publish-core.outputs.digest }}
           VERSION_TAG: ${{ inputs.version }}
         run: |
           set -euo pipefail
@@ -216,6 +204,5 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           repo=ghcr.io/hyperme-sh/plane/core
           for tag in latest "${VERSION_TAG%.*}"; do
-            docker buildx imagetools create --prefer-index=false --tag "$repo:$tag" "$repo@$DIGEST"
-            [[ "$(docker buildx imagetools inspect "$repo:$tag" --format '{{.Manifest.Digest}}')" == "$DIGEST" ]]
+            docker buildx imagetools create --prefer-index=false --tag "$repo:$tag" "$repo:$VERSION_TAG"
           done

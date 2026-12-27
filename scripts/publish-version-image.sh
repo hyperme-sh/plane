@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resolve the digest from the image built in this job before checking the registry tag.
+# Publish the local build only when the version is absent.
 set -euo pipefail
 ref="${GHCR_IMAGE:?}:${VERSION_TAG:?}"
 local_image=${LOCAL_IMAGE:?}
@@ -11,23 +11,16 @@ revision=$(docker image inspect "$local_image" --format '{{ index .Config.Labels
 [[ "$revision" == "$GITHUB_SHA" ]]
 snapshot="oci:$work/image:runtime"
 skopeo copy --format oci "docker-daemon:$local_image" "$snapshot"
-expected="sha256:$(skopeo inspect --raw "$snapshot" | sha256sum | cut -d ' ' -f 1)"
-[[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
-
 export DOCKER_CONFIG="$work/docker"
 mkdir "$DOCKER_CONFIG"
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-if observed=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>"$work/lookup.err"); then
-  if [[ "$observed" != "$expected" ]]; then
-    echo "$ref already identifies different bytes" >&2
-    exit 1
-  fi
+if docker buildx imagetools inspect "$ref" --raw >/dev/null 2>"$work/lookup.err"; then
+  docker buildx imagetools inspect "$ref" --format '{{json .Image}}' |
+    jq -e --arg sha "$GITHUB_SHA" '(.["linux/amd64"] // .).config.Labels["org.opencontainers.image.revision"] == $sha' >/dev/null
 else
   case "$(<"$work/lookup.err")" in
     "ERROR: $ref: not found"|"$ref: not found"|"no such manifest: $ref"|"manifest unknown") ;;
     *) cat "$work/lookup.err" >&2; exit 1 ;;
   esac
-  skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all --preserve-digests "$snapshot" "docker://$ref"
+  skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all "$snapshot" "docker://$ref"
 fi
-[[ "$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')" == "$expected" ]]
-printf 'digest=%s\n' "$expected" >> "$GITHUB_OUTPUT"

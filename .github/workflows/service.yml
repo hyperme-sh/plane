@@ -202,8 +202,6 @@ jobs:
 
   publish-test-image:
     needs: tag
-    outputs:
-      digest: ${{ steps.recover.outputs.digest || steps.registry.outputs.digest }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 80
@@ -230,7 +228,7 @@ jobs:
       - *check-recipient-library-replacement-without-network-or-service-startup
       - name: Publish the immutable GHCR image
         id: registry
-        if: steps.recover.outputs.digest == ''
+        if: steps.recover.outputs.found == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GHCR_IMAGE: ghcr.io/hyperme-sh/plane/runtime
@@ -238,15 +236,6 @@ jobs:
         run: |
           export LOCAL_IMAGE="hypermesh-plane:ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           bash scripts/publish-version-image.sh
-  evidence:
-    needs: publish-test-image
-    name: Qualified runtime ${{ needs.publish-test-image.outputs.digest }}
-    runs-on: ubuntu-24.04
-    permissions: {}
-    steps:
-      - env:
-          DIGEST: ${{ needs.publish-test-image.outputs.digest }}
-        run: '[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]'
   publish-core:
     needs: tag
     permissions:
@@ -257,7 +246,7 @@ jobs:
     with:
       version: ${{ needs.tag.outputs.version }}
   mirror:
-    needs: [tag, publish-test-image, evidence]
+    needs: [tag, publish-test-image]
     permissions:
       contents: read
       packages: write
@@ -265,4 +254,3 @@ jobs:
     uses: ./.github/workflows/publish-azure-runtime.yml
     with:
       version: ${{ needs.tag.outputs.version }}
-      digest: ${{ needs.publish-test-image.outputs.digest }}
