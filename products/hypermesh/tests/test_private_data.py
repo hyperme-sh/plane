@@ -195,3 +195,18 @@ def test_active_ban_refuses_unbound_or_unavailable(peer, monkeypatch):
         response = client.post(path, json=query)
         assert response.status_code == 503
         assert "private" not in response.text
+
+
+def test_membership_credential_and_failure(peer, monkeypatch):
+    client, tx = peer
+    path = "user/group-membership"
+    body = dict(tenant_id=str(uuid4()), group_id=str(uuid4()), subject="person")
+    monkeypatch.setenv(data.USER_MEMBERSHIP, data.USER_MEMBERSHIP)
+    client.headers["Authorization"] = "Bearer " + data.STATUS
+    assert client.post(path, json=body).status_code == 403
+    client.headers["Authorization"] = "Bearer " + data.USER_MEMBERSHIP
+    for invalid in (dict(body, subject=" "), dict(body, subject="a\nb"), dict(body, admin=True)):
+        assert client.post(path, json=invalid).status_code == 422
+    tx.__enter__.assert_not_called()
+    tx.__enter__.return_value.scalar.side_effect = SQLAlchemyError("private")
+    assert client.post(path, json=body).status_code == 503
