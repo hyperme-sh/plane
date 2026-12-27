@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import (
     JOURNAL_ACCESS_ENV as JOURNAL_ACCESS_ENV, SOURCE_ACCESS_ENV as SOURCE_ACCESS_ENV,
-    BANS, KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, WEBHOOK, authorize_data,
+    BANS, KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, USER_MEMBERSHIP, WEBHOOK, authorize_data,
 )
 
 router = APIRouter(prefix="/hypermesh/internal")
@@ -423,3 +423,33 @@ def host_setup(body: HostSetupQuery, request: Request):
         raise HTTPException(503, "Host authority unavailable") from None
     return result(tenant_id=str(body.tenant_id), request_id=str(body.request_id),
                   membership=None if row is None else dict(user_id=str(row.id), organization_id=str(row.organization_id)))
+
+
+class GroupMembership(Subject):
+    tenant_id: UUID
+    group_id: UUID
+
+
+@router.post("/user/group-membership", include_in_schema=False)
+def group_membership(body: GroupMembership, request: Request):
+    engine = database(request, USER_MEMBERSHIP)
+    if not body.subject.strip() or any(ord(c) < 32 or ord(c) == 127 for c in body.subject):
+        raise HTTPException(422, "Verified subject required")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                       {"tenant": str(body.tenant_id)})
+            member = db.scalar(text("""
+                SELECT EXISTS (
+                    SELECT 1 FROM user_group_memberships m
+                    JOIN users u ON u.id = m.user_id AND u.tenant_id = m.tenant_id
+                    JOIN groups g ON g.id = m.group_id AND g.tenant_id = m.tenant_id
+                    WHERE m.tenant_id = :tenant_id AND m.group_id = :group_id
+                      AND u.keycloak_sub = :subject AND u.is_active AND u.deleted_at IS NULL
+                )
+            """), body.model_dump())
+    except SQLAlchemyError:
+        raise HTTPException(503, "Membership unavailable") from None
+    if type(member) is not bool:
+        raise HTTPException(503, "Membership unavailable")
+    return result(member=member)

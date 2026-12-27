@@ -1676,3 +1676,50 @@ def test_staged_host_setup_read_only(owner_schema, monkeypatch):
         assert read() is None
         monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
         assert client.post(path, json=query, headers=headers).status_code == 403
+
+
+def test_user_group_membership(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import private_data as api
+
+    engine, _ = owner_schema
+    ids = {key: uuid.uuid4() for key in ("tenant", "other", "role", "group_id", "person", "link")}
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+        db.execute(text("INSERT INTO tenants(id,name,is_active) VALUES (:tenant,'one',true),(:other,'two',true)"), ids)
+        db.execute(text("INSERT INTO roles(id,tenant_id,name) VALUES (:role,:tenant,'member')"), ids)
+        db.execute(text("INSERT INTO groups(id,tenant_id,name,role_id) VALUES (:group_id,:tenant,'team',:role)"), ids)
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+            VALUES (:person,:tenant,'verified','A','B','member@example.org','unknown',true)
+        """), ids)
+        db.execute(text("""
+            INSERT INTO user_group_memberships(id,tenant_id,user_id,group_id)
+            VALUES (:link,:tenant,:person,:group_id)
+        """), ids)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.USER_MEMBERSHIP, token)
+    with TestClient(app, headers={"Authorization": "Bearer " + token}) as client:
+        def check(expected, **changes):
+            body = dict(tenant_id=str(ids["tenant"]), group_id=str(ids["group_id"]), subject="verified")
+            response = client.post("/hypermesh/internal/user/group-membership", json={**body, **changes})
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json() == {"member": expected}
+
+        check(True)
+        check(False, tenant_id=str(ids["other"]))
+        check(False, group_id=str(uuid.uuid4()))
+        check(False, subject=str(ids["person"]))
+        for sql in ("UPDATE users SET is_active=false",
+                    "UPDATE users SET is_active=true, deleted_at=now()",
+                    "UPDATE users SET deleted_at=NULL, tenant_id=:other"):
+            with engine.begin() as db:
+                db.execute(text(sql), ids)
+            check(False)
