@@ -1523,6 +1523,32 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         assert notification["payload"]["rule_preview"] == f"p,{subject},user_profile,read"
 
 
+def test_marketplace_atomic_replay_and_conflicts(owner_schema):
+    from hypermesh_service.marketplace_fixture import reconcile
+
+    engine, _ = owner_schema
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, name text UNIQUE, is_active boolean)")
+        db.exec_driver_sql("CREATE TABLE organizations(id uuid PRIMARY KEY, tenant_id uuid, legal_name text)")
+    reconcile(engine)
+    reconcile(engine)
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM tenants WHERE is_active")) == 1
+        assert db.scalar(text("SELECT count(*) FROM organizations WHERE legal_name='Primary TEST organization'")) == 1
+        db.exec_driver_sql("UPDATE tenants SET is_active=false")
+    with pytest.raises(ValueError, match="inactive"):
+        reconcile(engine)
+    with engine.begin() as db:
+        assert not db.scalar(text("SELECT is_active FROM tenants"))
+        db.exec_driver_sql("DELETE FROM tenants")
+        db.exec_driver_sql("UPDATE organizations SET legal_name='unrelated'")
+    with pytest.raises(ValueError, match="organization"):
+        reconcile(engine)
+    with engine.begin() as db:
+        assert not db.scalar(text("SELECT count(*) FROM tenants"))
+        assert db.scalar(text("SELECT legal_name FROM organizations")) == "unrelated"
+
+
 @pytest.mark.parametrize("channel,minimum,maximum,rate", [
     ("first-contact", 94, 8192, 10), ("contact-lanes", 32, 65536, 30),
 ])

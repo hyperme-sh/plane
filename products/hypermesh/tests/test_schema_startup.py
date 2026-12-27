@@ -563,3 +563,30 @@ def test_sea_fixture_requires_explicit_test_configuration(monkeypatch):
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
     with pytest.raises(ValueError, match="Invalid"):
         schema_startup.ensure_s3rch_test_tenant(None)
+
+
+def test_marketplace_requires_test_fixture_issuer_and_database(monkeypatch):
+    from hypermesh_service import marketplace_fixture as fixture
+    from hypermesh_service.startup_lease import ISSUER
+    from sqlalchemy.engine import make_url
+    from types import SimpleNamespace
+
+    url = "postgresql+psycopg://plane_runtime:fixture@postgres:5432/plane"
+    engine = SimpleNamespace(url=make_url(url))
+    calls = []
+    monkeypatch.setattr(fixture, "reconcile", calls.append)
+    monkeypatch.delenv("PLANE_TEST_MARKETPLACE_FIXTURE", raising=False)
+    fixture.ensure(engine)
+    assert not calls
+    monkeypatch.delenv("HYPERMESH_DEPLOYMENT_TIER", raising=False)
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("KEYCLOAK_ISSUER", ISSUER)
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", fixture.TENANT + "," + fixture.PRIMARY)
+    fixture.ensure(engine)
+    for key, value in (("HYPERMESH_DEPLOYMENT_TIER", "production"), ("KEYCLOAK_ISSUER", "other"),
+                       ("DATABASE_URL", url + "2"), ("PLANE_TEST_MARKETPLACE_FIXTURE", "other")):
+        with monkeypatch.context() as scoped:
+            scoped.setenv(key, value)
+            with pytest.raises(ValueError):
+                fixture.ensure(engine)
+    assert calls == [engine]

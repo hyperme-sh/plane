@@ -309,3 +309,12 @@ the person has an active membership in the bound organization, a tenant Host
 role through a group and no current user or group ban. A positive result gives
 the user and organization IDs for that request only. Fail closed on unavailable
 authority. The operator owns account creation and binding.
+
+## TEST marketplace prerequisite
+
+On the TEST Compose deployment, schema startup accepts the fixed active tenant
+and primary organization IDs in `PLANE_TEST_MARKETPLACE_FIXTURE`. It creates
+missing rows together and rejects conflicting or inactive records. The startup
+renter remains separate. An absent fixture leaves the database unchanged by
+this step. The operator still completes the verified Host grant, browser
+approval and device proof above. No device or certification is seeded.
