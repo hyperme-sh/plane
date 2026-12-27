@@ -84,16 +84,53 @@ def host_authority_transport() -> tuple[str, str, ssl.SSLContext]:
     return url, token, context
 
 
-async def _host_lookup(tenant, operation, **payload):
+def _registration_transport(tenant, organization, operation, payload):
+    """Only the declared TEST operator may use the staged Compose ban reader."""
+    from hypermesh_service.credential_guard import check_strength, guard_credential
+    from hypermesh_service.marketplace_fixture import PRIMARY, TENANT
+    from hypermesh_service.startup_lease import ISSUER
+
+    if (
+        os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test"
+        or os.getenv("KEYCLOAK_ISSUER") != ISSUER
+        or _host_selected()
+        or str(tenant) != TENANT
+        or str(organization) != PRIMARY
+        or operation != "bans"
+        or len(payload["users"]) != 2
+        or payload["users"][1] != "b5c6ec59-ffbd-5516-b65d-90fa3c14a7e1"
+        or not 1 <= len(payload["groups"]) <= 16
+        or payload["devices"]
+    ):
+        raise ValueError("Unexpected TEST host registration")
+    token = os.environ["HOST_IDENTITY_OWNER_TOKEN"]
+    check_strength(token)
+    guard_credential(token, "HOST_IDENTITY_OWNER_TOKEN")
+    return "http://user:8000/api/v1/internal/host-authority/bans", token, True
+
+
+async def _host_lookup(tenant, operation, *, registration_org=None, **payload):
     try:
-        url, token, context = host_authority_transport()
+        staged = (registration_org is not None
+                  and os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"
+                  and "HOST_IDENTITY_OWNER_TOKEN" in os.environ)
+        if staged:
+            url, token, context = _registration_transport(tenant, registration_org, operation, payload)
+        else:
+            origin, token, context = host_authority_transport()
+            url = origin + "/api/v1/internal/host-authority"
         request_id=uuid.uuid4()
         async with httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False, verify=context) as client:
-            response=await client.post(url+'/api/v1/internal/host-authority',
+            response=await client.post(url,
                 json={'version':1,'request_id':str(request_id),'tenant_id':str(tenant),'operation':operation,**payload},
                 headers={'Authorization':'Bearer '+token,'X-Tenant-ID':str(tenant)})
             response.raise_for_status()
-            facts=_OwnerFacts.model_validate(response.json())
+            data = response.json()
+            if staged and (response.status_code != 200 or not isinstance(data, dict)
+                           or set(data) != {"version", "request_id", "tenant_id", "operation", "observed_at", "banned"}
+                           or type(data["version"]) is not int):
+                raise ValueError("Unexpected TEST ban response")
+            facts=_OwnerFacts.model_validate(data)
         if (facts.request_id!=request_id or facts.tenant_id!=tenant or facts.operation!=operation):
             raise ValueError('Owner response binding differs')
         required={'tenant-active':'active','member':'member','bans':'banned'}[operation]
@@ -231,9 +268,9 @@ async def load_host_member(session, tenant_id, *, email: str | None = None,
     raise HTTPException(503, 'Membership authority is unavailable')
 
 
-async def subject_banned(session, tenant_id, *, users=(), groups=(), devices=()) -> bool:
+async def subject_banned(session, tenant_id, *, users=(), groups=(), devices=(), registration_org=None) -> bool:
     facts = await _host_lookup(
-        tenant_id, 'bans', users=[str(value) for value in users],
+        tenant_id, 'bans', registration_org=registration_org, users=[str(value) for value in users],
         groups=[str(value) for value in groups], devices=[str(value) for value in devices],
     )
     if facts.banned is None:

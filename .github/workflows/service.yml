@@ -93,6 +93,8 @@ jobs:
       - name: Verify certification progress and declared lab dispatch ordering
         run: >-
           .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_registration_ban_transport.py
+          products/hypermesh/tests/test_host_setup_operator.py
           products/hypermesh/tests/test_automatic_lab_bootstrap.py
           products/hypermesh/tests/test_lab_queue.py
           products/hypermesh/tests/test_host_certification_override.py
@@ -116,6 +118,7 @@ jobs:
           PLANE_INTERNAL_OFFER_CONTRACT: '1'
         run: >-
           bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -q
+          products/hypermesh/tests/test_host_setup_operator_postgres.py
           products/hypermesh/tests/test_neutral_accounting.py::test_internal_offer_defaults_to_renter_without_authorization
           products/hypermesh/tests/test_neutral_accounting.py::test_competing_internal_offers_claim_host_once
           products/hypermesh/tests/test_quota_grants.py

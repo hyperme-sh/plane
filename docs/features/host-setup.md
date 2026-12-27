@@ -21,3 +21,45 @@ is null. The query uses one tenant-scoped read-only snapshot.
 Reject missing or mismatched credentials and tenant scope, malformed input,
 database errors and mismatched replies. User checks again at session issuance.
 The lookup never provisions accounts, bindings, roles or devices.
+
+## Operator assignment in TEST
+
+Only an authorized operator with an interactive terminal in the TEST Plane
+container can run `/app/.venv/bin/python -m hypermesh_service.host_setup_operator`. The command
+takes no arguments. Review the designated `host-owner` and `primary` entries in
+the TEST fixture declaration and type `assign TEST host-owner to primary` at
+the prompt to confirm. Piped input is refused. Keep this command out of
+startup, deployment and scheduled workflows.
+
+The command requires the TEST tier, issuer and Compose database, the exact
+`PLANE_TEST_MARKETPLACE_FIXTURE` pair and an active marketplace with the
+declared primary organization. The existing user's issuer subject and email
+must both match. An absent, ambiguous, inactive, deleted, closing, retired
+or banned identity stops the transaction. Bans on existing groups and the
+proposed Host group also stop it. Resolve conflicts through the owning
+authority before retrying. The command never creates or reactivates accounts.
+
+One serializable transaction adds missing Host membership and the primary
+organization binding. A missing Host group gets a tenant-local role with
+empty permissions. An existing Host group must have a tenant-local role with
+empty permissions. A new primary membership has member access without
+purchase rights. Existing active member purchase settings stay unchanged.
+The command rejects revoked memberships, other organization roles for that
+membership and conflicting bindings. Repeating a successful assignment
+leaves existing rows unchanged.
+
+Exit zero confirms the assignment. Device approval, enrollment, heartbeat,
+certification and capacity checks remain separate.
+
+## TEST registration authority
+
+For the designated Host in the primary organization, registration asks
+staged User for a current ban decision at
+`POST /api/v1/internal/host-authority/bans`. The TEST Compose transport
+uses HOST_IDENTITY_OWNER_TOKEN. User queries Plane's active-ban predicate
+with PLANE_USER_BANS_TOKEN. Missing authority or an invalid reply blocks
+registration. The existing HTTPS transport remains separate.
+
+The nightly runs `hypermesh_service.host_registration_probe` in a read-only
+transaction. Only the fixed success marker confirms the registration owner
+check. It never submits a registration or approves a device.
