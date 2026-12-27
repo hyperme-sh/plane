@@ -26,3 +26,13 @@ with AI. The audit binds the grant key to the unit as well as amount and scope.
 Token grants cannot fund milliseconds. AI itself cannot grant quota.
 
 [Startup consumers](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md) · [AI service](https://github.com/hyperme-sh/ai-service/pull/14)
+
+## HTTP intake for TEST
+
+POST /events uses separate PLANE_AI_EVENTS_TOKEN and PLANE_TURN_EVENTS_TOKEN
+producer credentials and the registered event schema. Plane records the envelope
+under the events-http consumer in its tenant-scoped inbox before acknowledging.
+Repeated delivery returns the original event UUID. A changed envelope or tenant
+on the same UUID conflicts. This receipt is independent of downstream processing.
+In TEST the AI outbox targets AI_EVENTS_INGEST_URL on loopback and TURN sends
+redacted allocation events to Plane's internal HTTP address.

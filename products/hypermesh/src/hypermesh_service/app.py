@@ -521,6 +521,8 @@ def create_app(
     app.include_router(sea_router, prefix="/api/v1")
     app.include_router(peer_router, prefix='/api/v1')
     app.include_router(consumer_router(), prefix='/api/v1')
+    from hypermesh_service.producer_inbox import router as producer_inbox
+    app.include_router(producer_inbox)
     app.include_router(protection_review_router, prefix="/api/v1")
     from hypermesh_service.gateway_control import router as gateway_control_router
     app.include_router(gateway_control_router, prefix="/api/v1")

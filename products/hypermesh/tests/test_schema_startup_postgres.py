@@ -2005,3 +2005,44 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
             db.execute(text("UPDATE billing_records SET metadata=metadata || jsonb_build_object('failure_settled', true) "
                             "WHERE id=:id"), {"id": fixture.USAGE_COMMITMENT})
         assert post(dict(body, identifier="after-refund")).status_code == 400
+
+
+def test_http_producer_inbox(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import producer_inbox as inbox
+
+    engine, _ = owner_schema
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0057.sql").read_text())
+    app = FastAPI()
+    app.include_router(inbox.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, other = token_hex(32), token_hex(32)
+    monkeypatch.setenv(inbox.TURN_EVENTS, token)
+    monkeypatch.setenv(inbox.AI_EVENTS, other)
+    tenant, event = str(uuid.uuid4()), str(uuid.uuid4())
+    body = {"event_id": event, "envelope": {
+        "event_type": "turn.allocate.v1", "tenant_id": tenant, "service": "turn",
+        "occurred_at": "2026-12-27T12:00:00+00:00",
+        "payload": {"ttl_sec": 300, "expires_at": "2026-12-27T12:05:00+00:00",
+                    "client_id": "fixture", "relay_host": "relay.invalid", "grant_kind": "api_key"}}}
+    with TestClient(app) as client:
+        def send():
+            return client.post("/events", json=body)
+        assert send().status_code == 401
+        client.headers.update({"Authorization": "Bearer " + other, "Idempotency-Key": event})
+        assert send().status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        assert send().json() == {"event_id": event, "committed": True, "duplicate": False}
+        assert send().json()["duplicate"] is True
+        body["envelope"]["tenant_id"] = str(uuid.uuid4())
+        assert send().status_code == 409
+        body["envelope"]["tenant_id"] = tenant
+        body["envelope"]["payload"]["ttl_sec"] = 250
+        assert send().status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=tenant))
+            assert db.scalar(text("SELECT count(*) FROM consumer_event_inbox")) == 1
