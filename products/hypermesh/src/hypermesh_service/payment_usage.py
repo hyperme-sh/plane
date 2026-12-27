@@ -45,15 +45,16 @@ def record(db, tenant, body):
     params = dict(tenant=tenant, parent=body.commitment_billing_record_id, subject=body.subject,
                   identifier=body.identifier)
     parent = db.execute(text("""
-        SELECT user_id, status, scope, currency, price_id, customer_reference,
+        SELECT user_id, status, currency, price_id, customer_reference,
                subscription_reference, metadata FROM billing_records
-        WHERE tenant_id=:tenant AND id=:parent AND jsonb_typeof(metadata->'actor_sub')='string'
+        WHERE tenant_id=:tenant AND id=:parent AND scope='commitment'
+          AND jsonb_typeof(metadata->'actor_sub')='string'
           AND metadata->>'actor_sub'=:subject FOR UPDATE
     """), params).mappings().one_or_none()
     if parent is None:
         raise HTTPException(404, "Commitment not found")
     facts = parent["metadata"]
-    if (parent["scope"] == "usage" or parent["status"] not in {"succeeded", "recorded"}
+    if (parent["status"] not in {"succeeded", "recorded"}
             or facts.get("failure_settled") or facts.get("stripe_refund_id")
             or facts.get("refunded_remainder_cents") is not None):
         raise HTTPException(400, "Commitment unavailable")

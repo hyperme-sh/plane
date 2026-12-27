@@ -28,7 +28,7 @@ UUID are optional. Plane returns 200 with the submitted fields, tenant_id,
 billing_record_id and status recorded. The operation never invokes Stripe.
 
 The tenant and customer must own the commitment. A missing or foreign parent
-returns 404. A settled, unsuccessful or usage parent returns 400. Plane locks
+or a record outside the commitment scope returns 404. A settled or unsuccessful commitment returns 400. Plane locks
 the commitment and serializes each tenant identifier in the same transaction.
 Identical retries against a valid commitment return the original row. Changed
 inputs conflict (409). Without an identifier, each request creates a row.

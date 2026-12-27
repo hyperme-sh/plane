@@ -1913,8 +1913,17 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
         billing = replies[0].json()["billing_record_id"]
         assert post(dict(body, quantity=8)).status_code == 409
         assert post(dict(body, listing_id=None)).status_code == 409
-        assert post(dict(body, commitment_billing_record_id=billing)).status_code == 400
-        for subject, expected in ((fixture.PAYER, 2), ("other", 0)):
+        assert post(dict(body, commitment_billing_record_id=billing)).status_code == 404
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
+            lease = uuid.uuid4()
+            db.execute(text("""
+                INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
+                SELECT :lease, tenant_id, 'lease', actor, payment_type, currency, 'succeeded', metadata
+                FROM billing_records WHERE id=:parent
+            """), dict(lease=lease, parent=fixture.USAGE_COMMITMENT))
+        assert post(dict(body, commitment_billing_record_id=str(lease), identifier="lease")).status_code == 404
+        for subject, expected in ((fixture.PAYER, 3), ("other", 0)):
             page = client.post(root + "/history", json=dict(subject=subject), headers=history).json()
             assert page["total"] == expected
             assert (billing in {row["id"] for row in page["items"]}) == bool(expected)
