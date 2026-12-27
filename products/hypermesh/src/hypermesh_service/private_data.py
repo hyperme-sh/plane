@@ -407,7 +407,7 @@ def host_setup(body: HostSetupQuery, request: Request):
                   AND EXISTS (
                     SELECT 1 FROM user_group_memberships ug
                     JOIN groups g ON g.tenant_id=t.id AND g.id=ug.group_id
-                    JOIN roles r ON r.tenant_id=t.id AND r.id=g.role_id AND r.name='host'
+                        AND lower(g.name)='host'
                     WHERE ug.tenant_id=t.id AND ug.user_id=u.id
                   )
                   AND NOT EXISTS (

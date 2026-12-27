@@ -1659,6 +1659,11 @@ def test_staged_host_setup_read_only(owner_schema, monkeypatch):
         assert read() is None
         with engine.begin() as db:
             db.execute(text("INSERT INTO host_organization_bindings VALUES (:tenant,:subject,:org)"), params)
+        # A role named host is insufficient. Registration checks the group name.
+        assert read() is None
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE groups SET name='Host'")
+            db.exec_driver_sql("UPDATE roles SET name='unrelated'")
         assert read() == dict(user_id=params["member"], organization_id=params["org"])
         assert client.post(path, json=query, headers={"Authorization": headers["Authorization"]}).status_code == 403
         with engine.begin() as db:
