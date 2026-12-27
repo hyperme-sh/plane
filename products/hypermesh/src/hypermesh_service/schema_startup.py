@@ -728,6 +728,7 @@ def _domain_schema(connection):
         ("acl_contact_lanes", base.with_name("0071.sql")),
         ("retired_replacements", base.with_name("0072.sql")),
         ("benchmark_revision", base.with_name("0073.sql")),
+        ("ai_persistence", base.with_name("0074.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

@@ -116,6 +116,7 @@ def create_app(
         from hypermesh_service.quota_grants import QuotaGrants
 
         grant_database = accounting_database_url(os.environ, settings.database_url)
+        app.state.ai_database = accounting_database_url({}, settings.database_url) if enable_db_middleware else None
         app.state.quota_grants = (
             QuotaGrants(grant_database)
             if neutral is not None and neutral.mode == "internal" and grant_database else None
@@ -540,6 +541,8 @@ def create_app(
     app.include_router(budget_readiness_router, prefix="/api/v1")
     app.include_router(payment_budgets_router, prefix="/api/v1")
     app.include_router(private_data_router, prefix="/api/v1")
+    from hypermesh_service.ai_data import router as ai_router
+    app.include_router(ai_router, prefix="/api/v1")
     from hypermesh_service.marketplace import router as marketplace_router
     app.include_router(marketplace_router, prefix="/api/v1")
     app.include_router(credential_source_router, prefix="/api/v1")

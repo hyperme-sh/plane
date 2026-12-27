@@ -1866,3 +1866,22 @@ def test_group_changes_and_outbox(directory_membership, monkeypatch):
     assert relay_membership_batch(engine, ids["tenant"], deliver) == 3
     assert sent[0] == sent[1] and set(sent) == set(events)
     assert relay_membership_batch(engine, ids["tenant"], deliver) == 0
+
+
+def test_ai_measurement_replay_and_tenant_policy(owner_schema):
+    engine, _ = owner_schema
+    tenant, other, actor, operation = (uuid.uuid4() for _ in range(4))
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
+        for table in ("plane_ai_usage", "plane_ai_budget_audit", "plane_ai_entitlements", "ai_accounting_requests"):
+            assert db.scalar(text("SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid=to_regclass(:name)"),
+                             dict(name=table))
+        insert = text("""INSERT INTO plane_ai_budget_audit VALUES (:tenant,:operation,:actor,'accepted',0)
+                         ON CONFLICT DO NOTHING RETURNING operation_id""")
+        args = dict(tenant=tenant, operation=operation, actor=actor)
+        db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(tenant)))
+        assert db.scalar(insert, args) == operation
+        assert db.scalar(insert, args) is None
+        db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(other)))
+        if not db.scalar(text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user")):
+            assert db.scalar(text("SELECT count(*) FROM plane_ai_budget_audit")) == 0
