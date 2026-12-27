@@ -18,3 +18,8 @@ A retry recovers the same delivery without repeating inference.
 Configure AI_ACCOUNTING_MODEL_INPUT_LIMITS_JSON and, for HTTP funding,
 AI_ACCOUNTING_BACKEND and AI_ACCOUNTING_MODEL_RESOURCES_JSON on Plane.
 The internal backend uses Plane's provisioned accounting_scope_state ledger.
+
+For internal funding, the existing operator grant endpoint accepts the
+`tokens` unit for a user or organization. It shares the accounting ledger
+with AI. The audit binds the grant key to the unit as well as amount and scope.
+Token grants cannot fund milliseconds. AI itself cannot grant quota.

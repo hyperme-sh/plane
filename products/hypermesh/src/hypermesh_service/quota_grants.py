@@ -37,7 +37,7 @@ class QuotaGrants:
         digest = sha256(request.key.encode()).digest()
         repository = _GrantRepository(self.database_url, request, digest)
         backend = InternalBackend(
-            repository, authorize=lambda scope, op: op == "grant", units=("milliseconds",),
+            repository, authorize=lambda scope, op: op == "grant", units=("milliseconds", "tokens"),
         )
         mutation = Mutation(request.scope, "plane.quota-grant:" + digest.hex())
         return await backend.grant(mutation, request.quantity)

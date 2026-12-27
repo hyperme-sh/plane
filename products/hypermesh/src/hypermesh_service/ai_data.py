@@ -68,7 +68,7 @@ class Step(Command):
 
 def accounting(dsn):
     config = dict(os.environ)
-    config["ACCOUNTING_DATABASE_URL"] = dsn
+    config["ACCOUNTING_DATABASE_URL"] = os.getenv("ACCOUNTING_DATABASE_URL") or dsn
     config["ACCOUNTING_BACKEND"] = config.get("AI_ACCOUNTING_BACKEND", "internal")
     resources = json.loads(config.get("AI_ACCOUNTING_MODEL_RESOURCES_JSON", "{}"))
     limits = json.loads(config.get("AI_ACCOUNTING_MODEL_INPUT_LIMITS_JSON", "{}"))

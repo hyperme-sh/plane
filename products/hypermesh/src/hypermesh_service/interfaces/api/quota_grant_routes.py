@@ -25,7 +25,7 @@ class Target(BaseModel):
 class GrantQuantity(BaseModel):
     model_config = ConfigDict(extra="forbid")
     amount: StrictInt = Field(ge=0, le=MAX_AMOUNT)
-    unit: Literal["milliseconds"]
+    unit: Literal["milliseconds", "tokens"]
 
 
 class GrantBody(BaseModel):
@@ -63,7 +63,7 @@ async def organization_quota_capabilities(request: Request, organization_id: UUI
 
 
 @router.get("/organizations/{organization_id}/balance")
-async def organization_quota_balance(request: Request, organization_id: UUID, unit: Literal["milliseconds"]):
+async def organization_quota_balance(request: Request, organization_id: UUID, unit: Literal["milliseconds", "tokens"]):
     accounting, scope = await _organization_ledger(request, organization_id)
     try:
         return await accounting._call(accounting.backend.balance, scope, unit)
