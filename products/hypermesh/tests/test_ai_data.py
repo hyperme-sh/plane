@@ -34,3 +34,15 @@ def test_ai_operations_require_matching_tenant_and_distinct_producer(monkeypatch
         app.state.hm_persist.engine.begin.assert_called_once()
         spec = app.openapi()["paths"]
         assert spec["/hypermesh/internal/ai/{tenant}/usage/history"]["get"]["security"] == [{ai_data.AI: []}]
+
+
+def test_ai_inbox_token_stays_on_plane(monkeypatch):
+    from hypermesh_service.owner_event_relay import start_ai_relay
+
+    monkeypatch.delenv("AI_EVENTS_PRODUCER_TOKEN", raising=False)
+    monkeypatch.setenv("PLANE_AI_EVENTS_TOKEN", "inbox-only")
+    monkeypatch.delenv("AI_EVENTS_INGEST_URL", raising=False)
+    monkeypatch.setenv("HYPERMESH_EVENTS_INGEST_URL", "https://events.invalid/events")
+    assert start_ai_relay("db", None, blocked=None, engine=None) is None
+    monkeypatch.setenv("AI_EVENTS_INGEST_URL", "https://other.invalid/events")
+    assert start_ai_relay("db", None, blocked=None, engine=None) is None

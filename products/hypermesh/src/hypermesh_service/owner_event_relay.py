@@ -155,7 +155,9 @@ def relay_ai_batch(engine, tenant_id, sender, *, limit=100):
 
 def start_ai_relay(database_url, stop, *, blocked, engine):
     url = os.getenv("AI_EVENTS_INGEST_URL", os.getenv("HYPERMESH_EVENTS_INGEST_URL", "")).strip()
-    token = os.getenv("AI_EVENTS_PRODUCER_TOKEN", os.getenv("PLANE_AI_EVENTS_TOKEN", "")).strip()
+    token = os.getenv("AI_EVENTS_PRODUCER_TOKEN", "").strip()
+    if not token and url == "http://127.0.0.1:8000/events":
+        token = os.getenv("PLANE_AI_EVENTS_TOKEN", "").strip()
     if not database_url or not url or not token:
         return None
     return asyncio.create_task(run_lease_outcome_relay(
