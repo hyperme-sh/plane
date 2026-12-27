@@ -7,6 +7,7 @@ from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
 from hypermesh_service.startup_lease import database
 
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+PAYER = "305c5037-e850-5069-a782-b65ff6320d80"
 PRIMARY = "6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04"
 
 
@@ -21,10 +22,13 @@ def ensure(engine):
     env = {"HYPERMESH_DEPLOYMENT_TIER": "test", **os.environ}
     if database(env) != engine.url:
         raise ValueError("Unexpected TEST marketplace database")
-    reconcile(engine)
+    payer = os.environ.get("PLANE_TEST_PRIMARY_PAYER")
+    if payer is not None and payer != PAYER:
+        raise ValueError("Unexpected TEST primary payer")
+    reconcile(engine, payer=payer)
 
 
-def reconcile(engine):
+def reconcile(engine, *, payer=None):
     params = dict(tenant=TENANT, name="hyperme.sh TEST", org=PRIMARY, legal="Primary TEST organization")
     with engine.begin() as db:
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), params)
@@ -44,3 +48,30 @@ def reconcile(engine):
             SELECT 1 FROM organizations WHERE tenant_id=:tenant AND id=:org AND legal_name=:legal FOR SHARE
         """), params):
             raise ValueError("Conflicting TEST primary organization")
+        if payer is not None:
+            prepare_payer(db, params)
+
+
+def prepare_payer(db, params):
+    """Create the catalog pair atomically, never regrant a revoked membership."""
+    values = dict(params, payer=PAYER, email="renter@test.hyperme.sh")
+    if db.scalar(text("""
+        SELECT EXISTS(SELECT 1 FROM identity_retirements WHERE subject=:payer)
+            OR EXISTS(SELECT 1 FROM account_lifecycles WHERE subject=:payer)
+    """), values):
+        return
+    created = db.scalar(text("""
+        INSERT INTO users(id, tenant_id, keycloak_sub, first_name, last_name, email, gender, is_active)
+        VALUES (CAST(:payer AS uuid), :tenant, :payer, 'TEST', 'Payer', :email, 'unknown', true)
+        ON CONFLICT DO NOTHING RETURNING id
+    """), values)
+    if created:
+        db.execute(text("""
+            INSERT INTO identity_org_memberships(tenant_id, organization_id, user_id, role, can_purchase, active)
+            VALUES (:tenant, :org, CAST(:payer AS uuid), 'member', true, true)
+        """), values)
+    elif not db.scalar(text("""
+        SELECT 1 FROM users WHERE tenant_id=:tenant AND id=CAST(:payer AS uuid)
+          AND keycloak_sub=:payer AND email=:email AND role_id IS NULL
+    """), values):
+        raise ValueError("Conflicting TEST primary payer")

@@ -1723,3 +1723,56 @@ def test_user_group_membership(owner_schema, monkeypatch):
             with engine.begin() as db:
                 db.execute(text(sql), ids)
             check(False)
+
+
+def test_current_tenant_switch(owner_schema, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from hypermesh_service import marketplace_fixture as fixture, private_data
+    from hypermesh_service.startup_lease import ISSUER
+
+    engine, _ = owner_schema
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+    app = FastAPI()
+    app.include_router(private_data.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = hashlib.sha256(b"tenant-switch-ci").hexdigest()
+    monkeypatch.setenv("PLANE_USER_TENANT_SWITCH_TOKEN", token)
+    monkeypatch.setenv("KEYCLOAK_ISSUER", ISSUER)
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    query = dict(tenant_id=fixture.TENANT, subject=fixture.PAYER, request_id=str(uuid.uuid4()))
+    headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": fixture.TENANT}
+    path = "/hypermesh/internal/user/tenant-switch-current"
+    with TestClient(app) as client:
+        def grant(**changes):
+            response = client.post(path, json={**query, **changes}, headers=headers)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json()["request_id"] == query["request_id"]
+            return response.json()["grant"]
+
+        assert client.post(path, json=query).status_code == 403
+        assert client.post(path, json=query, headers={**headers, "X-Tenant-ID": str(uuid.uuid4())}).status_code == 403
+        assert grant() is None
+        fixture.reconcile(engine, payer=fixture.PAYER)
+        fixture.reconcile(engine, payer=fixture.PAYER)
+        assert grant() == dict(user_id=fixture.PAYER, role_name="user", permissions=[], groups=[])
+        assert grant(subject=str(uuid.uuid4())) is None
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE identity_org_memberships SET active=false")
+        fixture.reconcile(engine, payer=fixture.PAYER)
+        assert grant() is None
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE identity_org_memberships SET active=true")
+            db.execute(text("INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at) "
+                            "VALUES (:ban,:tenant,'user',:payer,'test','operator',now())"),
+                       dict(ban=uuid.uuid4(), tenant=fixture.TENANT, payer=fixture.PAYER))
+        assert grant() is None
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE operator_bans SET lifted_at=now(),lifted_by='operator',lift_reason='test'")
+            db.exec_driver_sql("UPDATE users SET is_active=false")
+        assert grant() is None
+        monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+        assert client.post(path, json=query, headers=headers).status_code == 403

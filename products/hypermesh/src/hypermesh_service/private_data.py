@@ -453,3 +453,54 @@ def group_membership(body: GroupMembership, request: Request):
     if type(member) is not bool:
         raise HTTPException(503, "Membership unavailable")
     return result(member=member)
+
+
+@router.post("/user/tenant-switch-current", include_in_schema=False)
+def tenant_switch_current(body: HostSetupQuery, request: Request):
+    """Read only current marketplace authority for the authenticated User service."""
+    import os
+    from hypermesh_service.credential_guard import check_strength
+    from hypermesh_service.data_credentials import TENANT_SWITCH
+    from hypermesh_service.startup_lease import ISSUER, MARKETPLACE_TENANT_ID
+
+    engine = database(request, TENANT_SWITCH)
+    check_strength(os.environ.get(TENANT_SWITCH, ""))
+    if (os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test" or os.getenv("KEYCLOAK_ISSUER") != ISSUER
+            or body.tenant_id != MARKETPLACE_TENANT_ID or not body.request_id.int or not UUID(body.subject).int
+            or request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]):
+        raise HTTPException(403, "TEST marketplace scope required")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
+                       {"tenant": str(body.tenant_id)})
+            row = db.execute(text("""
+                SELECT u.id, u.role_id, r.name, r.permissions,
+                    ARRAY(SELECT DISTINCT g.name FROM user_group_memberships m
+                          JOIN groups g ON g.id=m.group_id AND g.tenant_id=m.tenant_id
+                          WHERE m.tenant_id=t.id AND m.user_id=u.id ORDER BY g.name) AS group_names
+                FROM tenants t JOIN users u ON u.tenant_id=t.id
+                LEFT JOIN roles r ON r.tenant_id=t.id AND r.id=u.role_id
+                WHERE t.id=:tenant AND t.is_active AND u.is_active AND u.deleted_at IS NULL
+                  AND u.keycloak_sub=:subject AND (u.role_id IS NULL OR r.id IS NOT NULL)
+                  AND EXISTS (SELECT 1 FROM identity_org_memberships m
+                              WHERE m.tenant_id=t.id AND m.user_id=u.id AND m.active)
+                  AND NOT EXISTS (SELECT 1 FROM account_lifecycles WHERE subject=:subject)
+                  AND NOT EXISTS (SELECT 1 FROM identity_retirements WHERE subject=:subject)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM operator_bans b WHERE b.tenant_id=t.id AND b.lifted_at IS NULL AND (
+                      (b.subject_kind='user' AND b.subject_id IN (u.id, CAST(:subject_id AS uuid)))
+                      OR (b.subject_kind='group' AND b.subject_id IN (
+                        SELECT group_id FROM user_group_memberships WHERE tenant_id=t.id AND user_id=u.id
+                      ))
+                    )
+                  )
+            """), dict(tenant=body.tenant_id, subject=body.subject, subject_id=UUID(body.subject))).one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(503, "Tenant membership unavailable") from None
+    grant = None
+    if row is not None:
+        assigned = row.role_id is not None
+        grant = dict(user_id=str(row.id), role_name=row.name if assigned else "user",
+                     permissions=row.permissions if assigned else [], groups=row.group_names if assigned else [])
+    return result(tenant_id=str(body.tenant_id), request_id=str(body.request_id), grant=grant)
