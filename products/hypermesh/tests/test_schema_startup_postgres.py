@@ -1939,3 +1939,69 @@ async def test_ai_atomic_finish(owner_schema):
     assert relay_ai_batch(engine, tenant, send) == 1
     assert relay_ai_batch(engine, tenant, send) == 0
     assert attempts == [event.id, event.id]
+
+
+def test_customer_usage_postgres(owner_schema, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import marketplace_fixture as fixture, payment_history, payment_usage
+
+    engine, _ = owner_schema
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
+        for _ in range(2):
+            fixture.prepare_usage(db, fixture.USAGE_COMMITMENT)
+
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(payment_usage.router)
+    app.include_router(payment_history.router)
+    token, reader = token_hex(32), token_hex(32)
+    monkeypatch.setenv(payment_usage.USAGE, token)
+    monkeypatch.setenv(payment_history.HISTORY, reader)
+    root = "/hypermesh/internal/payments/" + fixture.TENANT
+    body = dict(subject=fixture.PAYER, quantity=7, identifier="sample", listing_id=str(uuid.uuid4()),
+                commitment_billing_record_id=fixture.USAGE_COMMITMENT)
+    writer = {"Authorization": "Bearer " + token}
+    history = {"Authorization": "Bearer " + reader}
+    with TestClient(app) as client:
+        def post(data):
+            return client.post(root + "/usage", json=data, headers=writer)
+
+        assert client.post(root + "/usage", json=body, headers=history).status_code == 403
+        assert post(dict(body, event_name="unsupported")).status_code == 422
+        assert post(dict(body, subject="other")).status_code == 404
+        foreign = "/hypermesh/internal/payments/" + str(uuid.uuid4()) + "/usage"
+        assert client.post(foreign, json=body, headers=writer).status_code == 404
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(post, [body, body]))
+        assert [r.status_code for r in replies] == [200, 200]
+        assert replies[0].json() == replies[1].json()
+        billing = replies[0].json()["billing_record_id"]
+        assert post(dict(body, quantity=8)).status_code == 409
+        assert post(dict(body, listing_id=None)).status_code == 409
+        assert post(dict(body, commitment_billing_record_id=billing)).status_code == 404
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
+            lease = uuid.uuid4()
+            db.execute(text("""
+                INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
+                SELECT :lease, tenant_id, 'lease', actor, payment_type, currency, 'succeeded', metadata
+                FROM billing_records WHERE id=:parent
+            """), dict(lease=lease, parent=fixture.USAGE_COMMITMENT))
+        assert post(dict(body, commitment_billing_record_id=str(lease), identifier="lease")).status_code == 404
+        for subject, expected in ((fixture.PAYER, 3), ("other", 0)):
+            page = client.post(root + "/history", json=dict(subject=subject), headers=history).json()
+            assert page["total"] == expected
+            assert (billing in {row["id"] for row in page["items"]}) == bool(expected)
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
+            db.execute(text("UPDATE billing_records SET metadata=metadata || jsonb_build_object('failure_settled', true) "
+                            "WHERE id=:id"), {"id": fixture.USAGE_COMMITMENT})
+        assert post(dict(body, identifier="after-refund")).status_code == 400
