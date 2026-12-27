@@ -11,6 +11,9 @@ revision=$(docker image inspect "$local_image" --format '{{ index .Config.Labels
 [[ "$revision" == "$GITHUB_SHA" ]]
 snapshot="oci:$work/image:runtime"
 skopeo copy --format oci "docker-daemon:$local_image" "$snapshot"
+if [[ "${SAVE_RUNTIME:-}" == true ]]; then
+  skopeo copy "$snapshot" "oci-archive:$RUNNER_TEMP/checked-runtime.tar"
+fi
 export DOCKER_CONFIG="$work/docker"
 mkdir "$DOCKER_CONFIG"
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

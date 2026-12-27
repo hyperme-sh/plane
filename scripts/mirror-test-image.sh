@@ -12,7 +12,8 @@ inspect_tag() {
 }
 
 copy() {
-  docker buildx imagetools create --prefer-index=false --tag "$1" "$source_ref:$version"
+  skopeo copy --authfile "$DOCKER_CONFIG/config.json" \
+    "oci-archive:$RUNNER_TEMP/checked-runtime.tar" "docker://$1"
   inspect_tag "$1"
 }
 

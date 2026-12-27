@@ -53,6 +53,11 @@ class AzureRuntimeContract(unittest.TestCase):
         script = (ROOT / "scripts/mirror-test-image.sh").read_text()
         definitions = script[script.index("inspect_tag()"):script.index('inspect_tag "$source_ref:$version"')]
         mock = r'''
+skopeo() {
+  [[ "$4" == "oci-archive:$RUNNER_TEMP/checked-runtime.tar" ]] || return 8
+  [[ "$5" == "docker://fixture.azurecr.io/test:v1.2.3" ]] || return 8
+  echo "$*" > "$CALLS"
+}
 docker() {
   case "$1 $2 $3" in
     'buildx imagetools inspect')
@@ -64,7 +69,6 @@ docker() {
         missing) printf 'ERROR: %s: not found\n' "$4" >&2; return 1;;
         unauthorized) printf 'ERROR: authentication required\n' >&2; return 1;;
       esac ;;
-    'buildx imagetools create') printf '%s\n' "$*" > "$CALLS";;
     *) return 9;;
   esac
 }
@@ -79,7 +83,7 @@ docker() {
                         ['bash', '-euo', 'pipefail', '-c',
                          mock + definitions + '\nensure_version "fixture.azurecr.io/test:v1.2.3"'],
                         env={'STATUS': status, 'DIGEST': 'sha256:' + 'a' * 64,
-                             'DOCKER_CONFIG': temp, 'version': 'v1.2.3', 'GITHUB_SHA': 'a' * 40,
+                             'RUNNER_TEMP': temp, 'DOCKER_CONFIG': temp, 'version': 'v1.2.3', 'GITHUB_SHA': 'a' * 40,
                              'source_ref': 'fixture.example.org/image', 'CALLS': str(calls)},
                         capture_output=True, text=True, check=False,
                     )

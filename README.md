@@ -86,3 +86,6 @@ and account identifiers to `customer_reference`, `subscription_reference`,
 `checkout_reference` and `provider_account_reference`. The settings table is
 `payment_provider_settings`, with `webhook_secret` and `provider_secret_key`.
 Keep the provider-specific wire format in Payment.
+
+The TEST publisher keeps existing version tags. It fills a missing ACR version
+and updates both `latest` aliases from the checked build archived by this run.
