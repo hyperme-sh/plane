@@ -723,6 +723,7 @@ def _domain_schema(connection):
         ("stream_controller", base.with_name("0068.sql")),
         ("marketplace_listings", base.with_name("0069.sql")),
         ("api_key_scope", base.with_name("0070.sql")),
+        ("acl_contact_lanes", base.with_name("0071.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
