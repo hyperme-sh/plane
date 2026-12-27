@@ -299,6 +299,17 @@ closure and runtime cutover remain separate Phase C gates. Owner integration
 regressions are retained here and must run against a qualified fixture before
 claiming standalone service or live MACMINI-1 acceptance.
 
+## Staged User membership lookup
+
+In TEST only, User can post a verified canonical issuer subject, marketplace
+tenant ID and fresh request UUID to `/api/v1/hypermesh/internal/user/host-setup`
+with a dedicated `PLANE_USER_HOST_SETUP_TOKEN` and matching `X-Tenant-ID`.
+The response echoes the tenant and request IDs. Membership is null unless
+the person has an active membership in the bound organization, a tenant Host
+role through a group and no current user or group ban. A positive result gives
+the user and organization IDs for that request only. Fail closed on unavailable
+authority. The operator owns account creation and binding.
+
 ## TEST marketplace prerequisite
 
 On the TEST Compose deployment, schema startup accepts the fixed active tenant
