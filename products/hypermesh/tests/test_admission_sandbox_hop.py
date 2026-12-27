@@ -237,6 +237,7 @@ async def test_quarantine_scorecard_cannot_certify_before_named_allow():
         class_id='agx-large',catalog_id='pending-certification',file_hash='sha256:'+'ab'*32,
         admission_id=admission_id)
     sample=SimpleNamespace(catalog_id=job.catalog_id,class_id='agx-large',
+        sustained=True,
         image_ref='example.test/runtime:test',decode_tok_s=10,runtime='nvidia')
     _tag_catalog(store,MARKETPLACE_TENANT_ID,sample)
     assert not store.catalog_for(MARKETPLACE_TENANT_ID)[job.catalog_id].certified

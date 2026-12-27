@@ -213,10 +213,7 @@ async def test_path_b_pass_with_host_hash_goes_green_without_stamping_catalog(
 
     catalog = await http_client.get("/api/v1/hypermesh/catalog")
     assert catalog.status_code == 200
-    row = next(item for item in catalog.json() if item["id"] == CATALOG_LLAMA_8B)
-    assert row["certified"] is False
-    assert row["file_hash"] == LLAMA_8B_HASH
-    assert row["image_ref"] == SEEDED_LLAMA_RUNTIME
+    assert catalog.json() == []
 
     chat = await http_client.post(
         "/api/v1/hypermesh/renter/chat/completions",
@@ -253,9 +250,7 @@ async def test_path_b_pass_without_digest_does_not_stamp_or_activate(
     assert result.status_code == 200
     assert result.json()["status"] == "failed"
     catalog = await http_client.get("/api/v1/hypermesh/catalog")
-    row = next(item for item in catalog.json() if item["id"] == CATALOG_LLAMA_8B)
-    assert row["certified"] is False
-    assert row["file_hash"] == LLAMA_8B_HASH
+    assert catalog.json() == []
     types = [e["event_type"] for e in event_sink]
     assert CERT_PATH_B_PASSED_V1 not in types
     assert CERT_PATH_B_FAILED_V1 not in types
@@ -298,9 +293,7 @@ async def test_path_b_pass_with_whitespace_hash_does_not_go_green_or_stamp(
     assert result.json()["status"] == "failed"
     assert result.json().get("image_hash") is None
     catalog = await http_client.get("/api/v1/hypermesh/catalog")
-    row = next(item for item in catalog.json() if item["id"] == CATALOG_LLAMA_8B)
-    assert row["certified"] is False
-    assert row["file_hash"] == LLAMA_8B_HASH
+    assert catalog.json() == []
     types = [e["event_type"] for e in event_sink]
     assert CERT_PATH_B_PASSED_V1 not in types
     assert CERT_PATH_B_FAILED_V1 not in types
@@ -327,9 +320,7 @@ async def test_heartbeat_loaded_model_hash_does_not_stamp_catalog(
     seed = next(d for d in devices.json() if d["id"] == str(FYBER_AGX_DEVICE_ID))
     assert seed["last_loaded_model_hash"] == "sha256:telemetry-only-not-cert"
     catalog = await http_client.get("/api/v1/hypermesh/catalog")
-    row = next(item for item in catalog.json() if item["id"] == CATALOG_LLAMA_8B)
-    assert row["certified"] is False
-    assert row["file_hash"] == LLAMA_8B_HASH
+    assert catalog.json() == []
     assert CERT_PATH_B_PASSED_V1 not in [e["event_type"] for e in event_sink]
 
 

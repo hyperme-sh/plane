@@ -17,6 +17,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Never
 
+from hypermesh_service.benchmark_matrix import Measurement
 from hypermesh_service.certification_shape import CertificationShape
 from hypermesh_service.runtime_images import runtime_image
 
@@ -27,6 +28,17 @@ class HardwareClassId(StrEnum):
     NX_VOLUME = "nx-volume"
     AGX_LARGE = "agx-large"
     THOR = "thor"
+    HALO_395 = "amd-ryzen-ai-max-395"
+    HALO_495 = "amd-ryzen-ai-max-495"
+    APPLE = "apple-silicon"
+    ROCK_5 = "radxa-rock-5"
+    ORION = "radxa-orion-o6n"
+    RENESAS = "renesas-rz-v2h"
+    RENESAS_16 = "renesas-rz-v2h-16gb"
+    ROCK_ITX_16 = "radxa-rock-5-itx-plus-16gb"
+    ROCK_ITX_32 = "radxa-rock-5-itx-plus-32gb"
+    DRAGON_16 = "radxa-dragon-q8b-16gb"
+    DRAGON_32 = "radxa-dragon-q8b-32gb"
 
 
 class PathBState(StrEnum):
@@ -634,6 +646,9 @@ class CatalogOrigin(StrEnum):
 class CatalogEntry(BaseModel):
     """P2 catalog row. `certified` is on this API."""
 
+    benchmark_revision: uuid.UUID | None = None
+    benchmark_envelope: dict | None = None
+
     id: str
     tenant_id: uuid.UUID
     artifact_name: str
@@ -1006,6 +1021,7 @@ class ScorecardRecord(BaseModel):
 
 
 class ScorecardReport(BaseModel):
+    measurement: Measurement | None = None
     certification_job_id: uuid.UUID | None = None
     environment_hash: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     device_id: uuid.UUID
@@ -1396,6 +1412,7 @@ class FleetHealthReport(BaseModel):
 
 
 class AgentJob(BaseModel):
+    benchmark: dict | None = None
     measurement_protocol: str | None = None
     report_runtime_identity: bool = False
     trusted_meter: dict | None = None

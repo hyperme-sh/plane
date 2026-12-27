@@ -339,12 +339,7 @@ async def test_seed_inventory_is_marketplace_tenant_only(http_client, tenant_hea
 
     catalog = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
     assert catalog.status_code == 200
-    row = catalog.json()[0]
-    assert row["id"] == CATALOG_LLAMA_8B
-    assert row["certified"] is False
-    assert row["tokens_per_sec"] is None
-    assert row["file_hash"] == LLAMA_8B_HASH
-    assert row["image_ref"] == SEEDED_LLAMA_RUNTIME
+    assert catalog.json() == []
     for hw in classes.json():
         envelope = (hw.get("advertised_envelope") or "").lower()
         assert "soak" not in envelope
@@ -381,7 +376,7 @@ async def test_unauthenticated_catalog_and_classes_are_public(http_client, app):
     catalog = await http_client.get("/api/v1/hypermesh/catalog")
     assert catalog.status_code == 200, catalog.text
     catalog_ids = {row["id"] for row in catalog.json()}
-    assert CATALOG_LLAMA_8B in catalog_ids
+    assert CATALOG_LLAMA_8B not in catalog_ids
     assert "thor-lab-weights" not in catalog_ids
     assert all(row["class_id"] != "thor" for row in catalog.json())
 

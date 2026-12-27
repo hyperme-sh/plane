@@ -115,6 +115,10 @@ async def renew_if_due(store, device, *, now, program=None, prefer_series=False)
         # sustained qualification is cooling down or its owner is unavailable.
         if sustained is not None or device.lab or required_protocol:
             return
+    from hypermesh_service.benchmark_matrix import FLEET_ONLY
+    # Fleet-only classes must not consume an AGX fallback before their plan.
+    if device.class_id in FLEET_ONLY:
+        return
     if current_pending or certification_current(device, now=now) or not device.observed_environment_hash or placement_blocked(device):
         return
     # Renewal is non-preemptive: a live lease keeps capacity until its stop is durable.

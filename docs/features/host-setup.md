@@ -73,3 +73,30 @@ overlaps online selling posture counts. Only an owner-requested pause job
 can introduce a pause. Retirement sets the device off. Catalog reads return
 503 with detail `catalog not benchable` while no public class has a pinned
 benchmark candidate.
+### Fleet benchmark revisions
+
+The network admin registers an immutable revision through fleet admin models.
+A publication candidate uses a distinct model ID per class, with an approval
+specifying task, minimum sustained duration and rate, runner version and
+runtime SHA-256. The AGX bench alias maps to agx-large. The AGX batch
+drafts stay unpublished until an immutable source and approval exist.
+Compiled revisions include the target, compiler and runtime versions and
+per-file hashes. The agent receives these pins in benchmark and reports
+measurement on the authenticated scorecard before completing the job.
+Only the current lab assignment may publish its matching revision. Model
+changes require a new revision. Exploratory fleet samples do not publish.
+
+The network administrator pins an independent verifier's Ed25519 public
+key in `approval.verifier_public_key` as lowercase hex. The private key stays
+outside Host. After validating the runtime and measurements the verifier
+signs the canonical `signed_measurement` payload in `benchmark_matrix.py`.
+Host relays the hex signature in `measurement.signature`. Plane verifies it
+against the assigned revision, job, software environment, hardware class,
+device, tenant, runtime, sample duration and measured values. Only the
+latest network-admin lab designation, active since assignment, authorizes
+publication. An enrollment lab flag alone carries no publication authority.
+Container measurements include the observed runtime hash. Metal reports the executable and collector from
+the current native policy. Chat measures tokens per second, speech measures
+audio seconds per second, vision measures frames per second and embeddings
+measure vectors per second. The public catalog retains its public SKU filter.
+A measured revision does not change pricing or enable a private SKU.

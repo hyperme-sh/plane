@@ -14,7 +14,7 @@ from hypermesh_service.models import (
     FleetPlan, FleetTarget, HypermeshCatalogEntry, HypermeshDevice, HypermeshJob,
     HypermeshLease, HypermeshModelValidation, HypermeshOnboardingRun,
 )
-from hypermesh_service.runtime_images import runtime_image
+from hypermesh_service.benchmark_matrix import BACKEND, checked_image, qualifies
 
 from hypermesh_service.domain.models import placement_blocked
 
@@ -74,7 +74,7 @@ def postponed(device):
             or device.admin_selling_hold or device.leaser_selling_hold
             or device.sell_state not in {"selling", "n/a"}
             or device.loaded_instance_state != "none" or device.loaded_catalog_id
-            or not device.observed_environment_hash or device.required_certification_protocol)
+            or not device.observed_environment_hash)
 
 
 def due_targets(tenant, network, device_id, now):
@@ -152,6 +152,9 @@ async def ensure_benchmark_lease(session, device, plan, model, subject, now) -> 
 async def assign(session, device, target, plan, model, now):
     tenant, network = target.tenant_id, target.network
     action = plan.terms["action"]
+    if device.required_certification_protocol and not model.get("approval"):
+        skip(target, "requires-reviewed-benchmark", now)
+        return None
     if device.host_org_id != target.owner_id or device.class_id not in model["classes"] or device.class_id not in SUPPORTED_CLASSES:
         skip(target, "host-scope-or-class-changed", now)
         return None
@@ -161,13 +164,16 @@ async def assign(session, device, target, plan, model, now):
         return None
     # Only the deployment-approved runtime repositories supply executable images.
     try:
-        image = runtime_image(model["runtime_image"])
-    except ValueError:
+        image = checked_image(model["runtime"], model["runtime_image"], model.get("approval"))
+    except (HTTPException, ValueError):
         skip(target, "runtime-no-longer-authorized", now)
         return None
     entry = await session.scalar(select(HypermeshCatalogEntry).where(
         HypermeshCatalogEntry.tenant_id == tenant, HypermeshCatalogEntry.catalog_id == model["model_id"],
     ))
+    if model.get("approval") and (entry is None or str(entry.benchmark_revision) != action["revision_id"]):
+        skip(target, "model-revision-superseded", now)
+        return None
     if entry is not None and entry.admission_id and entry.origin != "upload":
         skip(target, "catalog-quarantine", now)
         return None
@@ -196,6 +202,8 @@ async def assign(session, device, target, plan, model, now):
             "source_ref": model["source_ref"], "size_bytes": model["size_bytes"], "image_digest": image,
             "runtime": model["runtime"], "owner_id": str(device.host_org_id),
             "benchmark_lease_id": str(lease.id),
+            "backend": BACKEND.get(model["runtime"], model["runtime"]),
+            "approval": model.get("approval"), "artifact": model.get("artifact"),
         },
     )
     session.add(job)
@@ -262,8 +270,8 @@ async def dispatchable(device, job):
     if job.until is None or job.until <= now or job.lab_binding["network"] != network:
         return False
     try:
-        runtime_image(job.image_ref)
-    except ValueError:
+        checked_image(job.runtime, job.image_ref, job.lab_binding.get("approval"))
+    except (HTTPException, ValueError):
         return False
     async with transaction(device.tenant_id) as session:
         row = await session.scalar(locked_device_query(device.tenant_id, device.id))
@@ -271,6 +279,13 @@ async def dispatchable(device, job):
             return False
         if row.class_id != job.lab_binding["class_id"] or row.observed_environment_hash != job.environment_hash:
             return False
+        if job.lab_binding.get("approval"):
+            active = await session.scalar(select(HypermeshCatalogEntry.benchmark_revision).where(
+                HypermeshCatalogEntry.tenant_id == device.tenant_id,
+                HypermeshCatalogEntry.catalog_id == job.catalog_id,
+            ))
+            if str(active) != job.lab_binding["model_revision"]:
+                return False
         return not await model_blocked(session, device.tenant_id, network, row, job.catalog_id)
 
 def record_result(store, device, job, *, passed, image_hash, environment_hash, now=None, unbenchable_reason=None):
@@ -288,6 +303,9 @@ def record_result(store, device, job, *, passed, image_hash, environment_hash, n
         reason = FLEET_EXPIRED
     elif not passed:
         reason = "unbenchable:" + (unbenchable_reason or "model-run-failed")
+    elif job.lab_binding.get("approval"):
+        if image_hash != job.file_hash or not qualifies(job, measurement):
+            reason = "unbenchable:scorecard-rejected"
     elif not image_hash or not measurement.get("decode_tok_s") or not measurement.get("sample_ms"):
         reason = "no-timed-benchmark-sample"
     _, current = store.claim_job_result(device.tenant_id, job.id, {

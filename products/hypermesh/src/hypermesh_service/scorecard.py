@@ -59,9 +59,11 @@ def record_scorecard(
     environment_hash: str | None = None,
     certification_job_id: uuid.UUID | None = None,
     certification_evidence: bool = True,
+    measurement=None,
 ) -> ScorecardRecord:
     """Store one measured report. Empty identity fields fail. Peak is not a pass."""
 
+    from hypermesh_service.fleet_benchmarks import fleet_job
     job = None
     if not certification_evidence:
         if environment_hash is not None or certification_job_id is not None:
@@ -79,7 +81,7 @@ def record_scorecard(
             and job.completed_at == device.last_path_b_at
             and device.certified_environment_hash == environment_hash
             and timedelta(0) <= datetime.now(UTC) - job.completed_at < timedelta(minutes=5))
-        if (job is None or job.device_id != device.id or (job.status is not JobStatus.PENDING and not completed_lab)
+        if (job is None or job.device_id != device.id or (job.status is not JobStatus.PENDING and not completed_lab and not fleet_job(job))
             or job.kind not in {JobKind.COMPACT_CERT, JobKind.PATH_B}
             or job.environment_hash != environment_hash or job.catalog_id != catalog_id):
             raise HTTPException(409, "Scorecard requires its pending certification job or current lab result")
@@ -87,13 +89,13 @@ def record_scorecard(
         # they must not recalibrate that envelope to their own sample.
         if job.kind is JobKind.COMPACT_CERT:
             tag_catalog = False
-    from hypermesh_service.fleet_benchmarks import fleet_job
-
     managed = job is not None and fleet_job(job)
     catalog_key = (catalog_id or "").strip()
     entry = store.catalog_for(tenant_id).get(catalog_key)
+    if measurement is not None and not managed:
+        raise HTTPException(409, "Fleet measurements require a matching assignment")
     if managed and (job.lab_binding["class_id"] != device.class_id or job.runtime != runtime
-                    or job.suite_id != prompt_pack or job.image_ref != runtime_reference(image_ref)):
+                    or job.suite_id != prompt_pack or job.image_ref != image_ref or (image_ref and not runtime_reference(image_ref))):
         raise HTTPException(409, "Benchmark sample differs from its assigned class or runtime")
     if entry is None and not managed:
         raise HTTPException(status_code=404, detail="Catalog row not found")
@@ -126,12 +128,22 @@ def record_scorecard(
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
     if managed:
-        won, _ = store.claim_job_result(tenant_id, job.id, {"certification_evidence": {
+        if measurement and measurement.metric != "tokens_per_second":
+            hot = bool(sustained and sample)
+            measured = None
+        evidence = {
+            "measurement": measurement.model_dump(mode="json") if measurement else None,
+            "image_hash": digest,
             "decode_tok_s": measured, "sample_ms": sample, "thermal_c": thermal_c,
             "measured_at": when.isoformat(), "sustained": hot,
-        }})
+        }
+        won, current = store.claim_job_result(tenant_id, job.id, {"certification_evidence": evidence})
         if not won:
-            raise HTTPException(409, "Benchmark assignment is no longer active")
+            prior = dict(current.certification_evidence or {}) if current else {}
+            timestamp = prior.pop("measured_at", None)
+            if not timestamp or prior != {k: v for k, v in evidence.items() if k != "measured_at"}:
+                raise HTTPException(409, "Benchmark assignment already has different evidence")
+            when = datetime.fromisoformat(timestamp)
     existing = None if managed else next(
         (
             row
@@ -294,7 +306,7 @@ def refresh_catalog_tokens(
     if not incoming_qualifies:
         return
     entry = store.catalog_for(tenant_id).get(catalog_id)
-    if entry is None:
+    if entry is None or entry.benchmark_revision:
         return
     rate = latest_catalog_rate(store, tenant_id, catalog_id)
     if rate is None or entry.tokens_per_sec == rate:
@@ -311,7 +323,7 @@ def _tag_catalog(store: HypermeshStore, tenant_id: uuid.UUID, row: ScorecardReco
     if not digest or row.decode_tok_s is None:
         return
     entry = store.catalog_for(tenant_id).get(row.catalog_id)
-    if entry is None or entry.class_id != row.class_id:
+    if entry is None or entry.benchmark_revision or entry.class_id != row.class_id or not row.sustained or (entry.image_ref and digest != entry.image_ref):
         return
     from hypermesh_service.domain.models import CatalogOrigin
     if entry.admission_id is not None and entry.origin is not CatalogOrigin.UPLOAD:

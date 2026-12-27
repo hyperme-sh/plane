@@ -300,7 +300,7 @@ async def test_renter_hosts_does_not_change_catalog(http_client, tenant_headers,
     after = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
     assert before.status_code == 200
     assert after.json() == before.json()
-    assert CATALOG_LLAMA_8B in {row["id"] for row in after.json()}
+    assert CATALOG_LLAMA_8B not in {row["id"] for row in after.json()}
 
 
 GIB = 1024**3

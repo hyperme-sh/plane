@@ -21,7 +21,7 @@ import uuid
 from datetime import UTC, datetime
 
 from hypermesh_service.certification_state import catalog_certification_state, pending_soak_catalog_ids
-from hypermesh_service.catalog_pack import catalog_is_public
+from hypermesh_service.catalog_pack import visible_catalog_row
 from hypermesh_service.domain.models import (
     CatalogEntry,
     CertifiedHostRef,
@@ -170,7 +170,7 @@ def list_renter_catalog(
     for row in store.catalog_for(tenant_id).values():
         if row.class_id not in public_ids:
             continue
-        if not catalog_is_public(row.id, certified=row.certified, image_ref=row.image_ref):
+        if not visible_catalog_row(row):
             continue
         out.append(
             RenterCatalogEntry(
