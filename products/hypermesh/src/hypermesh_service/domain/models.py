@@ -1865,11 +1865,21 @@ class GatewayTicketRow(BaseModel):
     activated_at: datetime | None = None
 
 
+class OrganizationKeyEntry(BaseModel):
+    """Discovery only. Gateway must validate and enforce organization scope."""
+
+    tenant_id: uuid.UUID
+    organization_id: uuid.UUID
+    fingerprint: str
+    kind: Literal["renter", "ir"]
+
+
 class GatewayTicketPull(BaseModel):
     """Sibling of GET /gateway/tunnels. hm_gw_ HTTPS pull; no WebSocket, no Service Bus."""
 
     tickets: list[GatewayTicketRow]
     revoked_lease_ids: list[uuid.UUID]
+    organization_keys: list[OrganizationKeyEntry] = Field(default_factory=list)
     key_fingerprints: list[str] = Field(default_factory=list)
     ir_key_fingerprints: list[str] = Field(default_factory=list)
     revoked_key_fingerprints: list[str] = Field(default_factory=list)
@@ -1900,6 +1910,7 @@ class RenterKeyIndexEntry(BaseModel):
 
 
 class RenterKeyIndex(BaseModel):
+    organization_keys: list[OrganizationKeyEntry] = Field(default_factory=list)
     keys: list[RenterKeyIndexEntry] = Field(default_factory=list)
 
 
