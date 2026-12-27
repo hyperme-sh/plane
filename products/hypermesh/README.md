@@ -485,11 +485,11 @@ does not expose tenant orders, costs, or host identities. See
 
 ### Certification badges
 
-Catalog reads expose `certification_state`: `certified` when the plane has
-certified the row, `soak_pending` when an uncertified row has a pending Path B
-job on a lab device of the same class, otherwise `candidate`. Completed or
-failed jobs do not imply certification. This is a read projection; catalog
-visibility and lease gates are unchanged.
+Public and renter catalog reads list only certified models, including
+the seeded Llama 8B models. Pending soaks and candidate drafts remain
+internal. An empty list means no eligible models have passed yet.
+HTTP 503 with `catalog not benchable` means no public class has a usable
+candidate. See [fleet revisions](../../docs/features/host-setup.md).
 
 Host views expose `path_b_state`. Renter badges use the certified boolean.
 Selling posture and live lease occupancy determine which certified hosts can

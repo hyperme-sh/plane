@@ -250,9 +250,7 @@ async def test_non_lab_scorecard_does_not_tag_catalog(http_client, tenant_header
     )
     assert tagged.status_code == 200, tagged.text
     catalog = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
-    llama = next(row for row in catalog.json() if row["id"] == CATALOG_LLAMA_8B)
-    assert llama["certified"] is False
-    assert llama["image_ref"] == SEEDED_LLAMA_RUNTIME
+    assert catalog.json() == []
 
 
 @pytest.mark.asyncio

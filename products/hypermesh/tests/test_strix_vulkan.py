@@ -41,8 +41,8 @@ def test_halo_enrollment_and_dispatch_use_exact_class(alias, class_id, sell_stat
     with pytest.raises(HTTPException, match="must match"):
         require_halo_class(f"managed-fleet:shared:{alias}", other)
     device.sell_state = "selling"
-    with pytest.raises(HTTPException, match="idle and paused"):
-        dispatch_pins(device, entry, program, policy)
+    dispatch_pins(device, entry, program, policy)
+    assert device.sell_state == "selling"
 
 
 @pytest.mark.parametrize("class_id", HALO_CLASSES.values())

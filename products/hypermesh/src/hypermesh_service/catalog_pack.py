@@ -78,18 +78,33 @@ def runtime_reference(value: str | None) -> str:
 
 
 def catalog_is_public(catalog_id: str, *, certified: bool, image_ref: str | None) -> bool:
-    """The seeded 8B row stays listed. Other pack rows require an approved runtime and a soak."""
+    """All catalog rows require an approved runtime and a soak."""
 
     from hypermesh_service.experimental_classes import HALO_VULKAN_CATALOG
 
     if catalog_id == HALO_VULKAN_CATALOG:
         return False
-    if catalog_id == CATALOG_LLAMA_8B:
-        return True
     return bool(certified and runtime_reference(image_ref))
 
 
 def benchable(row) -> bool:
+    if row.runtime == "metal":
+        return visible_catalog_row(row)
     return bool(row.runtime and row.onboarding_source_ref and (row.size_bytes or 0) > 0
                 and re.fullmatch(r"sha256:[a-f0-9]{64}", row.file_hash or "")
                 and runtime_reference(row.image_ref))
+
+
+
+def visible_catalog_row(row):
+    if not row.benchmark_revision:
+        return catalog_is_public(row.id, certified=row.certified, image_ref=row.image_ref)
+    from hypermesh_service.benchmark_matrix import checked_image
+    from fastapi import HTTPException
+    if not row.certified or not row.benchmark_envelope:
+        return False
+    try:
+        checked_image(row.runtime, row.image_ref, row.benchmark_envelope)
+    except (HTTPException, ValueError):
+        return False
+    return True

@@ -506,7 +506,7 @@ async def publish_shape_reference(session, program, device, run, measured, refer
     if not accepted:
         raise HTTPException(503, "Reference publication failed; retry the same measurements")
     run.approved_by, run.approved_at = reviewer, datetime.now(UTC)
-    if not manifest.get("measurement_protocol"):
+    if not manifest.get("measurement_protocol") and not getattr(entry, "benchmark_revision", None):
         entry.certified = True
         entry.tokens_per_sec = measured["decode_tok_s"]
     device.path_a = intake

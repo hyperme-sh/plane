@@ -173,6 +173,8 @@ class HypermeshCatalogEntry(Base):
     """
 
     __tablename__ = "hypermesh_catalog"
+    benchmark_revision: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    benchmark_envelope: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     __table_args__ = (
         UniqueConstraint("tenant_id", "catalog_id", name="uq_hm_catalog_tenant_id"),
         Index("ix_hm_catalog_tenant", "tenant_id"),

@@ -34,14 +34,20 @@ pytestmark = [pytest.mark.synthetic, pytest.mark.asyncio]
 
 
 async def _assert_catalog(
-    http,
+    http, app,
     *,
     certified: bool,
     file_hash: str | None,
     not_hash: str | None = None,
     image_ref: str | None = SEEDED_LLAMA_RUNTIME,
 ) -> dict[str, Any]:
-    row = await catalog_llama_row(http)
+    if certified:
+        row = await catalog_llama_row(http)
+    else:
+        response = await http.get("/api/v1/hypermesh/catalog")
+        assert response.status_code == 200
+        assert all(item["id"] != CATALOG_LLAMA_8B for item in response.json())
+        row = app.state.hm_store.catalog_for(MARKETPLACE_TENANT_ID)[CATALOG_LLAMA_8B].model_dump()
     assert row["id"] == CATALOG_LLAMA_8B
     assert row["certified"] is certified
     assert row["file_hash"] == file_hash
@@ -53,7 +59,7 @@ async def _assert_catalog(
 
 
 async def test_synthetic_first_dollar_host_loop(
-    http_client, tenant_headers, event_sink
+    http_client, tenant_headers, event_sink, app
 ):
     host = SyntheticHostClient(http_client, tenant_headers)
     enrolled = await host.enroll(role="host")
@@ -62,7 +68,7 @@ async def test_synthetic_first_dollar_host_loop(
 
     beat = await host.heartbeat()
     assert beat["path_b_state"] == "green"
-    await _assert_catalog(http_client, certified=False, file_hash=LLAMA_8B_HASH)
+    await _assert_catalog(http_client, app, certified=False, file_hash=LLAMA_8B_HASH)
 
     await enqueue_path_b(http_client, tenant_headers, host.device_id)
 
@@ -77,7 +83,7 @@ async def test_synthetic_first_dollar_host_loop(
         )
         assert result["status"] == "passed"
         await _assert_catalog(
-            http_client, certified=False, file_hash=LLAMA_8B_HASH, not_hash=HOST_OS_TELEM
+            http_client, app, certified=False, file_hash=LLAMA_8B_HASH, not_hash=HOST_OS_TELEM
         )
         lease_holder.update(
             await offer_and_pay_p2(http_client, tenant_headers)
@@ -94,7 +100,7 @@ async def test_synthetic_first_dollar_host_loop(
         )
         assert result["status"] == "passed"
         await _assert_catalog(
-            http_client,
+            http_client, app,
             certified=True,
             file_hash=MODEL_DIGEST,
             not_hash=HOST_OS_TELEM,
@@ -120,7 +126,7 @@ async def test_synthetic_first_dollar_host_loop(
     assert active["status"] == "active"
     assert LEASE_STARTED_V1 in [e["event_type"] for e in event_sink]
     await _assert_catalog(
-        http_client, certified=True, file_hash=MODEL_DIGEST, not_hash=HOST_OS_TELEM
+        http_client, app, certified=True, file_hash=MODEL_DIGEST, not_hash=HOST_OS_TELEM
     )
     await assert_chat_instance_not_ready(
         http_client, tenant_headers, lease_id=active["id"]
@@ -145,6 +151,7 @@ async def test_synthetic_empty_image_hash_fails_closed(
     http_client,
     tenant_headers,
     event_sink,
+    app,
     case: str,
     job_kind: str,
     image_hash: str | None,
@@ -173,7 +180,7 @@ async def test_synthetic_empty_image_hash_fails_closed(
 
     seen = await host.run_loop({job_kind: on_job})
     assert [job["kind"] for job in seen] == [job_kind]
-    await _assert_catalog(http_client, certified=lease is not None, file_hash=LLAMA_8B_HASH)
+    await _assert_catalog(http_client, app, certified=lease is not None, file_hash=LLAMA_8B_HASH)
     assert LEASE_STARTED_V1 not in [e["event_type"] for e in event_sink]
     if lease is not None:
         current = await get_lease(http_client, tenant_headers, lease["id"])
@@ -184,7 +191,7 @@ async def test_synthetic_empty_image_hash_fails_closed(
 
 
 async def test_synthetic_path_b_host_os_hash_does_not_stamp_catalog(
-    http_client, tenant_headers, event_sink
+    http_client, tenant_headers, event_sink, app
 ):
     host = SyntheticHostClient(http_client, tenant_headers)
     await host.enroll(role="host")
@@ -203,7 +210,7 @@ async def test_synthetic_path_b_host_os_hash_does_not_stamp_catalog(
     assert seed["path_b_state"] == "green"
     assert seed["last_image_hash"] == HOST_OS_TELEM
     await _assert_catalog(
-        http_client, certified=False, file_hash=LLAMA_8B_HASH, not_hash=HOST_OS_TELEM
+        http_client, app, certified=False, file_hash=LLAMA_8B_HASH, not_hash=HOST_OS_TELEM
     )
     assert LEASE_STARTED_V1 not in [e["event_type"] for e in event_sink]
 
@@ -233,7 +240,7 @@ async def test_synthetic_lease_start_body_digest_cannot_replace_result_image_has
 
     await host.run_loop({"lease_start": soak_lease_start})
     assert (await get_lease(http_client, tenant_headers, first["id"]))["status"] == "active"
-    await _assert_catalog(http_client, certified=True, file_hash=MODEL_DIGEST)
+    await _assert_catalog(http_client, app, certified=True, file_hash=MODEL_DIGEST)
 
     from conftest import mark_reserved_window_delivered
     mark_reserved_window_delivered(app, tenant_headers, first["id"])
@@ -269,7 +276,7 @@ async def test_synthetic_lease_start_body_digest_cannot_replace_result_image_has
     await host.ack_tunnel()
     still = await get_lease(http_client, tenant_headers, second["id"])
     assert still["status"] == "starting"
-    await _assert_catalog(http_client, certified=True, file_hash=MODEL_DIGEST)
+    await _assert_catalog(http_client, app, certified=True, file_hash=MODEL_DIGEST)
     assert [e["event_type"] for e in event_sink].count(LEASE_STARTED_V1) == 1
 
 

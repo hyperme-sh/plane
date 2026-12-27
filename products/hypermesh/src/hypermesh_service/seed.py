@@ -62,7 +62,7 @@ def _backfill_llama_8b_qualification(catalog, catalog_id=CATALOG_LLAMA_8B, class
         "quant": "Q4_K_M",
         "format": "gguf",
     }
-    if row.origin != CatalogOrigin.SEED or row.class_id != class_id:
+    if row.benchmark_revision or row.origin != CatalogOrigin.SEED or row.class_id != class_id:
         return
     image = row.image_ref or ""
     from hypermesh_service.experimental_classes import experimental_enrollment_enabled
@@ -192,6 +192,16 @@ def seed_marketplace(store) -> None:
             tokens_per_sec=None,
         )
 
+    from hypermesh_service.benchmark_matrix import AGX_DRAFTS
+    for key in HardwareClassId:
+        if key not in classes:
+            memory = 32 if key.endswith("-32gb") else 16 if key.endswith("-16gb") else 0
+            classes[key] = HardwareClass(id=key, tenant_id=tenant_id, vendor=key.split("-")[0],
+                sku=key, module=key, memory_gb=memory, public_sku=False,
+                path_b_suite_id="pack-v1", hourly_rate_cents=0)
+    thor = classes[HardwareClassId.THOR]
+    if not thor.path_b_suite_id:
+        classes[thor.id] = thor.model_copy(update={"path_b_suite_id": "pack-v1"})
     agx = classes.get(HardwareClassId.AGX_LARGE)
     if agx is not None and agx.path_b_suite_id in {"", "stub-suite-v1"}:
         classes[HardwareClassId.AGX_LARGE] = agx.model_copy(
@@ -199,6 +209,11 @@ def seed_marketplace(store) -> None:
         )
 
     catalog = store.catalog_for(tenant_id)
+    for key, quant, digest, size in AGX_DRAFTS:
+        if key not in catalog:
+            catalog[key] = CatalogEntry(id=key, tenant_id=tenant_id, artifact_name=key,
+                class_id=HardwareClassId.AGX_LARGE, quant=quant, format="gguf",
+                file_hash=digest, size_bytes=size, per_1k_token_cents=0, loaded_hour_min_cents=0)
     if CATALOG_LLAMA_8B not in catalog:
         catalog[CATALOG_LLAMA_8B] = CatalogEntry(
             id=CATALOG_LLAMA_8B,
@@ -246,7 +261,7 @@ def seed_marketplace(store) -> None:
     ) in CATALOG_PACK:
         if catalog_id in catalog:
             row = catalog[catalog_id]
-            if (row.origin == CatalogOrigin.SEED and row.class_id == class_id
+            if (not row.benchmark_revision and row.origin == CatalogOrigin.SEED and row.class_id == class_id
                     and not all((row.file_hash, row.onboarding_source_ref, row.size_bytes,
                                  row.runtime, runtime_image_ok(row.image_ref)))
                     and (row.certified or row.tokens_per_sec is not None)):

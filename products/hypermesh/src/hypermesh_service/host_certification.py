@@ -214,9 +214,12 @@ def enqueue_host_cert_job(
     suite_id: str | None = None,
     catalog_id: str | None = None,
     runtime: str | None = None,
-) -> CertJob:
+) -> CertJob | None:
     """Pick the cert grain: lab envelope for lab boxes, compact-cert otherwise."""
 
+    from hypermesh_service.benchmark_matrix import FLEET_ONLY
+    if device.class_id in FLEET_ONLY:
+        return None
     if device.lab:
         return enqueue_lab_envelope_job(
             store,
@@ -249,6 +252,9 @@ async def enqueue_host_cert_job_async(
         if not capable(store, device):
             return None
         return await automatic_renew(store, device, now=datetime.now(UTC), program=resolve_program_client(program))
+    from hypermesh_service.benchmark_matrix import FLEET_ONLY
+    if device.class_id in FLEET_ONLY:
+        return None
     if device.lab:
         return enqueue_lab_envelope_job(
             store,

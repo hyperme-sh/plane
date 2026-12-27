@@ -360,7 +360,7 @@ async def test_public_reads_send_etag_and_honor_if_none_match(http_client, app) 
     store = app.state.hm_store
     row = store.catalog_for(MARKETPLACE_TENANT_ID)[CATALOG_LLAMA_8B]
     store.catalog_for(MARKETPLACE_TENANT_ID)[row.id] = row.model_copy(
-        update={"artifact_name": "cache-bust"}
+        update={"artifact_name": "cache-bust", "certified": True}
     )
     fresh = await http_client.get("/api/v1/hypermesh/catalog")
     assert fresh.status_code == 200

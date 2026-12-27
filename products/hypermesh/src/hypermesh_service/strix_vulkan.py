@@ -58,14 +58,11 @@ def dispatch_pins(device, entry, program, policy, *, reboot_recovery=False, bron
     alias = native_halo_alias(device)
     if (device.class_id not in VULKAN_CLASSES or not device.enrolled
             or device.archived_at is not None or placement_blocked(device)
-            or (device.sell_state not in ("paused", "n/a")
-                and not (reboot_recovery and getattr(device, "reboot_required", False))
-                and not (bronze_benchmark and device.sell_state == "selling" and device.path_b_state != "green"))
             or device.loaded_instance_state != "none"
             or device.loaded_catalog_id
             or not re.fullmatch(r"sha256:[a-f0-9]{64}", device.observed_environment_hash or "")
             or device.environment_changed_at is None):
-        raise HTTPException(409, "Vulkan dispatch requires an enrolled, idle and paused or unadvertised Halo")
+        raise HTTPException(409, "Vulkan dispatch requires an enrolled, idle Halo")
     suite = program.get("suite_id")
     runtime = policy.get("runtime_sha256")
     collector = policy.get("collector_commit")

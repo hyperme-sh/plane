@@ -23,11 +23,11 @@ from hypermesh_service.models import (
     HypermeshSoftwareCommand,
 )
 from hypermesh_service.onboarding_certification import sha, source_ok
-from hypermesh_service.runtime_images import runtime_image
+from hypermesh_service.benchmark_matrix import RUNNERS, Approval, Artifact, checked_image, draft
 from hypermesh_service.updates.control import SoftwareChange, SoftwareRequest, queue_software
 
 MAX_TARGETS = 100
-SUPPORTED_CLASSES = {"agx-large", "nx-volume"}
+SUPPORTED_CLASSES = set(RUNNERS)
 MODEL_ID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]
 Role = Literal["admin", "leaser"]
 
@@ -59,16 +59,32 @@ class ModelRevision(Strict):
     source_ref: str = Field(max_length=1024)
     size_bytes: int = Field(gt=0, le=512 * 2**30)
     context_tokens: int = Field(ge=512, le=131072)
-    runtime: Literal["nvidia"]
-    runtime_image: str = Field(min_length=1, max_length=256)
+    runtime: str
+    approval: Approval | None = None
+    artifact: Artifact | None = None
+    runtime_image: str | None = Field(default=None, min_length=1, max_length=256)
     classes: list[MODEL_ID] = Field(min_length=1, max_length=20)
     bundles: list[Literal["thin-v1", "pack-v1"]] = Field(min_length=1, max_length=2)
 
     @model_validator(mode="after")
     def validate_pins(self):
-        if not source_ok(self.source_ref):
-            raise ValueError("Use a supported immutable GGUF source")
-        runtime_image(self.runtime_image)
+        source = self.source_ref
+        if self.artifact or (self.approval and self.approval.task != "chat"):
+            # Reuse the reviewed publisher, revision and relative path grammar.
+            if not source.endswith((".bin", ".onnx", ".safetensors", ".gguf")):
+                raise ValueError("Use a pinned logical model file")
+            source = source.rsplit(".", 1)[0] + ".gguf"
+        if not source_ok(source):
+            raise ValueError("Use a supported immutable model source")
+        self.classes = ["agx-large" if c == "fyber-agx-orin-64gb" else c for c in self.classes]
+        if any(self.runtime not in RUNNERS.get(c, set()) for c in self.classes):
+            raise ValueError("Runner cannot execute on the selected hardware")
+        if self.approval and len(self.classes) != 1:
+            raise ValueError("Publication requires a single target class")
+        if self.runtime in {"rkllm", "rknn", "qnn-v68", "ruhmi"} or self.artifact:
+            if not self.artifact or self.classes != [self.artifact.target] or self.runtime != self.artifact.backend:
+                raise ValueError("Compiled workload requires matching artifact")
+        checked_image(self.runtime, self.runtime_image, self.approval.model_dump() if self.approval else None)
         if len(set(self.classes)) != len(self.classes) or len(set(self.bundles)) != len(self.bundles):
             raise ValueError("Classes and bundles must be unique")
         return self
@@ -277,6 +293,7 @@ async def put_model(request: Request, body: ModelRevision):
         row = await idempotent_plan(session, scope, body.revision_id, "model", terms)
         if row is None:
             await model_preview(session, scope, body)
+            await draft(session, scope.tenant, body)
             row = new_plan(session, scope, body.revision_id, "model", terms, datetime.now(UTC))
         return plan_view(row)
 

@@ -39,17 +39,13 @@ async def test_pack_rows_stay_off_the_public_catalog_until_the_bench_tags_them(
     catalog = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
     assert catalog.status_code == 200
     ids = {row["id"] for row in catalog.json()}
-    assert CATALOG_LLAMA_8B in ids
+    assert CATALOG_LLAMA_8B not in ids
     pack_ids = {row[0] for row in CATALOG_PACK}
     assert ids.isdisjoint(pack_ids)
-    llama = next(row for row in catalog.json() if row["id"] == CATALOG_LLAMA_8B)
-    assert llama["image_ref"] == SEEDED_LLAMA_RUNTIME
-    assert llama["tokens_per_sec"] is None
-    assert llama["certified"] is False
 
 
 @pytest.mark.asyncio
-async def test_cert_bench_tags_the_catalog_row(http_client, tenant_headers):
+async def test_peak_does_not_tag_the_catalog_row(http_client, tenant_headers):
     secret = await enroll_seed_secret(http_client, tenant_headers)
     headers = agent_headers(tenant_headers, secret)
     pulled = await http_client.get(
@@ -82,9 +78,7 @@ async def test_cert_bench_tags_the_catalog_row(http_client, tenant_headers):
     )
     assert bare.status_code == 200, bare.text
     still = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
-    llama = next(row for row in still.json() if row["id"] == CATALOG_LLAMA_8B)
-    assert llama["certified"] is False
-    assert llama["image_ref"] == SEEDED_LLAMA_RUNTIME
+    assert still.json() == []
 
     tagged = await http_client.post(
         "/api/v1/hypermesh/agent/scorecard",
@@ -108,11 +102,7 @@ async def test_cert_bench_tags_the_catalog_row(http_client, tenant_headers):
     assert body["image_ref"] == PIN
 
     catalog = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
-    llama = next(row for row in catalog.json() if row["id"] == CATALOG_LLAMA_8B)
-    assert llama["image_ref"] == SEEDED_LLAMA_RUNTIME
-    assert llama["certified"] is True
-    # sustained=false is a peak. It must not become the catalog rate.
-    assert llama["tokens_per_sec"] is None
+    assert catalog.json() == []
 
     skipped = await http_client.post(
         "/api/v1/hypermesh/agent/scorecard",
@@ -129,9 +119,7 @@ async def test_cert_bench_tags_the_catalog_row(http_client, tenant_headers):
     )
     assert skipped.status_code == 200, skipped.text
     after_skip = await http_client.get("/api/v1/hypermesh/catalog", headers=tenant_headers)
-    llama = next(row for row in after_skip.json() if row["id"] == CATALOG_LLAMA_8B)
-    assert llama["image_ref"] == SEEDED_LLAMA_RUNTIME
-    assert llama["tokens_per_sec"] is None
+    assert after_skip.json() == []
 
     wrong_class = await http_client.post(
         "/api/v1/hypermesh/agent/scorecard",

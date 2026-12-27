@@ -781,6 +781,8 @@ class MemoryPersistSession:
             if row is None:
                 return False, None
             won = str(getattr(row.get("status"), "value", row.get("status"))) == "pending"
+            if "certification_evidence" in updates and row.get("certification_evidence") is not None:
+                won = False
             if won:
                 row.update(updates)
             return won, dict(row)
@@ -1972,12 +1974,18 @@ class SqlPersistSession:
         from hypermesh_service.models import HypermeshJob
         with self._session_factory() as session:
             session.execute(text(OWNER_TENANT_SQL), {"tid": str(tenant_id)})
-            won = session.execute(update(HypermeshJob).where(
+            conditions = []
+            if "certification_evidence" in updates:
+                conditions.append(HypermeshJob.certification_evidence.is_(None))
+            won = session.execute(update(HypermeshJob).where(*conditions,
                 HypermeshJob.tenant_id == tenant_id, HypermeshJob.id == job_id,
                 HypermeshJob.status == "pending",
             ).values(**updates).returning(HypermeshJob.id)).scalar_one_or_none() is not None
             row = session.scalar(select(HypermeshJob).where(HypermeshJob.tenant_id == tenant_id, HypermeshJob.id == job_id).execution_options(populate_existing=True))
             payload = {column.key: getattr(row, column.key) for column in row.__table__.columns} if row is not None else None
+            if won and updates.get("status") == "passed":
+                from hypermesh_service.benchmark_matrix import publish
+                publish(session, row)
             session.commit()
             return won, payload
 

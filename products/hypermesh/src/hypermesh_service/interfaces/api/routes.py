@@ -221,7 +221,7 @@ from hypermesh_service.contract_client import (
 from hypermesh_service.payment_client import PaymentClient
 from hypermesh_service.certification_state import catalog_certification_state, pending_soak_catalog_ids
 from hypermesh_service.domain.models import CatalogStatus
-from hypermesh_service.catalog_pack import catalog_is_public
+from hypermesh_service.catalog_pack import visible_catalog_row
 from hypermesh_service.certified_pairs import (
     certified_catalog_ids_by_device,
     list_renter_catalog,
@@ -655,7 +655,7 @@ async def list_catalog(request: Request) -> list[CatalogStatus]:
             CatalogStatus(**row.model_dump(), certification_state=catalog_certification_state(row, pending))
             for row in store.catalog_for(tenant_id).values()
             if row.class_id in public_ids
-            and catalog_is_public(row.id, certified=row.certified, image_ref=row.image_ref)
+            and visible_catalog_row(row)
         ]
 
     return read_through(_read_cache(request), cache_key("catalog", tenant_id), load)
@@ -1926,7 +1926,8 @@ async def agent_scorecard(request: Request, body: ScorecardReport) -> ScorecardR
                     or assigned.environment_hash != body.environment_hash):
                 raise HTTPException(403, "A current assigned recertification job is required")
         assigned = store.jobs_for(device.tenant_id).get(body.certification_job_id)
-        if device.required_certification_protocol or body.prompt_pack in SUSTAINED_PROTOCOLS or (assigned and assigned.suite_id in SUSTAINED_PROTOCOLS):
+        from hypermesh_service.fleet_benchmarks import fleet_job
+        if (device.required_certification_protocol and not fleet_job(assigned)) or body.prompt_pack in SUSTAINED_PROTOCOLS or (assigned and assigned.suite_id in SUSTAINED_PROTOCOLS):
             raise HTTPException(409, "Use the sustained certification result endpoint")
         row = record_scorecard(
             store,
@@ -1941,6 +1942,8 @@ async def agent_scorecard(request: Request, body: ScorecardReport) -> ScorecardR
             sample_ms=body.sample_ms,
             decode_tok_s=body.decode_tok_s,
             sustained=body.sustained,
+            measurement=body.measurement,
+            tag_catalog=assigned is not None and body.environment_hash is not None,
             thermal_c=body.thermal_c if body.thermal_c is not None else device.last_thermal_c,
             image_ref=body.image_ref,
         )
@@ -2215,7 +2218,8 @@ async def agent_job_result(request: Request, job_id: uuid.UUID, body: JobResultB
 async def _apply_agent_job_result(request, store, tenant_id, job_id, job, body):
     if job.kind in {JobKind.PATH_B, JobKind.COMPACT_CERT}:
         device = store.devices_for(tenant_id).get(job.device_id)
-        if device is not None and device.required_certification_protocol:
+        from hypermesh_service.fleet_benchmarks import fleet_job
+        if device is not None and device.required_certification_protocol and not fleet_job(job):
             raise HTTPException(409, "Use the required sustained certification result endpoint")
     if job.kind in {JobKind.PATH_B, JobKind.COMPACT_CERT} and job.suite_id in SUSTAINED_PROTOCOLS:
         raise HTTPException(409, "Use the sustained certification result endpoint")

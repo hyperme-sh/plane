@@ -249,7 +249,7 @@ async def test_renter_views_list_the_pair_without_serial_or_rates(
 
 
 @pytest.mark.asyncio
-async def test_empty_pairs_leave_hosts_and_catalog_in_place(
+async def test_empty_pairs_leave_hosts_but_hide_drafts(
     http_client, tenant_headers, app
 ):
     _update_device(
@@ -266,7 +266,7 @@ async def test_empty_pairs_leave_hosts_and_catalog_in_place(
         "/api/v1/hypermesh/renter/catalog", headers=tenant_headers
     )
     assert catalog.status_code == 200, catalog.text
-    assert any(row["id"] == CATALOG_LLAMA_8B for row in catalog.json())
+    assert all(row["id"] != CATALOG_LLAMA_8B for row in catalog.json())
     assert all(row["certified_hosts"] == [] for row in catalog.json())
 
 

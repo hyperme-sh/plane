@@ -18,7 +18,8 @@ from hypermesh_service.strix_vulkan import require_legacy_cert_dispatch
 def agent_workload(store: HypermeshStore, device: Device, job: CertJob) -> AgentJob:
     if job.tenant_id != device.tenant_id or job.device_id != device.id:
         raise HTTPException(403, "Job does not belong to this tenant and device")
-    if job.kind in {JobKind.PATH_B, JobKind.COMPACT_CERT}:
+    from hypermesh_service.fleet_benchmarks import fleet_job
+    if job.kind in {JobKind.PATH_B, JobKind.COMPACT_CERT} and not fleet_job(job):
         require_legacy_cert_dispatch(device.class_id)
     try:
         payload = job.to_agent_job()
@@ -35,7 +36,6 @@ def agent_workload(store: HypermeshStore, device: Device, job: CertJob) -> Agent
             require_halo_capacity(store, job.tenant_id, device.id)
             return checked(payload.model_copy(update={"runtime": "runc", "backend": HALO_VULKAN_PROFILE}))
         return payload
-    from hypermesh_service.fleet_benchmarks import fleet_job
 
     if fleet_job(job) or (job.lab_binding is not None and (job.kind is JobKind.PATH_B or job.suite_id in SUSTAINED_PROTOCOLS)):
         # Calibration belongs to the queued assignment, never a mixed snapshot
@@ -50,9 +50,11 @@ def agent_workload(store: HypermeshStore, device: Device, job: CertJob) -> Agent
             "size_bytes": binding.get("size_bytes"), "image_ref": binding.get("image_digest"),
             "runtime": "runc" if vulkan else binding.get("runtime"),
             "certification_context_tokens": binding.get("context_tokens"),
-            "backend": HALO_VULKAN_PROFILE if vulkan else (
+            "benchmark": {k: binding.get(k) for k in ("model_revision", "artifact", "approval")}
+                if fleet_job(job) else None,
+            "backend": binding.get("backend") or (HALO_VULKAN_PROFILE if vulkan else (
                 "cuda-jetson" if device.class_id in {"agx-large", "nx-volume"} else "unconfigured"
-            ),
+            )),
         }))
     if job.kind not in {JobKind.PATH_B, JobKind.COMPACT_CERT, JobKind.LAB_PULL} or not job.catalog_id:
         return payload

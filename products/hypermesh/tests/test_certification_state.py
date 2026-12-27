@@ -78,6 +78,10 @@ async def test_catalog_routes_expose_plane_state(http_client, tenant_headers, ap
     for path in ("/catalog", "/renter/catalog"):
         response = await http_client.get("/api/v1/hypermesh" + path, headers=tenant_headers)
         assert response.status_code == 200, response.text
+        if not certified:
+            assert all(row["id"] != entry.id for row in response.json())
+            assert catalog_certification_state(entry, pending_soak_catalog_ids(store, tenant)) == expected
+            continue
         row = next(row for row in response.json() if row["id"] == entry.id)
         assert row["certification_state"] == expected
     assert "certification_state" not in store.catalog_for(tenant)[entry.id].model_dump()
