@@ -5,20 +5,26 @@ import json
 import logging
 import os
 import sys
+from uuid import UUID
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from hypermesh_service.catalog_pack import CATALOG_LLAMA_8B, CATALOG_LLAMA_8B_NX
 from hypermesh_service.certified_pairs import certified_catalog_ids_by_device
-from hypermesh_service.domain.models import SellState
+from hypermesh_service.domain.models import HardwareClassId, PlaneRole, SellState
 from hypermesh_service.fleet_health import attach_host_health
 from hypermesh_service.leases import list_renter_host_devices
 from hypermesh_service.persist import MemoryPersistSession, SqlPersistSession
-from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID as TENANT
-from hypermesh_service.startup_lease import database
+from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
+from hypermesh_service.startup_lease import TENANT as STARTUP_TENANT, database
 from hypermesh_service.store import HypermeshStore
 
+# Never expand the inventory to other tenants, even if the service
+# marketplace setting drifts from the TEST fixture declaration.
+TENANT = UUID("8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d")
+PRIMARY = UUID("6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04")
+HOST_SUBJECT = "b5c6ec59-ffbd-5516-b65d-90fa3c14a7e1"
 HOSTS = ("AGX64-1", "J4012-1", "MACMINI-1")
 CATALOGS = (CATALOG_LLAMA_8B, CATALOG_LLAMA_8B_NX)
 TABLES = ("devices", "device_health", "fleet_health_config", "classes", "catalog",
@@ -38,6 +44,29 @@ class Inventory(MemoryPersistSession):
         return self.reserved
 
 
+def tenant_state(session, tenant):
+    active = session.scalar(text("SELECT is_active FROM tenants WHERE id=:tenant"), {"tenant": tenant})
+    if active is None:
+        return "absent"
+    return "active" if active else "inactive"
+
+
+def bindings(session):
+    # load_rows_snapshot already scoped this transaction to the declared
+    # marketplace. No cross-tenant device or membership searches.
+    marketplace = tenant_state(session, TENANT) if MARKETPLACE_TENANT_ID == TENANT else "mismatch"
+    primary = session.scalar(text("SELECT 1 FROM organizations WHERE tenant_id=:tenant AND id=:org"),
+                             {"tenant": TENANT, "org": PRIMARY})
+    org = session.scalar(text("""
+        SELECT organization_id FROM host_organization_bindings
+        WHERE tenant_id=:tenant AND keycloak_sub=:subject
+    """), {"tenant": TENANT, "subject": HOST_SUBJECT})
+    owner = "unbound" if org is None else "bound" if org == PRIMARY else "different_org"
+    session.execute(text("SELECT set_config('app.current_tenant_id',:tid,true)"), {"tid": str(STARTUP_TENANT)})
+    return {"marketplace": marketplace, "primary": "present" if primary else "absent",
+            "owner": owner, "startup": tenant_state(session, STARTUP_TENANT)}
+
+
 def snapshot(env):
     engine = create_engine(database(env), hide_parameters=True, connect_args={
         "options": "-c default_transaction_read_only=on -c statement_timeout=10000",
@@ -50,9 +79,10 @@ def snapshot(env):
             source = SqlPersistSession(lambda: nullcontext(session))
             rows = source.load_rows_snapshot(TABLES, TENANT)
             reserved = source.reserved_lab_devices(TENANT)
+            states = bindings(session)
     finally:
         engine.dispose()
-    return HypermeshStore(Inventory(rows, reserved))
+    return HypermeshStore(Inventory(rows, reserved)), states
 
 
 def host_state(store, device, now):
@@ -99,19 +129,55 @@ def assessment(store, matches, catalog, eligible, certified, now):
     return state
 
 
-def report(store):
+def fleet_state(devices):
+    hosts = [d for d in devices if d.role == PlaneRole.HOST]
+    if not hosts:
+        return "empty"
+    active = [d for d in hosts if d.archived_at is None]
+    if not active:
+        return "archived_only"
+    return "enrolled" if any(d.enrolled for d in active) else "unenrolled"
+
+
+def registration(named, matches):
+    if not matches:
+        return ("archived" if named else "absent"), "unknown"
+    if len(matches) != 1:
+        return "ambiguous", "unknown"
+    device = matches[0]
+    state = "enrolled" if device.enrolled else "unenrolled"
+    return (state if device.role == PlaneRole.HOST else "other_role",
+            "primary" if device.host_org_id == PRIMARY else "other")
+
+
+def catalog_state(entry, expected_class):
+    if entry is None:
+        return "absent"
+    if entry.class_id != expected_class:
+        return "wrong_class"
+    return "certified" if entry.certified else "uncertified"
+
+
+def report(store, bindings):
     now = datetime.now(UTC)
     eligible = {catalog: {device.id for device in list_renter_host_devices(store, TENANT, catalog)}
                 for catalog in CATALOGS}
     certified = certified_catalog_ids_by_device(store, TENANT)
+    devices = [d for d in store.devices_for(TENANT).values() if d.tenant_id == TENANT]
+    states = dict(bindings, fleet=fleet_state(devices))
+    for catalog, hardware in zip(CATALOGS, (HardwareClassId.AGX_LARGE, HardwareClassId.NX_VOLUME), strict=True):
+        states["catalog/" + catalog] = catalog_state(store.catalog_for(TENANT).get(catalog), hardware)
     lines = []
     for host in HOSTS:
-        matches = [device for device in store.devices_for(TENANT).values()
-                   if device.archived_at is None and device.tenant_id == TENANT
-                   and (device.host_name or "").lower() == host.lower()]
+        named = [d for d in devices if (d.host_name or "").lower() == host.lower()]
+        matches = [d for d in named if d.archived_at is None]
+        states["host/" + host], states["org/" + host] = registration(named, matches)
         for catalog in CATALOGS:
             reason = assessment(store, matches, catalog, eligible[catalog], certified, now)
+            if reason == "candidate" and states["marketplace"] != "active":
+                reason = "ineligible"
             lines.append(f"TEST capacity {host} {catalog} {reason}")
+    lines.extend(f"TEST inventory {key} {value}" for key, value in states.items())
     return "\n".join(lines)
 
 
@@ -123,7 +189,7 @@ def unique(pairs):
 
 
 def main():
-    # Native placement diagnostics contain device IDs. Only the six bounded
+    # Native placement diagnostics contain device IDs. Only bounded
     # classifications may leave this single-process command.
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
@@ -132,7 +198,7 @@ def main():
         if len(raw) > 1024 or json.loads(raw.decode("ascii"), object_pairs_hook=unique) != {
                 "hosts": list(HOSTS), "catalogs": list(CATALOGS)}:
             raise ValueError("Unexpected inventory")
-        result = report(snapshot(os.environ))
+        result = report(*snapshot(os.environ))
     except Exception:
         raise SystemExit("TEST capacity unavailable") from None
     finally:

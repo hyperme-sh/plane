@@ -14,6 +14,7 @@ from hypermesh_service.startup_lease import ISSUER
 TENANT = capacity.TENANT
 CATALOG = capacity.CATALOGS[0]
 INPUT = {"hosts": list(capacity.HOSTS), "catalogs": list(capacity.CATALOGS)}
+STATES = dict(marketplace="active", primary="present", owner="bound", startup="absent")
 ENV = dict(HYPERMESH_DEPLOYMENT_TIER="test", KEYCLOAK_ISSUER=ISSUER,
            DATABASE_URL="postgresql+psycopg://plane_runtime@postgres:5432/plane")
 
@@ -55,7 +56,7 @@ def rows():
 
 def observe(rows, reserved=()):
     store = capacity.HypermeshStore(capacity.Inventory(rows, set(reserved)))
-    return capacity.report(store).splitlines()[0].split()[-1]
+    return capacity.report(store, STATES).splitlines()[0].split()[-1]
 
 
 @pytest.mark.parametrize(("table", "key", "changes", "expected"), [
@@ -96,25 +97,30 @@ def test_only_marketplace_snapshot_is_read(rows, monkeypatch):
     with pytest.raises(ValueError):
         capacity.snapshot(ENV | {"HYPERMESH_DEPLOYMENT_TIER": "production"})
     engine.assert_not_called()
-    store = capacity.snapshot(ENV)
+    session.return_value.__enter__.return_value.scalar.side_effect = [True, 1, capacity.PRIMARY, None]
+    store, states = capacity.snapshot(ENV)
+    assert states == STATES
     assert "default_transaction_read_only=on" in engine.call_args.kwargs["connect_args"]["options"]
     source.return_value.load_rows_snapshot.assert_called_once_with(capacity.TABLES, TENANT)
     source.return_value.reserved_lab_devices.assert_called_once_with(TENANT)
     session.return_value.__exit__.assert_called_once()
     engine.return_value.dispose.assert_called_once()
     assert isinstance(store._persist, capacity.Inventory)
-    assert capacity.report(store).splitlines()[0].endswith(" candidate")
+    assert capacity.report(store, STATES).splitlines()[0].endswith(" candidate")
     assert len(source.return_value.method_calls) == 2
 
 
 def test_output_is_fixed_and_bounded(rows, monkeypatch, capsys):
-    monkeypatch.setattr(capacity, "snapshot", lambda _: capacity.HypermeshStore(capacity.Inventory(rows, set())))
+    monkeypatch.setattr(capacity, "snapshot", lambda _: (capacity.HypermeshStore(capacity.Inventory(rows, set())), STATES))
     monkeypatch.setattr(capacity.sys, "stdin", SimpleNamespace(buffer=BytesIO(json.dumps(INPUT).encode())))
     capacity.main()
     captured = capsys.readouterr()
     expected = [f"TEST capacity {host} {catalog} missing" for host in INPUT["hosts"] for catalog in INPUT["catalogs"]]
     expected[0] = f"TEST capacity AGX64-1 {CATALOG} candidate"
-    assert captured.out.splitlines() == expected
+    assert captured.out.splitlines()[:6] == expected
+    assert len(captured.out.splitlines()) == 19
+    assert "private" not in captured.out
+    assert str(TENANT) not in captured.out
     assert not captured.err
 
 
@@ -128,3 +134,36 @@ def test_failure_does_not_expose_inputs(raw, monkeypatch, capsys):
     assert failure.value.code == "TEST capacity unavailable"
     assert snapshot.call_count == int(raw == json.dumps(INPUT).encode())
     assert not capsys.readouterr().out
+
+
+def test_missing_hosts_do_not_mask_catalog(rows):
+    rows["devices"].clear()
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    output = capacity.report(store, STATES)
+    assert output.count(" missing\n") == 6
+    assert "TEST inventory fleet empty" in output
+    assert "TEST inventory host/AGX64-1 absent" in output
+    assert f"TEST inventory catalog/{CATALOG} certified" in output
+    assert f"TEST inventory catalog/{capacity.CATALOGS[1]} absent" in output
+
+
+def test_host_identity_independent_of_catalog(rows):
+    rows["catalog"].clear()
+    rows["devices"]["host"]["host_org_id"] = capacity.PRIMARY
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    output = capacity.report(store, STATES)
+    assert "TEST inventory host/AGX64-1 enrolled" in output
+    assert "TEST inventory org/AGX64-1 primary" in output
+    assert f"TEST inventory catalog/{CATALOG} absent" in output
+
+
+def test_mismatch_never_selects_another_tenant(rows, monkeypatch):
+    monkeypatch.setattr(capacity, "MARKETPLACE_TENANT_ID", uuid4())
+    session = MagicMock()
+    session.scalar.side_effect = [None, uuid4(), False]
+    states = capacity.bindings(session)
+    assert states == dict(marketplace="mismatch", primary="absent", owner="different_org", startup="inactive")
+    assert session.scalar.call_args_list[0].args[1]["tenant"] == TENANT
+    assert session.scalar.call_args_list[-1].args[1]["tenant"] == capacity.STARTUP_TENANT
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    assert " candidate" not in capacity.report(store, states)
