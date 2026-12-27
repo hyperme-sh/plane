@@ -6,7 +6,7 @@ Deployments can approve additional repositories with
 `HYPERMESH_RUNTIME_IMAGE_REPOSITORIES`, a JSON list of unique repository names.
 An unset or empty list allows only the seeded repository. Runtime selection
 rejects malformed lists and references to unapproved repositories.
-The seeded TEST workload follows `ghcr.io/hyperme-sh/llama-runtime:test`.
+The seeded TEST workload follows `ghcr.io/hyperme-sh/llama-runtime:latest`.
 On startup, the AGX and NX catalog seeds replace the previous default runtime
 reference with that tag.
 
@@ -36,3 +36,5 @@ Core publishes the same semver to GHCR. Its `latest` and `vMAJOR.MINOR`
 aliases remain available for self-hosting. The **Public dependency core
 qualification** workflow can still check a branch on demand and retains
 the audited OCI archive for seven days.
+
+TEST startup repairs stale seeded AGX and NX tags and digest references and clears their old measurements. Explicit production promotions remain untouched. Incomplete pack entries remain unpublished drafts. Halo seeding skips the optional fixture when its repository is unavailable.

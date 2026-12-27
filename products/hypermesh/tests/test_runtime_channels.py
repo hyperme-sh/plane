@@ -67,7 +67,7 @@ def test_legacy_admission_field_is_refused():
 def test_deployment_policy_adds_a_repository_alongside_the_seed():
     from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME, runtime_image
 
-    assert runtime_image(SEEDED_LLAMA_RUNTIME) == "ghcr.io/hyperme-sh/llama-runtime:test"
+    assert runtime_image(SEEDED_LLAMA_RUNTIME) == "ghcr.io/hyperme-sh/llama-runtime:latest"
     assert runtime_image(REPOSITORY + ":test") == REPOSITORY + ":test"
     with pytest.raises(ValueError):
         runtime_image("registry.example/fixture/runtime:test")

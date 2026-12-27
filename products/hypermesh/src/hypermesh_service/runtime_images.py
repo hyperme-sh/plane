@@ -6,7 +6,7 @@ from hypermesh_service.service_channels import document, reference
 
 # Owner-published moving workload channel for the seeded AGX and NX catalog rows.
 SEEDED_LLAMA_REPOSITORY = "ghcr.io/hyperme-sh/llama-runtime"
-SEEDED_LLAMA_RUNTIME = SEEDED_LLAMA_REPOSITORY + ":test"
+SEEDED_LLAMA_RUNTIME = SEEDED_LLAMA_REPOSITORY + ":latest"
 
 
 def runtime_image(value):
