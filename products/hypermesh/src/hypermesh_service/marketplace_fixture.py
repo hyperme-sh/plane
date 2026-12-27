@@ -54,7 +54,7 @@ def reconcile(engine, *, payer=None):
 
 def prepare_payer(db, params):
     """Create the catalog pair atomically, never regrant a revoked membership."""
-    values = dict(params, payer=PAYER, email="renter@test.hyperme.sh")
+    values = dict(params, payer_id=PAYER, payer=PAYER, email="renter@test.hyperme.sh")
     if db.scalar(text("""
         SELECT EXISTS(SELECT 1 FROM identity_retirements WHERE subject=:payer)
             OR EXISTS(SELECT 1 FROM account_lifecycles WHERE subject=:payer)
@@ -62,16 +62,16 @@ def prepare_payer(db, params):
         return
     created = db.scalar(text("""
         INSERT INTO users(id, tenant_id, keycloak_sub, first_name, last_name, email, gender, is_active)
-        VALUES (CAST(:payer AS uuid), :tenant, :payer, 'TEST', 'Payer', :email, 'unknown', true)
+        VALUES (CAST(:payer_id AS uuid), :tenant, :payer, 'TEST', 'Payer', :email, 'unknown', true)
         ON CONFLICT DO NOTHING RETURNING id
     """), values)
     if created:
         db.execute(text("""
             INSERT INTO identity_org_memberships(tenant_id, organization_id, user_id, role, can_purchase, active)
-            VALUES (:tenant, :org, CAST(:payer AS uuid), 'member', true, true)
+            VALUES (:tenant, :org, CAST(:payer_id AS uuid), 'member', true, true)
         """), values)
     elif not db.scalar(text("""
-        SELECT 1 FROM users WHERE tenant_id=:tenant AND id=CAST(:payer AS uuid)
+        SELECT 1 FROM users WHERE tenant_id=:tenant AND id=CAST(:payer_id AS uuid)
           AND keycloak_sub=:payer AND email=:email AND role_id IS NULL
     """), values):
         raise ValueError("Conflicting TEST primary payer")

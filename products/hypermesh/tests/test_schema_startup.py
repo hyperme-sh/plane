@@ -574,7 +574,8 @@ def test_marketplace_requires_test_fixture_issuer_and_database(monkeypatch):
     url = "postgresql+psycopg://plane_runtime:fixture@postgres:5432/plane"
     engine = SimpleNamespace(url=make_url(url))
     calls = []
-    monkeypatch.setattr(fixture, "reconcile", calls.append)
+    monkeypatch.setattr(fixture, "reconcile", lambda db, *, payer: calls.append((db, payer)))
+    monkeypatch.delenv("PLANE_TEST_PRIMARY_PAYER", raising=False)
     monkeypatch.delenv("PLANE_TEST_MARKETPLACE_FIXTURE", raising=False)
     fixture.ensure(engine)
     assert not calls
@@ -589,4 +590,9 @@ def test_marketplace_requires_test_fixture_issuer_and_database(monkeypatch):
             scoped.setenv(key, value)
             with pytest.raises(ValueError):
                 fixture.ensure(engine)
-    assert calls == [engine]
+    monkeypatch.setenv("PLANE_TEST_PRIMARY_PAYER", fixture.PAYER)
+    fixture.ensure(engine)
+    monkeypatch.setenv("PLANE_TEST_PRIMARY_PAYER", "unrelated")
+    with pytest.raises(ValueError):
+        fixture.ensure(engine)
+    assert calls == [(engine, None), (engine, fixture.PAYER)]
