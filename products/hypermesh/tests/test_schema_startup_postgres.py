@@ -1885,3 +1885,40 @@ def test_ai_measurement_replay_and_tenant_policy(owner_schema):
         db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(other)))
         if not db.scalar(text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user")):
             assert db.scalar(text("SELECT count(*) FROM plane_ai_budget_audit")) == 0
+
+
+@pytest.mark.asyncio
+async def test_ai_atomic_finish(owner_schema):
+    from controlplane_accounting import Scope
+    from hypermesh_service.ai_journal import PostgresJournal
+
+    engine, _ = owner_schema
+    tenant, actor, operation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    scope = Scope(str(tenant), str(actor))
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
+    url = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    journal = PostgresJournal(url)
+    await journal.create(scope, operation, {
+        "stage": "measured", "model": "fixture",
+        "result": {"input_tokens": 4, "output_tokens": 2, "outcome": "complete"},
+    })
+    update = dict(stage="complete", accounting_status="accepted", unfunded_tokens=0)
+    # Refusing the audit insert must also roll back the request transition.
+    from controlplane_accounting import AccountingError
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE plane_ai_budget_audit ADD CONSTRAINT refuse CHECK (false)")
+    with pytest.raises(AccountingError, match="unavailable"):
+        await journal.transition(scope, operation, "measured", update)
+    assert (await journal.read(scope, operation))["stage"] == "measured"
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE plane_ai_budget_audit DROP CONSTRAINT refuse")
+    for _ in range(2):
+        await journal.transition(scope, operation, "measured", update)
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(tenant)))
+        assert db.scalar(text("SELECT count(*) FROM plane_ai_budget_audit")) == 1
+        row = db.execute(text("SELECT * FROM plane_ai_usage")).one()
+        assert row.envelope["payload"]["input_tokens"] == 4
+        assert row.envelope["correlation_id"] == str(row.id)
+        assert row.delivered_at is None
