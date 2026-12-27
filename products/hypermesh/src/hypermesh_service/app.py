@@ -270,6 +270,7 @@ def create_app(
         owner_event_relay = None
         auth_relay = None
         budget_relay = None
+        listing_relay = None
         meter_relay = None
         if enable_db_middleware and test_event_sink is None:
             from hypermesh_service.lease_outcome_relay import start_lease_outcome_relay
@@ -279,6 +280,10 @@ def create_app(
             )
             from hypermesh_service.owner_event_relay import start_owner_event_relay, start_auth_relay
             from hypermesh_service.owner_event_relay import start_budget_relay
+            from hypermesh_service.owner_event_relay import start_listing_relay
+            listing_relay = start_listing_relay(
+                settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
+            )
             budget_relay = start_budget_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
@@ -310,6 +315,8 @@ def create_app(
             if meter_relay is not None:
                 await _join_worker(meter_relay)
             if store.meter_sender is not None:store.meter_sender.close()
+            if listing_relay is not None:
+                await _join_worker(listing_relay)
             if budget_relay is not None:
                 await _join_worker(budget_relay)
             if auth_relay is not None:
@@ -524,6 +531,8 @@ def create_app(
     app.include_router(budget_readiness_router, prefix="/api/v1")
     app.include_router(payment_budgets_router, prefix="/api/v1")
     app.include_router(private_data_router, prefix="/api/v1")
+    from hypermesh_service.marketplace import router as marketplace_router
+    app.include_router(marketplace_router, prefix="/api/v1")
     app.include_router(credential_source_router, prefix="/api/v1")
     app.include_router(acl_journals_router, prefix="/api/v1")
     app.include_router(room_webhooks_router, prefix="/api/v1")
