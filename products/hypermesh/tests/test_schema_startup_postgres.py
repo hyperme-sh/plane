@@ -1588,3 +1588,60 @@ def test_acl_lane_storage(owner_schema, monkeypatch, channel, minimum, maximum, 
         assert read() == rows[:1]
         with engine.begin() as db:
             assert db.scalar(text("SELECT count(*) FROM sociacl_lane_messages")) == 1
+
+
+def test_staged_host_setup_read_only(owner_schema, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from hypermesh_service import private_data
+    from hypermesh_service.startup_lease import ISSUER
+
+    engine, _ = owner_schema
+    app = FastAPI()
+    app.include_router(private_data.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    tenant = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+    token = hashlib.sha256(b"host-setup-ci").hexdigest()
+    monkeypatch.setenv("PLANE_USER_HOST_SETUP_TOKEN", token)
+    monkeypatch.setenv("KEYCLOAK_ISSUER", ISSUER)
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    params = dict(tenant=tenant, **{k: str(uuid.uuid4()) for k in ("subject", "member", "org", "role", "grp", "link", "ban")})
+    query = dict(tenant_id=tenant, subject=params["subject"], request_id=str(uuid.uuid4()))
+    headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": tenant}
+    path = "/hypermesh/internal/user/host-setup"
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+        db.exec_driver_sql("CREATE TABLE host_organization_bindings(tenant_id uuid,keycloak_sub text,organization_id uuid)")
+        for sql in (
+            "INSERT INTO tenants(id,name,is_active) VALUES (:tenant,'market',true)",
+            "INSERT INTO organizations(id,tenant_id,legal_name) VALUES (:org,:tenant,'lab')",
+            "INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active) "
+            "VALUES (:member,:tenant,:subject,'A','B','a@example.org','unknown',true)",
+            "INSERT INTO roles(id,tenant_id,name) VALUES (:role,:tenant,'host')",
+            "INSERT INTO groups(id,tenant_id,name,role_id) VALUES (:grp,:tenant,'hosts',:role)",
+            "INSERT INTO user_group_memberships(id,tenant_id,user_id,group_id) VALUES (:link,:tenant,:member,:grp)",
+            "INSERT INTO identity_org_memberships VALUES (:tenant,:org,:member,'member',false,true)",
+        ):
+            db.execute(text(sql), params)
+    with TestClient(app) as client:
+        def read():
+            reply = client.post(path, json=query, headers=headers)
+            assert reply.status_code == 200
+            return reply.json()["membership"]
+
+        assert read() is None
+        with engine.begin() as db:
+            db.execute(text("INSERT INTO host_organization_bindings VALUES (:tenant,:subject,:org)"), params)
+        assert read() == dict(user_id=params["member"], organization_id=params["org"])
+        assert client.post(path, json=query, headers={"Authorization": headers["Authorization"]}).status_code == 403
+        with engine.begin() as db:
+            db.execute(text("INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at) "
+                            "VALUES (:ban,:tenant,'group',:grp,'test','operator',now())"), params)
+        assert read() is None
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE operator_bans SET lifted_at=now(),lifted_by='operator',lift_reason='test'")
+            db.exec_driver_sql("UPDATE tenants SET is_active=false")
+        assert read() is None
+        monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+        assert client.post(path, json=query, headers=headers).status_code == 403

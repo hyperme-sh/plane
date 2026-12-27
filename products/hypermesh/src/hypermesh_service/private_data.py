@@ -367,3 +367,59 @@ def active_ban(body: BanQuery, request: Request):
     if type(banned) is not bool:
         raise HTTPException(503, "Ban status unavailable")
     return result(tenant_id=str(body.tenant_id), request_id=str(body.request_id), banned=banned)
+
+
+class HostSetupQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    request_id: UUID
+    subject: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+@router.post("/user/host-setup")
+def host_setup(body: HostSetupQuery, request: Request):
+    """Confirm an existing operator binding. Never create or repair membership."""
+    import os
+    from hypermesh_service.data_credentials import HOST_SETUP
+    from hypermesh_service.credential_guard import check_strength
+    from hypermesh_service.startup_lease import ISSUER, MARKETPLACE_TENANT_ID
+
+    engine = database(request, HOST_SETUP)
+    check_strength(os.environ.get(HOST_SETUP, ""))
+    if (os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test" or os.getenv("KEYCLOAK_ISSUER") != ISSUER
+            or str(body.tenant_id) != "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+            or body.tenant_id != MARKETPLACE_TENANT_ID or not body.request_id.int or not UUID(body.subject).int
+            or request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]):
+        raise HTTPException(403, "TEST marketplace scope required")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"),
+                       {"tenant": str(body.tenant_id)})
+            row = db.execute(text("""
+                SELECT u.id, h.organization_id
+                FROM tenants t JOIN users u ON u.tenant_id=t.id
+                JOIN host_organization_bindings h ON h.tenant_id=t.id AND h.keycloak_sub=u.keycloak_sub
+                JOIN identity_org_memberships m ON m.tenant_id=t.id AND m.user_id=u.id
+                    AND m.organization_id=h.organization_id AND m.active
+                WHERE t.id=:tenant AND t.is_active AND u.is_active AND u.deleted_at IS NULL
+                  AND u.keycloak_sub=:subject
+                  AND EXISTS (
+                    SELECT 1 FROM user_group_memberships ug
+                    JOIN groups g ON g.tenant_id=t.id AND g.id=ug.group_id
+                    JOIN roles r ON r.tenant_id=t.id AND r.id=g.role_id AND r.name='host'
+                    WHERE ug.tenant_id=t.id AND ug.user_id=u.id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM operator_bans b WHERE b.tenant_id=t.id AND b.lifted_at IS NULL AND (
+                      (b.subject_kind='user' AND b.subject_id IN (u.id, CAST(:subject_id AS uuid)))
+                      OR (b.subject_kind='group' AND b.subject_id IN (
+                        SELECT group_id FROM user_group_memberships WHERE tenant_id=t.id AND user_id=u.id
+                      ))
+                    )
+                  )
+            """), dict(tenant=body.tenant_id, subject=body.subject, subject_id=UUID(body.subject))).one_or_none()
+    except SQLAlchemyError:
+        raise HTTPException(503, "Host authority unavailable") from None
+    return result(tenant_id=str(body.tenant_id), request_id=str(body.request_id),
+                  membership=None if row is None else dict(user_id=str(row.id), organization_id=str(row.organization_id)))
