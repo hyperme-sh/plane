@@ -29,7 +29,7 @@ def uploads():
     return found
 
 
-def test_runtime_images_use_registry_handoff_instead_of_actions_archives():
+def test_legacy_runtime_archives_stay_removed():
     assert not uploads()
     for filename in ('service.yml', 'core.yml'):
         assert 'docker save ' not in (WORKFLOWS / filename).read_text()
@@ -131,9 +131,19 @@ def test_main_build_publishes_its_own_qualified_image():
         assert not any('upload-artifact' in step.get('uses', '') for step in writer['steps'])
 
 
-def test_only_on_demand_core_qualification_retains_an_actions_artifact():
+def test_main_runtime_handoff_and_on_demand_core_retention():
     for workflow in WORKFLOWS.glob("*.yml"):
         uploads = workflow_upload_steps(workflow.read_text())
+        if workflow.name == 'service.yml':
+            [(condition, upload)] = uploads
+            assert condition == MAIN_HANDOFF
+            assert 'name: checked-runtime' in upload
+            assert 'path: ${{ runner.temp }}/checked-runtime.tar' in upload
+            assert 'retention-days: 1' in map(str.strip, upload.splitlines())
+            mirror = (WORKFLOWS / 'publish-azure-runtime.yml').read_text()
+            assert 'actions/download-artifact@' in mirror
+            assert 'name: checked-runtime' in mirror
+            continue
         if workflow.name != 'core.yml':
             assert not uploads, workflow.name
             continue
