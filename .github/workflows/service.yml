@@ -73,6 +73,7 @@ jobs:
           products/hypermesh/tests/test_operator_ban_api.py
           products/hypermesh/tests/test_stream_reservations.py
           products/hypermesh/tests/test_storage_recovery.py
+          products/hypermesh/tests/test_startup_lease.py
           products/hypermesh/tests/test_certification_shape.py
           products/hypermesh/tests/test_s3rch_forum_test_catalog.py
           products/hypermesh/tests/test_ticket_key_custody.py::test_production_marketplace_selects_the_declared_gateway
