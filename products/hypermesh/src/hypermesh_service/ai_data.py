@@ -176,22 +176,3 @@ def entitled(request: Request, tenant: UUID, buyer: UUID, purchase: UUID, body: 
             WHERE tenant_id=:tenant AND purchase_id=:purchase AND buyer_id=:buyer AND license_hash=:digest)"""),
             dict(tenant=tenant, purchase=purchase, buyer=buyer, digest=body.license_hash))
         return result(allowed=allowed)
-
-
-@router.get("/outbox", dependencies=service)
-def pending(request: Request, tenant: UUID, inference: UUID | None = None):
-    with transaction(request, tenant) as db:
-        rows = db.execute(text("""SELECT event_id,envelope FROM plane_ai_usage
-            WHERE tenant_id=:tenant AND delivered_at IS NULL
-              AND (CAST(:id AS uuid) IS NULL OR id=:id) ORDER BY created_at LIMIT 50"""),
-            dict(tenant=tenant, id=inference))
-        return result(items=[dict(event_id=str(row.event_id), envelope=row.envelope) for row in rows])
-
-
-@router.post("/outbox/{event_id}/ack", dependencies=service)
-def acknowledge(request: Request, tenant: UUID, event_id: UUID):
-    with transaction(request, tenant) as db:
-        if not db.scalar(text("""UPDATE plane_ai_usage SET delivered_at=coalesce(delivered_at,now())
-            WHERE tenant_id=:tenant AND event_id=:event RETURNING id"""), dict(tenant=tenant, event=event_id)):
-            raise HTTPException(404, "Unknown event")
-        return result(accepted=True)

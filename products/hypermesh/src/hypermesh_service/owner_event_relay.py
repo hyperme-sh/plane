@@ -147,3 +147,18 @@ def start_membership_relay(database_url, stop, *, blocked, engine):
         database_url, HttpEventSender(url, token), stop,
         blocked=blocked, batch=relay_membership_batch, engine=engine,
     ))
+
+
+def relay_ai_batch(engine, tenant_id, sender, *, limit=100):
+    return _relay(engine, tenant_id, sender, ("tokens.used.v1",), limit, producer="ai-service")
+
+
+def start_ai_relay(database_url, stop, *, blocked, engine):
+    url = os.getenv("HYPERMESH_EVENTS_INGEST_URL", "").strip()
+    token = os.getenv("AI_EVENTS_PRODUCER_TOKEN", "").strip()
+    if not database_url or not url or not token:
+        return None
+    return asyncio.create_task(run_lease_outcome_relay(
+        database_url, HttpEventSender(url, token), stop,
+        blocked=blocked, batch=relay_ai_batch, engine=engine,
+    ))

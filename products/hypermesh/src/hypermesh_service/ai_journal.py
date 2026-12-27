@@ -52,7 +52,10 @@ class PostgresJournal:
 
 async def record_usage(conn, scope, request_id, row):
     """Persist the measurement, budget outcome and immutable delivery in one commit."""
-    from datetime import UTC, datetime
+    from decimal import Decimal
+    from uuid import UUID
+    from controlplane_events.payloads.tokens_used import TokensUsedEvent
+    from controlplane_events.contracts import validate_event_envelope
     from uuid import NAMESPACE_URL, uuid5
     from psycopg.types.json import Jsonb
 
@@ -66,16 +69,18 @@ async def record_usage(conn, scope, request_id, row):
     if result['outcome'] != 'complete':
         return
     event = uuid5(NAMESPACE_URL, f'ai-service:{tenant}:{inference}:tokens.used.v1')
-    envelope = {
-        'event_type': 'tokens.used.v1', 'service': 'ai-service', 'tenant_id': tenant,
-        'correlation_id': str(inference), 'occurred_at': datetime.now(UTC).isoformat(),
-        'payload': {'tenant_id': tenant, 'user_id': actor, 'model': row['model'],
-                    'input_tokens': result['input_tokens'], 'output_tokens': result['output_tokens'],
-                    'cost_usd': '0'},
-    }
+    envelope = TokensUsedEvent(
+        tenant_id=UUID(tenant), user_id=UUID(actor), model=row["model"],
+        input_tokens=result["input_tokens"], output_tokens=result["output_tokens"],
+        cost_usd=Decimal(0),
+    ).wrap_envelope(service="ai-service", tenant_uuid=UUID(tenant), correlation_id=str(inference))
+    validate_event_envelope(envelope)
     await conn.execute(
         """INSERT INTO plane_ai_usage
-           (tenant_id,id,user_id,model,input_tokens,output_tokens,event_id,envelope)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (tenant, inference, actor, row['model'], result['input_tokens'],
-         result['output_tokens'], event, Jsonb(envelope)))
+           (tenant_id,id,user_id,model,input_tokens,output_tokens)
+           VALUES (%s,%s,%s,%s,%s,%s)""",
+        (tenant, inference, actor, row["model"], result["input_tokens"], result["output_tokens"]))
+    await conn.execute("INSERT INTO service_tenants VALUES (%s) ON CONFLICT DO NOTHING", (tenant,))
+    await conn.execute(
+        "INSERT INTO service_outbox(id,tenant_id,envelope) VALUES (%s,%s,%s)",
+        (event, tenant, Jsonb(envelope.model_dump(mode="json"))))

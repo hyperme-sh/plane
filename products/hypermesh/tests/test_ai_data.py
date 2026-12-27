@@ -28,6 +28,9 @@ def test_ai_operations_require_matching_tenant_and_distinct_producer(monkeypatch
         body = {"listing_id": str(uuid4()), "license_hash": "a" * 64}
         assert client.put(endpoint, json=body).status_code == 403
         app.state.hm_persist.engine.begin.assert_not_called()
-        assert client.get(url + "/outbox").json() == {"items": []}
+        app.state.hm_persist.engine.begin.return_value.__enter__.return_value.scalar.return_value = True
+        result = client.post(endpoint, json={"license_hash": "b" * 64})
+        assert result.status_code == 200
+        app.state.hm_persist.engine.begin.assert_called_once()
         spec = app.openapi()["paths"]
-        assert spec["/hypermesh/internal/ai/{tenant}/outbox"]["get"]["security"] == [{ai_data.AI: []}]
+        assert spec["/hypermesh/internal/ai/{tenant}/usage/history"]["get"]["security"] == [{ai_data.AI: []}]

@@ -2,7 +2,7 @@
 
 Plane exposes the typed contract in FastAPI OpenAPI under
 `/api/v1/hypermesh/internal/ai/{tenant}`. A single matching X-Tenant-ID
-and PLANE_AI_TOKEN bearer authorize AI reads, requests and delivery acknowledgements.
+and PLANE_AI_TOKEN bearer authorize AI reads and accounting requests.
 Only the separate PLANE_AI_PURCHASE_TOKEN bearer can PUT a purchase entitlement
 with its buyer, listing, purchase and license hash. Plane checks the agent listing.
 
@@ -12,8 +12,9 @@ An unknown provider outcome remains running. Measurement records actual counts.
 Finish uses idempotent quota mutations and atomically commits the final journal,
 budget audit, successful inference and tokens.used.v1 outbox entry. Usage reads
 and audit are tenant scoped. The inference UUID identifies the audit entry.
-AI delivers the stored envelope to Events and acknowledges its event UUID.
-A retry recovers the same delivery without repeating inference.
+The Plane HTTP relay uses HYPERMESH_EVENTS_INGEST_URL and AI_EVENTS_PRODUCER_TOKEN
+to send the ai-service envelope to Events. A delivery failure rolls back the
+acknowledgement. The next relay pass uses the same event UUID.
 
 Configure AI_ACCOUNTING_MODEL_INPUT_LIMITS_JSON and, for HTTP funding,
 AI_ACCOUNTING_BACKEND and AI_ACCOUNTING_MODEL_RESOURCES_JSON on Plane.
@@ -23,3 +24,5 @@ For internal funding, the existing operator grant endpoint accepts the
 `tokens` unit for a user or organization. It shares the accounting ledger
 with AI. The audit binds the grant key to the unit as well as amount and scope.
 Token grants cannot fund milliseconds. AI itself cannot grant quota.
+
+[Startup consumers](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md) · [AI service](https://github.com/hyperme-sh/ai-service/pull/14)

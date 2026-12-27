@@ -1896,6 +1896,7 @@ async def test_ai_atomic_finish(owner_schema):
     tenant, actor, operation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     scope = Scope(str(tenant), str(actor))
     with engine.begin() as db:
+        db.exec_driver_sql(COMMON_DDL)
         db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
     url = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
     journal = PostgresJournal(url)
@@ -1919,6 +1920,20 @@ async def test_ai_atomic_finish(owner_schema):
         db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(tenant)))
         assert db.scalar(text("SELECT count(*) FROM plane_ai_budget_audit")) == 1
         row = db.execute(text("SELECT * FROM plane_ai_usage")).one()
-        assert row.envelope["payload"]["input_tokens"] == 4
-        assert row.envelope["correlation_id"] == str(row.id)
-        assert row.delivered_at is None
+        event = db.execute(text("SELECT * FROM service_outbox")).one()
+        assert event.envelope["payload"]["input_tokens"] == 4
+        assert event.envelope["correlation_id"] == str(row.id)
+        assert event.delivered_at is None
+    from hypermesh_service.owner_event_relay import relay_ai_batch
+    attempts = []
+
+    def send(identifier, envelope):
+        attempts.append(identifier)
+        if len(attempts) == 1:
+            raise OSError("fixture outage")
+
+    with pytest.raises(OSError):
+        relay_ai_batch(engine, tenant, send)
+    assert relay_ai_batch(engine, tenant, send) == 1
+    assert relay_ai_batch(engine, tenant, send) == 0
+    assert attempts == [event.id, event.id]

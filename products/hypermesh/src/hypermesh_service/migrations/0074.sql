@@ -20,8 +20,7 @@ CREATE TABLE plane_ai_usage (
     model text NOT NULL, input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
     output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
     created_at timestamptz NOT NULL DEFAULT now(),
-    event_id uuid NOT NULL, envelope jsonb NOT NULL, delivered_at timestamptz,
-    PRIMARY KEY (tenant_id, id), UNIQUE (tenant_id, event_id)
+    PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX plane_ai_history ON plane_ai_usage (tenant_id, created_at DESC, id);
 CREATE TABLE plane_ai_entitlements (

@@ -272,6 +272,7 @@ def create_app(
         auth_relay = None
         budget_relay = None
         membership_relay = None
+        ai_relay = None
         listing_relay = None
         meter_relay = None
         if enable_db_middleware and test_event_sink is None:
@@ -282,9 +283,12 @@ def create_app(
             )
             from hypermesh_service.owner_event_relay import start_owner_event_relay, start_auth_relay
             from hypermesh_service.owner_event_relay import start_budget_relay
-            from hypermesh_service.owner_event_relay import start_listing_relay
+            from hypermesh_service.owner_event_relay import start_listing_relay, start_ai_relay
             from hypermesh_service.owner_event_relay import start_membership_relay
             membership_relay = start_membership_relay(
+                settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
+            )
+            ai_relay = start_ai_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
             listing_relay = start_listing_relay(
@@ -323,6 +327,8 @@ def create_app(
             if store.meter_sender is not None:store.meter_sender.close()
             if membership_relay is not None:
                 await _join_worker(membership_relay)
+            if ai_relay is not None:
+                await _join_worker(ai_relay)
             if listing_relay is not None:
                 await _join_worker(listing_relay)
             if budget_relay is not None:
