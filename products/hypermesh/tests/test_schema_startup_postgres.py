@@ -1891,12 +1891,14 @@ def test_ai_measurement_replay_and_tenant_policy(owner_schema):
 async def test_ai_atomic_finish(owner_schema):
     from controlplane_accounting import Scope
     from hypermesh_service.ai_journal import PostgresJournal
+    from controlplane_events.outbox import OUTBOX_DDL
 
     engine, _ = owner_schema
     tenant, actor, operation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     scope = Scope(str(tenant), str(actor))
     with engine.begin() as db:
         db.exec_driver_sql(COMMON_DDL)
+        db.exec_driver_sql(OUTBOX_DDL)
         db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
     url = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
     journal = PostgresJournal(url)
