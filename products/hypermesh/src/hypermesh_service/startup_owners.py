@@ -1,8 +1,13 @@
 """Fixed TEST data operations. No caller-selected identities or permissions."""
+import base64
+import hashlib
+import json
 import os
+import re
 from uuid import UUID, uuid5
 
 from controlplane_identity import startup
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -39,6 +44,33 @@ def require(ok):
         raise HTTPException(409, "Startup identity conflict")
 
 
+def digest(value):
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def validate_mapping(config, stamp):
+    # Plane's API package still pins identity 0.16.0 (P-256). Only accept
+    # the exact TEST enrollment document with the current P-384 public key.
+    key = config["binding"]["sea_public_key"]
+    require(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}", key))
+    point = b"\x04" + b"".join(base64.urlsafe_b64decode(part) for part in key.split("."))
+    ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), point)
+    binding = dict(
+        version=2, sea_public_key=key,
+        oidc=dict(issuer=startup.TEST_UPSTREAM, broker="startup-nightly",
+                  broker_subject=SUBJECT, subject="96259cb6-a67f-5d78-83ec-8f1cabc0eb44"),
+        platform_admin={"spanopticon": True, "hyperme.sh": False},
+        keycloak_admin=dict(realm="controlplane", enabled=False),
+        organizations={slug: dict(tenant_id=str(TENANT), organization_id=str(org), roles=["admin", "owner"])
+                       for slug, org in ORGS.items()})
+    owner = dict(tenant_id=str(TENANT), network_id="hyperme.sh",
+                 profile=dict(email=startup.TEST_OPERATOR_EMAIL),
+                 broker=dict(issuer=startup.TEST_ISSUER, audience="controlplane-frontend"))
+    expected = dict(schema_version=1, binding=binding, binding_sha256=digest(binding), owner=owner)
+    require(digest(config) == digest(expected) == stamp)
+
+
 def authorize(request, stamp, role=USER_STARTUP):
     authorize_data(request, role)
     check_strength(os.environ[role])
@@ -46,19 +78,10 @@ def authorize(request, stamp, role=USER_STARTUP):
         raise HTTPException(403, "Tenant required")
     try:
         database(os.environ)
-        config = startup.load(os.environ["STARTUP_TEST_OWNER_CONFIG_FILE"])
-    except (ValueError, OSError, KeyError):
+        raw = startup.read_private(os.environ["STARTUP_TEST_OWNER_CONFIG_FILE"])
+        validate_mapping(json.loads(raw, object_pairs_hook=startup.unique_object), stamp)
+    except (ValueError, OSError, KeyError, TypeError, RecursionError):
         raise HTTPException(503, "Startup unavailable") from None
-    binding = config["binding"]
-    require(startup.fingerprint(config) == stamp and binding["version"] == 2
-            and config["owner"]["tenant_id"] == str(TENANT)
-            and config["owner"]["broker"]["audience"] == "controlplane-frontend"
-            and binding["oidc"]["broker_subject"] == SUBJECT
-            and binding["oidc"]["subject"] == "96259cb6-a67f-5d78-83ec-8f1cabc0eb44"
-            and binding["platform_admin"] == {"spanopticon": True, "hyperme.sh": False}
-            and binding["organizations"] == {
-                slug: dict(tenant_id=str(TENANT), organization_id=str(org), roles=["admin", "owner"])
-                for slug, org in ORGS.items()})
 
 
 def create(db, params):

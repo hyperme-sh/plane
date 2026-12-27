@@ -272,7 +272,18 @@ router = APIRouter(prefix="/hypermesh", tags=["hypermesh"])
 async def checkout_principal(request: Request):
     require_inbound_writer(request)
     tenant_id = require_tenant_id(request)
-    principal,renter = await current_billing_principal(request,tenant_id)
+    from hypermesh_service.startup_lease import TENANT as startup_tenant, OWNER as startup_owner
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test" and tenant_id == startup_tenant:
+        # Read-only identity lookup. Billing mutations always refuse this tenant.
+        principal = require_lease_create_principal(request, tenant_id)
+        if principal.kind != "tenant_session" or principal.sub != str(startup_owner):
+            raise HTTPException(403, "Startup owner required")
+        from hypermesh_service.organization_authority import identity_context
+        renter = (await identity_context(principal.authorization, tenant_id, principal.sub)).user_id
+        if renter != startup_owner:
+            raise HTTPException(403, "Startup owner required")
+    else:
+        principal, renter = await current_billing_principal(request, tenant_id)
     await _refuse_banned_user(tenant_id, renter)
     return {"tenant_id": str(tenant_id), "renter_user_id": str(renter)}
 
