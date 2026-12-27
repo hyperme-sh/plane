@@ -13,6 +13,7 @@ from hypermesh_service import api_keys as keys
 
 @pytest.fixture
 def api(monkeypatch):
+    monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", "1")
     app = FastAPI()
     app.include_router(keys.router, prefix="/api/v1")
     app.state.hm_store = Mock()
@@ -148,4 +149,18 @@ def test_organization_keys_cannot_supply_wider_authority(api, purpose, scopes):
     assert not api.client.post("/api/v1/internal/validate", headers=headers, json=body).json()["valid"]
     api.client.post("/api/v1/internal/touch", headers=headers, json={"key_id": str(api.row["id"])})
     api.authorize.assert_not_called()
+    api.db.scalar.assert_not_called()
+
+
+@pytest.mark.parametrize("setting", [None, "0", "true"])
+def test_exchange_requires_scoped_authority(api, monkeypatch, setting):
+    if setting is None:
+        monkeypatch.delenv("USER_SCOPED_AUTHORITY_REQUIRED")
+    else:
+        monkeypatch.setenv("USER_SCOPED_AUTHORITY_REQUIRED", setting)
+    headers = {"X-Internal-Token": "gateway"}
+    body = {"tenant_id": str(api.grant.tenant_id), "api_key": "prefix.secret"}
+    reply = api.client.post("/api/v1/internal/validate", headers=headers, json=body)
+    assert reply.status_code == 200 and reply.json()["valid"] is False
+    api.db.execute.assert_not_called()
     api.db.scalar.assert_not_called()

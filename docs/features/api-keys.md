@@ -34,3 +34,7 @@ keys only in organization_keys with tenant_id, organization_id, fingerprint
 and kind. Legacy arrays never authorize a scoped key. Gateway must require
 remote validation and enforce ticket organization before consuming this field.
 See [Gateway #164](https://github.com/hyperme-sh/gateway/issues/164).
+
+Plane requires `USER_SCOPED_AUTHORITY_REQUIRED=1` for organization key
+validation and touch. Without scoped authority, validation returns invalid
+and no last-use timestamp is recorded.

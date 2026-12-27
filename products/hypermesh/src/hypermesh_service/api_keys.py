@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import secrets
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -226,6 +227,9 @@ ACTIVE = """
 
 
 async def use(request, tid, *, raw=None, key_id=None):
+    # Renter exchange must never fall back to tenant-wide lease access.
+    if os.environ.get("USER_SCOPED_AUTHORITY_REQUIRED") != "1":
+        return None
     params = dict(tenant=tid)
     if raw is not None:
         prefix, _, secret = raw.partition(".")
