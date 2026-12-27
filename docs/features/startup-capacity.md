@@ -2,7 +2,7 @@
 
 The [startup consumer scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md)
 needs separate selected and foreign catalog targets. The
-[Infra CI check](https://github.com/FyberLabs/infra/pull/5379) runs
+TEST inventory workflow runs
 `python -m hypermesh_service.startup_capacity` in the TEST Plane container.
 It supplies the TEST deployment tier for this process. Plane checks the
 issuer and Compose database identity before opening a read-only connection.
