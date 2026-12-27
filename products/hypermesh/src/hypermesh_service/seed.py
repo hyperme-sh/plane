@@ -74,8 +74,6 @@ def _backfill_llama_8b_qualification(catalog, catalog_id=CATALOG_LLAMA_8B, class
             "image_ref": SEEDED_LLAMA_RUNTIME, "certified": False, "tokens_per_sec": None,
         })
         catalog[catalog_id] = row
-    elif image:
-        pins["image_ref"] = image
     for key, expected in pins.items():
         current = getattr(row, key)
         if key == "file_hash" and current == LLAMA_8B_HASH.removeprefix("sha256:"):

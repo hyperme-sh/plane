@@ -111,7 +111,8 @@ def test_nx_operator_pin_conflicts_are_not_backfilled_or_certified():
     assert new_seeded_store(persist).catalog_for(MARKETPLACE_TENANT_ID)[before.id] == before
 
 @pytest.mark.parametrize("catalog_id", [CATALOG_LLAMA_8B, "llama-3.1-8b-q4-nx"])
-def test_existing_seed_runtime_fixes_forward_on_restart(catalog_id):
+def test_existing_seed_runtime_fixes_forward_on_restart(catalog_id, monkeypatch):
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
     persist = MemoryPersistSession()
     catalog = new_seeded_store(persist).catalog_for(MARKETPLACE_TENANT_ID)
     prior = catalog[catalog_id].model_copy(update={"image_ref": "ghcr.io/hyperme-sh/llama-runtime@sha256:" + "a" * 64})
