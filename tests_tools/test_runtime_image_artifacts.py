@@ -175,8 +175,14 @@ def test_core_is_published_by_the_same_main_workflow_using_the_allocated_tag():
 
 def test_core_advance_aliases_exclude_obsolete_test_channel():
     core = (WORKFLOWS / 'core.yml').read_text()
-    assert 'repo:ghcr.io/hyperme-sh/plane/core' in core or 'repo=ghcr.io/hyperme-sh/plane/core' in core
-    assert 'for tag in latest test' not in core
+    assert 'GHCR_IMAGE: ghcr.io/hyperme-sh/plane/core' in core
+    assert 'CORE_ALIASES: "true"' in core
+    assert 'steps.recover' not in core
+    assert 'imagetools create' not in core
+    publisher = (ROOT / 'scripts/publish-version-image.sh').read_text()
+    assert 'for tag in latest "${VERSION_TAG%.*}"' in publisher
+    assert '--all "$snapshot" "docker://$GHCR_IMAGE:$tag"' in publisher
+    assert 'for tag in latest test' not in publisher
     assert 'plane/core:test' not in core
 
 

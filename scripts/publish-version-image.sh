@@ -27,3 +27,11 @@ else
   esac
   skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all "$snapshot" "docker://$ref"
 fi
+
+if [[ "${CORE_ALIASES:-}" == true ]]; then
+  current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+  [[ "$current" == "$GITHUB_SHA" ]] || exit 0
+  for tag in latest "${VERSION_TAG%.*}"; do
+    skopeo copy --authfile "$DOCKER_CONFIG/config.json" --all "$snapshot" "docker://$GHCR_IMAGE:$tag"
+  done
+fi

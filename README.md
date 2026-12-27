@@ -89,3 +89,6 @@ Keep the provider-specific wire format in Payment.
 
 The TEST publisher keeps existing version tags. It fills a missing ACR version
 and updates both `latest` aliases from the checked build archived by this run.
+Core writes its `latest` and major.minor aliases from the same local image
+snapshot used for a missing version. A retry keeps the existing version and
+refreshes aliases only while the commit is still the main tip.
