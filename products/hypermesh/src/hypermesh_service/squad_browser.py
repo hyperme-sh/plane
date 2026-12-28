@@ -31,6 +31,8 @@ def _test_member_query(tenant, subject):
         SELECT u.id FROM users u JOIN tenants t ON t.id=u.tenant_id
         WHERE t.id=:tenant AND t.is_active AND u.keycloak_sub=:subject
           AND u.is_active AND u.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM account_lifecycles WHERE subject=:subject)
+          AND NOT EXISTS (SELECT 1 FROM identity_retirements WHERE subject=:subject)
           AND NOT EXISTS (
               SELECT 1 FROM operator_bans b
               WHERE b.tenant_id=t.id AND b.lifted_at IS NULL AND (

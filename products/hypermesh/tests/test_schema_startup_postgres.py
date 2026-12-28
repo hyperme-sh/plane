@@ -2940,6 +2940,17 @@ def test_squad_browser_authority(owner_schema, monkeypatch):
             assert db.scalar(*query) is None
             db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE lifted_at IS NULL"))
             assert db.scalar(*query) == args["person"]
+        for statement in [
+            "INSERT INTO identity_retirements(subject,retired_at) VALUES (:subject,now())",
+            """INSERT INTO account_lifecycles(subject,requested_at,requested_by,source,state,
+                       financial_hold,retry_at,effects)
+               VALUES (:subject,now(),:subject,'self','closing',false,now(),'{}')""",
+        ]:
+            savepoint = db.begin_nested()
+            db.execute(text(statement), args)
+            assert db.scalar(*query) is None
+            savepoint.rollback()
+            assert db.scalar(*query) == args["person"]
         db.execute(text("UPDATE users SET is_active=false WHERE id=:person"), args)
         assert db.scalar(*query) is None
 
