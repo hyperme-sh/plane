@@ -93,3 +93,50 @@ def test_startup_scoped_to_test(monkeypatch):
     asyncio.run(fixture.reconcile_fixture(persist, url))
     apply.assert_awaited_once()
     assert apply.await_args.args[1]["classes"] == ["apple-silicon"]
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_reviewed_jetson_runtime_refresh(monkeypatch, index):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from hypermesh_service.initial_benchmarks import require_runtime_update, runtime_update
+
+    monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "a" * 64)
+    draft = initial_drafts()[index]
+    old_id = uuid4()
+    item = draft | dict(revision_id=str(uuid4()), previous_revision_id=str(old_id),
+                        bundles=["thin-v1"], automatic_bundle="thin-v1",
+                        approval=dict(algorithm="Ed25519", verifier_public_key="a" * 64, task="chat",
+                                      runner_version="test", min_sample_ms=1000, min_rate=1,
+                                      runtime_sha256="b" * 64))
+    body = matching_revision(draft, [item])
+    terms = body.model_dump(mode="json")
+    assert "previous_revision_id" not in terms
+    terms["revision_id"] = str(old_id)
+    previous = SimpleNamespace(id=old_id, kind="model", terms=terms, subject="fixture",
+                               owner_id=None, cancelled_at=None)
+    assert not runtime_update(previous, body, "fixture")
+    terms["approval"]["runtime_sha256"] = "c" * 64
+    assert runtime_update(previous, body, "fixture")
+    assert not runtime_update(previous, body, "other")
+    scope = SimpleNamespace(subject="fixture", tenant=uuid4(), network="hyperme.sh")
+    previous.tenant_id, previous.network = scope.tenant, scope.network
+    plan = SimpleNamespace(cancelled_at=None, subject="fixture",
+                           terms={"automatic_class": body.classes[0], "action": {"bundle": "thin-v1"}})
+    result = Mock()
+    result.all.return_value = [plan]
+    session = AsyncMock()
+    session.scalars.return_value = result
+    session.get.side_effect = [previous, None, previous, previous, previous]
+    asyncio.run(require_runtime_update(session, scope, body, old_id))
+    with pytest.raises(HTTPException, match="historical"):
+        asyncio.run(require_runtime_update(session, scope, body, old_id))
+    plan.cancelled_at = True
+    with pytest.raises(HTTPException, match="active predecessor"):
+        asyncio.run(require_runtime_update(session, scope, body, old_id))
+    terms["approval"]["min_rate"] = 2
+    assert not runtime_update(previous, body, "fixture")
+    with pytest.raises(ValueError):
+        matching_revision(draft, [item | {"previous_revision_id": item["revision_id"]}])

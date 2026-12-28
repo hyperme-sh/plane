@@ -1,6 +1,7 @@
 """Manifest-reviewed TEST bootstrap. No approvals are inferred from catalog data."""
 import json
 import os
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -37,6 +38,17 @@ def require_inputs(body):
         raise HTTPException(422, "Select an explicit enrolled verifier and automatic bundle")
 
 
+def fixture_terms(item):
+    """Separate TEST deployment metadata from the public model contract."""
+    terms = dict(item)
+    if "previous_revision_id" in terms:
+        previous = terms.pop("previous_revision_id")
+        if (not isinstance(previous, str) or str(UUID(previous)) != previous
+                or previous == terms.get("revision_id") or terms.get("runtime") != "nvidia"):
+            raise ValueError("Invalid Jetson predecessor")
+    return terms
+
+
 def reviewed_inputs():
     """Parse reviewed inputs without treating drafts as approvals."""
     from hypermesh_service.fleet_management import ModelRevision
@@ -45,9 +57,9 @@ def reviewed_inputs():
         if len(raw) > 65536:
             raise ValueError
         items = json.loads(raw)
-        if not isinstance(items, list) or len(items) > 20:
+        if not isinstance(items, list) or len(items) > 20 or any(not isinstance(i, dict) for i in items):
             raise ValueError
-        models = [ModelRevision.model_validate(item) for item in items]
+        models = [ModelRevision.model_validate(fixture_terms(item)) for item in items]
         for model in models:
             require_inputs(model)
         if (len({m.revision_id for m in models}) != len(models)
@@ -82,7 +94,36 @@ def candidates():
             "drafts": initial_drafts()}
 
 
-async def register_initial(session, scope, body):
+def runtime_update(previous, body, subject):
+    if (previous is None or previous.kind != "model" or previous.owner_id is not None
+            or previous.subject != subject or previous.cancelled_at or body.runtime != "nvidia"):
+        return False
+    terms = body.model_dump(mode="json")
+    old = previous.terms
+    digest = (old.get("approval") or {}).get("runtime_sha256")
+    if not digest or digest == body.approval.runtime_sha256:
+        return False
+    terms["revision_id"] = str(previous.id)
+    terms["approval"]["runtime_sha256"] = digest
+    return old == terms
+
+
+async def require_runtime_update(session, scope, body, previous_id):
+    from hypermesh_service.fleet_reconciliation import automatic_for
+
+    previous = await session.get(FleetPlan, (scope.tenant, scope.network, previous_id), with_for_update=True)
+    if not runtime_update(previous, body, scope.subject):
+        raise HTTPException(409, "Expected the current fixture model with only a runtime change")
+    plans = (await session.scalars(automatic_for(previous).limit(2).with_for_update())).all()
+    if (len(plans) != 1 or plans[0].cancelled_at or plans[0].subject != scope.subject
+            or plans[0].terms["automatic_class"] != body.classes[0]
+            or plans[0].terms["action"]["bundle"] != body.automatic_bundle):
+        raise HTTPException(409, "Expected an active predecessor plan")
+    if await session.get(FleetPlan, (scope.tenant, scope.network, body.revision_id)):
+        raise HTTPException(409, "Cannot reactivate a historical revision")
+
+
+async def register_initial(session, scope, body, *, previous_id=None):
     from hypermesh_service.fleet_management import lock_request, register_model
     from hypermesh_service.fleet_reconciliation import automatic_for
 
@@ -99,8 +140,16 @@ async def register_initial(session, scope, body):
     )
     entry = await session.scalar(select(Catalog).where(
         Catalog.tenant_id == scope.tenant, Catalog.catalog_id == body.model_id).with_for_update())
-    if (await session.scalar(history.limit(1)) is not None
-            or (entry and entry.benchmark_revision and entry.benchmark_revision != body.revision_id)):
+    current = entry.benchmark_revision if entry else None
+    if previous_id is not None and current is not None:
+        # Only the startup fixture supplies a reviewed predecessor. Replays
+        # validate the active model and plan below without drafting again.
+        require_test(scope)
+        if current == previous_id:
+            await require_runtime_update(session, scope, body, previous_id)
+        elif current != body.revision_id:
+            raise HTTPException(409, "Unexpected current TEST revision")
+    elif await session.scalar(history.limit(1)) is not None or (current and current != body.revision_id):
         raise HTTPException(409, "Review existing revision history before changing models")
 
     row = await register_model(session, scope, body)

@@ -221,6 +221,13 @@ The unattended path never logs in or relaxes the public route's access checks.
    record normal polling, completed assignment and verified passing scorecard
    for that revision. Leave #136 open until that evidence exists.
 
+The TEST startup fixture accepts `previous_revision_id` beside each reviewed
+Jetson proposal. Plane locks the catalog and checks the named current model
+and its active automatic plan. Only the approved runtime hash and revision
+UUID may change. A new revision needs its own measurement. Replaying the
+current revision keeps its results. An empty database still uses initial
+registration. The public initial registration route accepts no predecessor.
+
 | Class | Inputs still requiring review |
 |---|---|
 | agx-large | llama-3.1-8b-q4, signed NVIDIA build and workload context |
