@@ -149,3 +149,78 @@ async def test_accounting_connections_wait_and_release_after_failure():
     release.set()
     await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=1)
     assert (peak, opened) == (1, 0)
+
+
+@pytest.fixture
+def callback_headers(monkeypatch):
+    monkeypatch.setenv(middleware.BANS, "fixture-ban-read")
+    return [(b"authorization", b"Bearer fixture-ban-read")]
+
+
+@pytest.mark.asyncio
+async def test_user_ban_callback_can_finish_while_host_owns_only_http_slot(monkeypatch, callback_headers):
+    admission = asyncio.BoundedSemaphore(1)
+    app = SimpleNamespace(state=SimpleNamespace(db_admission=admission))
+    path = "/api/v1/hypermesh/internal/user/active-ban"
+    instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
+    monkeypatch.setattr(middleware, "get_session_maker", lambda: pytest.fail("unused HTTP checkout"))
+    monkeypatch.setattr(middleware, "rls_tenant_id", lambda req: "bound")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def read(request):
+        assert request.state.tenant_id == "bound"
+        calls.append(request.url.path)
+        entered.set()
+        await release.wait()
+        return Response(status_code=200)
+
+    def dispatch(target=path):
+        request = Request({"type": "http", "method": "POST", "path": target, "headers": callback_headers, "app": app})
+        return instance.dispatch(request, read)
+
+    async with admission:
+        first = asyncio.create_task(dispatch())
+        await asyncio.wait_for(entered.wait(), 1)
+        second = asyncio.create_task(dispatch())
+        ordinary = asyncio.create_task(dispatch(path + "-other"))
+        try:
+            await asyncio.sleep(0)
+            assert calls == [path]
+            release.set()
+            responses = await asyncio.wait_for(asyncio.gather(first, second), 1)
+            assert [response.status_code for response in responses] == [200, 200]
+            assert calls == [path, path]
+            assert not ordinary.done()
+        finally:
+            ordinary.cancel()
+            await asyncio.gather(ordinary, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_ban_callback_rejects_tenant_error_and_releases_permit(monkeypatch, callback_headers):
+    instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
+    request = Request({"type": "http", "method": "POST", "headers": callback_headers,
+                       "path": "/api/v1/hypermesh/internal/user/active-ban"})
+
+    def reject(_request):
+        raise middleware.HTTPException(403, "Tenant mismatch")
+
+    monkeypatch.setattr(middleware, "rls_tenant_id", reject)
+    for _ in range(2):
+        response = await asyncio.wait_for(instance.dispatch(request, lambda _: pytest.fail("unexpected read")), 1)
+        assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_ban_callback_checks_service_credential_before_admission(callback_headers):
+    instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
+    async with instance._ban_admission:
+        for headers in ([], [(b"authorization", b"Bearer unrelated")], callback_headers * 2):
+            request = Request({"type": "http", "method": "POST", "headers": headers,
+                               "path": "/api/v1/hypermesh/internal/user/active-ban"})
+            response = await asyncio.wait_for(
+                instance.dispatch(request, lambda _: pytest.fail("unexpected read")), 1
+            )
+            assert response.status_code == 403
