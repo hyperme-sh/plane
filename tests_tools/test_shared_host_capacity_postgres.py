@@ -139,6 +139,7 @@ def test_participant_permissions_and_replay():
                 conn.execute((root / filename).read_text())
             for role in ROLES.values():
                 conn.execute(psycopg.sql.SQL("CREATE ROLE {} NOLOGIN").format(psycopg.sql.Identifier(role)))
+            conn.execute((root / "shared-host-capacity-devices.sql").read_text())
             install(conn, rows)
             install(conn, rows)
             with pytest.raises(ValueError):
@@ -168,6 +169,13 @@ def test_participant_permissions_and_replay():
                 (replacement[2],), *((row[2],) for row in rows if row[0] == ROLES["production"])
             }
             for env, role in ROLES.items():
+                with conn.transaction():
+                    conn.execute(psycopg.sql.SQL("SET LOCAL SESSION AUTHORIZATION {}").format(
+                        psycopg.sql.Identifier(role)))
+                    visible = conn.execute("SELECT * FROM host_capacity.my_devices()").fetchall()
+                    expected = replacement if env == "test" else next(row for row in rows if row[0] == role)
+                    assert visible == [(expected[1], expected[2])]
+                    assert not conn.execute("SELECT has_table_privilege('host_capacity.participant', 'SELECT')").fetchone()[0]
                 for suffix in ("", "_certification"):
                     for operation in ("reserve", "release", "owns", "pending"):
                         args = "uuid" if operation == "pending" else "uuid,uuid,uuid"
