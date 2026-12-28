@@ -96,3 +96,15 @@ def test_controller_key_rotation(monkeypatch, signed):
     signature = key.sign(signed.message(), ec.ECDSA(hashes.SHA384()))
     signed.signature = base64.b64encode(signature).decode()
     lab.authorize(signed, UUID(lab.TENANT), signed.issued)
+
+
+def test_controller_grant_refused_after_key_removal(monkeypatch, signed):
+    monkeypatch.delenv("PLANE_TEST_LAB_CONTROLLER_SPKI")
+    monkeypatch.setenv("PLANE_TEST_LAB_TERMS", lab.TERMS)
+    session = Mock()
+    session.scalar.return_value = signed.issued
+    row = SimpleNamespace(id=signed.device_id, serial=lab.SHARED_SERIAL_PREFIX + signed.alias, enrolled=False)
+    for version in (None, lab.TERMS):
+        body = SimpleNamespace(host_name=signed.alias, synthetic_terms_version=version)
+        with pytest.raises(HTTPException):
+            lab.verify_fixture(session, row, body, "digest")

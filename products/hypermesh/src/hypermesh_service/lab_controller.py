@@ -119,8 +119,8 @@ def verify_fixture(session, row, body, presented):
     issued = session.scalar(text("""
         SELECT lab_controller_last_issue FROM hypermesh_devices
         WHERE tenant_id=:tenant AND host_org_id=:org AND id=:device
-          AND lab_controller_grant=:digest AND lab_fixture_terms->>'version'=:version
-    """), dict(tenant=UUID(TENANT), org=UUID(PRIMARY), device=row.id, digest=presented, version=TERMS))
+          AND lab_controller_grant=:digest
+    """), dict(tenant=UUID(TENANT), org=UUID(PRIMARY), device=row.id, digest=presented))
     if issued is None and body.synthetic_terms_version is None:
         return
     if not row.serial.startswith(SHARED_SERIAL_PREFIX) or body.host_name not in aliases():

@@ -118,9 +118,7 @@ def enroll_scoped(session_factory, tenant_id, device_id, body):
                 or not row.serial.startswith(SERIAL_PREFIX) or managed_alias(row.serial) != body.host_name
             ):
                 raise HTTPException(401, 'Invalid scoped enrollment')
-            if body.synthetic_terms_version or (
-                row.serial.startswith(SHARED_SERIAL_PREFIX) and os.getenv("PLANE_TEST_LAB_CONTROLLER_SPKI")
-            ):
+            if body.synthetic_terms_version is not None or row.serial.startswith(SHARED_SERIAL_PREFIX):
                 from hypermesh_service.lab_controller import verify_fixture
                 verify_fixture(session, row, body, presented)
             if row.enrolled:
