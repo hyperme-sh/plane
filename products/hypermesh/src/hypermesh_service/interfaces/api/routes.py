@@ -2128,7 +2128,7 @@ async def _agent_pull_selected(request, store, device):
         device = store.devices_for(device.tenant_id)[device.id]
         job = next_agent_job(store, device, recertification_only=True)
         if job is None and persistent:
-            job = await claim_next(device)
+            job = await claim_next(device, capacity=store.shared_capacity)
         if job is None or (persistent and not await dispatchable(device, job, capacity=store.shared_capacity)):
             raise HTTPException(403, "A current assigned recertification job is required")
         return agent_workload(store, device, job)
@@ -2142,7 +2142,7 @@ async def _agent_pull_selected(request, store, device):
     for _ in range(100):
         job = next_agent_job(store, device)
         if job is None and persistent:
-            job = await claim_next(device)
+            job = await claim_next(device, capacity=store.shared_capacity)
         if job is None or (persistent and not await dispatchable(device, job, capacity=store.shared_capacity)):
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         if job.kind == JobKind.LEASE_START:

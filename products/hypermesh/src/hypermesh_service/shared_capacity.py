@@ -199,7 +199,12 @@ def _capacity_released(store, tenant, device, lease):
             HypermeshJob.lab_binding["benchmark_lease_id"].as_string() == str(lease),
             HypermeshJob.lab_binding["fleet_plan_id"].as_string()
             == HypermeshLease.creation_intent["fleet_benchmark"]["plan_id"].as_string(),
-            HypermeshJob.status == "passed", HypermeshJob.completed_at.is_not(None),
+            or_(HypermeshJob.status == "passed", and_(
+                HypermeshJob.status == "failed",
+                or_(HypermeshJob.dispatch_skip_reason.like("unbenchable:%"),
+                    HypermeshJob.dispatch_skip_reason == "no-timed-benchmark-sample"),
+            )),
+            HypermeshJob.completed_at.is_not(None),
             HypermeshJob.result_effects_completed_at.is_not(None),
         ).exists()
     )

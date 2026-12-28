@@ -518,7 +518,7 @@ async def test_managed_fixture_pending_slots(endpoint, monkeypatch):
 
 
 @pytest.mark.integration
-async def test_shared_lab_dispatch_requires_capacity(endpoint):
+async def test_shared_lab_dispatch_requires_capacity(endpoint, migrated_postgres):
     from unittest.mock import AsyncMock, Mock
     from types import SimpleNamespace
     client, maker, authorized = endpoint
@@ -535,10 +535,23 @@ async def test_shared_lab_dispatch_requires_capacity(endpoint):
         "kind": "benchmark", "revision_id": item["revision_id"], "bundle": "pack-v1",
         "interval_seconds": 3600,
     })
-    job = await execution.claim_next(host)
+    now = datetime.now(UTC)
+    assert await execution.claim_next(host, now=now) is None
+    capacity = SimpleNamespace(devices={(host.tenant_id, host.id)}, covers=Mock(return_value=True),
+                               reserve=AsyncMock(side_effect=HTTPException(409)))
+    now += execution.RECHECK + timedelta(seconds=1)
+    job = await execution.claim_next(host, now=now, capacity=capacity)
     assert not await execution.dispatchable(host, job)
-    capacity = SimpleNamespace(covers=Mock(return_value=True), reserve=AsyncMock(side_effect=HTTPException(409)))
     assert not await execution.dispatchable(host, job, capacity=capacity)
     capacity.reserve.side_effect = None
     assert await execution.dispatchable(host, job, capacity=capacity)
     assert str(capacity.reserve.call_args.args[0].id) == job.lab_binding["benchmark_lease_id"]
+
+    from hypermesh_service.shared_capacity import _capacity_released
+    store = HypermeshStore(SqlPersistSession.from_url(migrated_postgres))
+    lease_id = UUID(job.lab_binding["benchmark_lease_id"])
+    assert not _capacity_released(store, host.tenant_id, host.id, lease_id)
+    execution.record_result(store, host, job, passed=False, image_hash=None, environment_hash=ENVIRONMENT,
+                            now=now + timedelta(seconds=1))
+    await execution.claim_next(host, now=now + timedelta(seconds=2), capacity=capacity)
+    assert _capacity_released(store, host.tenant_id, host.id, lease_id)

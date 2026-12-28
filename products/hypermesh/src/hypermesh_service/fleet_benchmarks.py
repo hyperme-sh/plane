@@ -220,7 +220,7 @@ def locked_device_query(tenant, device):
     ).with_for_update()
 
 
-async def claim_next(device, *, now=None):
+async def claim_next(device, *, now=None, capacity=None):
     """The host dequeue and the lease allocator share the device row lock."""
     if device.class_id not in SUPPORTED_CLASSES:
         return None
@@ -247,6 +247,11 @@ async def claim_next(device, *, now=None):
                 continue
             if plan.cancelled_at is not None:
                 skip(target, "cancelled", now)
+                continue
+            from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
+            if locked.serial.startswith(SHARED_SERIAL_PREFIX) and (
+                    capacity is None or (tenant, locked.id) not in capacity.devices):
+                skip(target, "shared-capacity-unbound", now, delay=RECHECK)
                 continue
             model = await session.scalar(select(FleetPlan).where(
                 FleetPlan.tenant_id == tenant, FleetPlan.network == network, FleetPlan.kind == "model",
