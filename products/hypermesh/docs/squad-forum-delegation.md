@@ -111,6 +111,10 @@ On `/forum/tasks` and `/forum/control`, the JSON body includes:
 
 Plane loads the delegation by `delegation_id` from `POST {ACL}/api/v1/acl/sociacl/delegations/{scope}/snapshot` at the request evaluation time, using the Plane service credential (`X-Api-Key`, `X-Tenant-ID`). It verifies the SociACL agent delegation record, revocation rows, and P-384 signature locally. s3r.ch does not forward delegation bytes; only the id.
 
+For minted forums, [journal selection](../../../docs/features/squad-task-status.md#journal-selection)
+uses the owner encoded in the forum and the unique forum suffix. A failed
+read never triggers a second lookup against a different journal.
+
 Required delegation properties for forum admission:
 
 - `principal` is the forum owner's SEA public key.
@@ -265,7 +269,7 @@ Forum and account-link refusals return `403` or `409` with a JSON body `{ "code"
 | --- | --- |
 | `SQUAD_ACL_ORIGIN` | HTTPS ACL service origin |
 | `SQUAD_ACL_TENANT` | Tenant for ACL reads |
-| `SQUAD_ACL_SCOPE` | Delegations journal scope (e.g. `agents`) |
+| `SQUAD_ACL_SCOPE` | Optional named legacy forum scope only. Minted Squad forums always derive their own journal. |
 | `SQUAD_ACL_API_KEY` | Plane service credential for ACL snapshot |
 | `SQUAD_S3RCH_ORIGIN` | Expected delegation `audience` (s3r.ch origin) |
 | `SQUAD_ACCOUNT_LINK_ISSUER` | `iss` for link-challenge JWTs |
