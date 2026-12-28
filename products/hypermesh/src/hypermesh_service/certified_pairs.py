@@ -17,6 +17,7 @@ copy serial, tok/s, or thermal fields off the scorecard.
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import UTC, datetime
 
@@ -78,6 +79,25 @@ def pair_is_certified(
     return True
 
 
+def _current_test_sample(card, entry, jobs):
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test" or not card.certification_job_id:
+        return True
+    from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
+
+    if not card.serial.startswith(SHARED_SERIAL_PREFIX):
+        return True
+    source = jobs.get(card.certification_job_id)
+    if source is None:
+        return False
+    binding = source.lab_binding or {}
+    if not binding.get("fleet_plan_id"):
+        return True
+    return (source.status is JobStatus.PASSED and source.device_id == card.device_id
+            and source.catalog_id == entry.id and source.file_hash == entry.file_hash == card.image_hash
+            and source.runtime == entry.runtime and source.environment_hash == card.environment_hash
+            and binding.get("model_revision") == str(entry.benchmark_revision))
+
+
 def certified_device_catalog_pairs(
     store: HypermeshStore, tenant_id: uuid.UUID
 ) -> list[tuple[Device, CatalogEntry]]:
@@ -89,7 +109,8 @@ def certified_device_catalog_pairs(
     store.reload_host_eligibility(tenant_id, tables=("jobs",))
     certification_failures = {}
     fleet_outcomes = {}
-    for job in store.jobs_for(tenant_id).values():
+    jobs = store.jobs_for(tenant_id)
+    for job in jobs.values():
         managed = (job.lab_binding or {}).get("fleet_plan_id")
         if (job.kind not in CERT_KINDS or not job.completed_at or not job.catalog_id
                 or not job.file_hash or not job.environment_hash
@@ -111,6 +132,8 @@ def certified_device_catalog_pairs(
         device = devices.get(card.device_id)
         entry = catalog.get(card.catalog_id)
         if device is None or entry is None:
+            continue
+        if not _current_test_sample(card, entry, jobs):
             continue
         key = (card.device_id, entry.id, entry.file_hash, card.environment_hash)
         recorded = _utc(card.recorded_at)

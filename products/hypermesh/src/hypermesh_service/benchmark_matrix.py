@@ -270,7 +270,7 @@ def publish(session, job):
     envelope = {key: sample[key] for key in ("backend", "runner_version", "runtime_sha256", "metric",
                                              "rate", "samples", "collector_commit")}
     envelope.update(sample_ms=evidence["sample_ms"], measured_at=evidence["measured_at"])
-    session.execute(update(Catalog).where(
+    published = session.execute(update(Catalog).where(
         current, Catalog.tenant_id == job.tenant_id, Catalog.catalog_id == job.catalog_id,
         Catalog.benchmark_revision == UUID(binding["model_revision"]),
         Catalog.class_id == binding["class_id"], Catalog.runtime == job.runtime,
@@ -278,6 +278,10 @@ def publish(session, job):
         Catalog.size_bytes == job.size_bytes, Catalog.onboarding_source_ref == job.source_ref,
         Catalog.admission_id.is_(None), Catalog.origin == "seed",
     ).values(certified=True, tokens_per_sec=evidence["decode_tok_s"], benchmark_envelope=envelope))
+    if (os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test" and binding.get("automatic")
+            and published.rowcount == 1):
+        from hypermesh_service.managed_lab_fixture import save_published_scorecard
+        save_published_scorecard(session, job)
 
 
 # hypermesh-bench models/agx64-batch12.yaml at 7019292, in addition to the three

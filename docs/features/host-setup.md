@@ -119,6 +119,16 @@ audio seconds per second, vision measures frames per second and embeddings
 measure vectors per second. The public catalog retains its public SKU filter.
 A measured revision does not change pricing or enable a private SKU.
 
+### Automatic TEST lab scorecards
+
+For a declared managed TEST lab, the successful automatic benchmark transaction
+also saves the device and catalog scorecard when it publishes the current
+approved revision. Receipt of an agent sample alone cannot publish a pair.
+A newer scorecard wins, and the pair reader rejects a fleet scorecard for a
+superseded revision. This does not renew the device certificate, change selling
+or supply a reservation. Placement still requires a current device certificate,
+matching environment, class and sustained measurement.
+
 ### Automatic fleet dispatch
 
 When registering an approved immutable revision the network admin may set
