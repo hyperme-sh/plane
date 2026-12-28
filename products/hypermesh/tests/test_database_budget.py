@@ -224,3 +224,32 @@ async def test_ban_callback_checks_service_credential_before_admission(callback_
                 instance.dispatch(request, lambda _: pytest.fail("unexpected read")), 1
             )
             assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_discovery_preserves_tenant_while_database_is_busy(monkeypatch):
+    admission = asyncio.BoundedSemaphore(1)
+    app = SimpleNamespace(state=SimpleNamespace(db_admission=admission))
+    instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
+    path = "/api/v1/hypermesh/agent/identity/configuration"
+    monkeypatch.setattr(middleware, "get_session_maker", lambda: pytest.fail("unexpected checkout"))
+
+    async def read(request):
+        assert request.state.tenant_id == "bound"
+        return Response(status_code=200)
+
+    def dispatch(method="GET", target=path):
+        request = Request({"type": "http", "method": method, "path": target, "headers": [], "app": app})
+        return instance.dispatch(request, read)
+
+    def reject(request):
+        raise middleware.HTTPException(403, "tenant mismatch")
+
+    async with admission:
+        monkeypatch.setattr(middleware, "rls_tenant_id", reject)
+        assert (await asyncio.wait_for(dispatch(), 1)).status_code == 403
+        monkeypatch.setattr(middleware, "rls_tenant_id", lambda request: "bound")
+        assert (await asyncio.wait_for(dispatch(), 1)).status_code == 200
+        for method, target in (("POST", path), ("GET", path + "-other")):
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(dispatch(method, target), 0.05)

@@ -110,6 +110,7 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
         self._ban_admission = asyncio.BoundedSemaphore(1)
+        self._discovery_admission = asyncio.BoundedSemaphore(3)
 
     async def dispatch(self, request: Request, call_next):
         # Process liveness must remain available while a database checkout stalls.
@@ -128,17 +129,33 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
                     status_code=exc.status_code, content={"detail": exc.detail},
                 ))
             admission = self._ban_admission
+        # Discovery only calls AIuditor. Bound that traffic separately so it
+        # neither waits for a database permit nor holds one across the call.
+        discovery = (
+            request.method == "GET"
+            and request.scope["path"] == "/api/v1/hypermesh/agent/identity/configuration"
+        )
+        if discovery:
+            try:
+                request.state.tenant_id = rls_tenant_id(request)
+            except HTTPException as exc:
+                return stamp_revision(JSONResponse(
+                    status_code=exc.status_code, content={"error": exc.detail},
+                ))
+            admission = self._discovery_admission
         if admission is None:
             return await self._dispatch_transaction(request, call_next)
         try:
             await asyncio.wait_for(admission.acquire(), timeout=5)
         except TimeoutError:
             return stamp_revision(JSONResponse(
-                status_code=503, content={"error": "Database request capacity busy; retry"},
+                status_code=503, content={"error": (
+                    "Discovery capacity busy; retry" if discovery else "Database request capacity busy; retry"
+                )},
                 headers={"Retry-After": "1"},
             ))
         try:
-            if callback:
+            if callback or discovery:
                 return stamp_revision(await call_next(request))
             return await self._dispatch_transaction(request, call_next)
         finally:
