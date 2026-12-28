@@ -485,3 +485,30 @@ def test_paid_checkout_uses_separate_authority(monkeypatch, rail):
     client = resolve_contract_client()
     assert isinstance(client, PaidCheckoutClient)
     assert client.rail == rail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend,rail", [("internal", None), ("http", None), (None, None), ("internal", "usdc")])
+async def test_internal_checkout_requires_neutral_owner_contract(monkeypatch, backend, rail):
+    monkeypatch.setenv("AIUDITOR_SERVICE_URL", "http://owner.test")
+    monkeypatch.setenv("AIUDITOR_INTERNAL_TOKEN", _TOKEN)
+    monkeypatch.setenv("AIUDITOR_CONTRACT_BACKEND", "internal")
+    monkeypatch.delenv("AIUDITOR_CONTRACT_RAIL", raising=False)
+    monkeypatch.delenv("AIUDITOR_PAID_CHECKOUT_TOKEN", raising=False)
+    client = resolve_contract_client()
+
+    def handler(request):
+        if request.url.path.endswith("/meta"):
+            return httpx.Response(200, json=_MARKET)
+        assert request.url.path == "/api/v1/aiuditor/contracts/fulfill"
+        return httpx.Response(201, json=dict(_owner_reply(request), accounting_backend=backend, rail=rail))
+
+    client._transport = httpx.MockTransport(handler)
+    if backend == "internal" and rail is None:
+        assert await _fulfill(client)
+    else:
+        with pytest.raises(AiuditorCallError) as failed:
+            await _fulfill(client)
+        assert failed.value.aiuditor_code == CODE_AIUDITOR_BAD_RESPONSE
+    monkeypatch.setenv("AIUDITOR_PAID_CHECKOUT_TOKEN", "p" * 40)
+    assert isinstance(resolve_contract_client(), TokenUnsetContractClient)
