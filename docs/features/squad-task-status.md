@@ -65,3 +65,5 @@ A minted lookup that ACL refuses returns a delegation denial (403). A changed
 journal or unavailable dependency still reports 503. ACL evaluates on its own
 clock, so Plane accepts an adjacent second and checks expiration at the later
 time. Named journals still have to echo the exact requested second.
+
+The static s3rch-web browser may use account challenge and submit, bot binding and task submission, control and status with an independently verified Keycloak bearer and active tenant membership. Edge sets the configured tenant. For minted forums Plane verifies delegation signatures with the currentKey from the private ACL projection and checks the original principal against the forum.

@@ -13,7 +13,8 @@ from hypermesh_service.squad_sociacl import bot_binding_signing_bytes, verify_se
 
 
 async def upsert_binding(session: AsyncSession, *, tenant_id: str, owner_id: str, owner_sea: str,
-                         forum_id: str, bot_id: str, agent_pubkey: str, issued_at: int, signature: str) -> dict:
+                         forum_id: str, bot_id: str, agent_pubkey: str, issued_at: int, signature: str,
+                         signer: str | None = None) -> dict:
     link = await active_link_for_sea(session, tenant_id, owner_sea, lock=True)
     if link is None or link.get('revoked_at') is not None:
         raise HTTPException(403, detail={'code': 'squad_account_link_missing', 'detail': 'Account link required'})
@@ -23,7 +24,7 @@ async def upsert_binding(session: AsyncSession, *, tenant_id: str, owner_id: str
         tenant_id=tenant_id, forum_id=forum_id, bot_id=bot_id,
         owner_sea_pubkey=owner_sea, agent_pubkey=agent_pubkey, issued_at=issued_at,
     )
-    if not verify_sea_signature(owner_sea, signature, bytes_):
+    if not verify_sea_signature(signer or owner_sea, signature, bytes_):
         raise HTTPException(403, 'Bot binding signature differs')
     now = int(time.time())
     if issued_at > now or now - issued_at > 60 or issued_at < link['linked_at'].timestamp():

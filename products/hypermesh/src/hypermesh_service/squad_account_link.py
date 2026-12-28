@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import secrets
+import re
+from urllib.parse import urlsplit
 import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -20,17 +22,23 @@ LINK_PURPOSE = 'squad-account-link'
 
 def _issuer() -> str:
     value = os.environ.get('SQUAD_ACCOUNT_LINK_ISSUER', '').rstrip('/')
-    if not value.startswith('https://'):
-        raise HTTPException(503, 'Squad account-link issuer unavailable')
+    try:
+        parsed = urlsplit(value)
+        if (not parsed.hostname or parsed.scheme != 'https' or parsed.username is not None
+                or value != 'https://' + parsed.netloc or any(c.isspace() for c in value)
+                or parsed.port == 0 or value.endswith(':') or chr(92) in value):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(503, 'Missing or invalid SQUAD_ACCOUNT_LINK_ISSUER') from None
     return value
 
 
 def _signing_key():
-    raw = os.environ.get('SQUAD_ACCOUNT_LINK_SIGNING_KEY', '')
-    if not raw.strip():
-        raise HTTPException(503, 'Squad account-link issuer unavailable')
-    from cryptography.hazmat.primitives.serialization import load_pem_private_key
-    return load_pem_private_key(raw.encode(), password=None)
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    seed = os.environ.get('SQUAD_ACCOUNT_LINK_SEED', '')
+    if not re.fullmatch('[0-9a-f]{64}', seed):
+        raise HTTPException(503, 'Missing or invalid SQUAD_ACCOUNT_LINK_SEED')
+    return Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed))
 
 
 async def issue_challenge(session: AsyncSession, *, tenant_id: str, owner_sub: str, owner_id: str) -> dict:
@@ -77,7 +85,7 @@ def _decode_challenge(token: str) -> dict:
 
 
 async def submit_link(session: AsyncSession, *, tenant_id: str, owner_sub: str, owner_id: str,
-                      challenge_token: str, sea_pubkey: str, signature: str) -> dict:
+                      challenge_token: str, sea_pubkey: str, signature: str, signer: str | None = None) -> dict:
     claims = _decode_challenge(challenge_token)
     if claims['tenant_id'] != tenant_id or claims['owner_sub'] != owner_sub or claims['owner_id'] != owner_id:
         raise HTTPException(403, 'Account-link challenge binding differs')
@@ -86,7 +94,7 @@ async def submit_link(session: AsyncSession, *, tenant_id: str, owner_sub: str, 
         exp=int(claims['exp']), tenant_id=claims['tenant_id'], owner_sub=claims['owner_sub'],
         owner_id=claims['owner_id'], sea_pubkey=sea_pubkey,
     )
-    if not verify_sea_signature(sea_pubkey, signature, signing_bytes):
+    if not verify_sea_signature(signer or sea_pubkey, signature, signing_bytes):
         raise HTTPException(403, 'Account-link signature differs')
     consumed = await session.execute(
         text('''UPDATE squad_account_link_challenges SET consumed_at = now()

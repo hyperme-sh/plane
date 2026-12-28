@@ -119,3 +119,25 @@ class BotBindingTests(unittest.IsolatedAsyncioTestCase):
             revoke, insert = session.execute.await_args_list
             self.assertEqual(revoke.args[1]['id'], active_binding)
             self.assertEqual(insert.args[1]['binding'], result['binding_id'])
+
+
+class RotatedGrantTests(unittest.TestCase):
+    def test_current_signer_preserves_principal(self):
+        from hypermesh_service import squad_acl as acl
+
+        _, owner = _sea_keypair()
+        _, agent = _sea_keypair()
+        private, successor = _sea_keypair()
+        site = 'https://test.s3r.ch'
+        record = dict(v=1, principal=owner, agent=agent, audience=site,
+                      scopes=['forum:read'], nonce='a'*64, issuedAt=100, expiresAt=150)
+        record['sig'] = _sign(private, acl.agent_delegation_bytes(record))
+        row = dict(kind='delegation', record=record)
+        self.assertIsNone(acl._parse_delegation_row(row, site, 101, owner))
+        grant = acl._parse_delegation_row(row, site, 101, successor)
+        self.assertEqual(grant.record['principal'], owner)
+        revoked = dict(v=1, principal=owner, delegationId=grant.delegation_id, issuedAt=102)
+        revoked['sig'] = _sign(private, acl._revocation_bytes(revoked))
+        rows = [row, dict(kind='revocation', record=revoked)]
+        self.assertTrue(acl._delegation_revoked(rows, grant.delegation_id, owner, 102, successor))
+        self.assertFalse(acl._delegation_revoked(rows, grant.delegation_id, owner, 102, owner))

@@ -76,6 +76,9 @@ async def owner(request):
     secret = bearer_secret(request)
     claims = _tenant_session_claims(secret) if secret else None
     tid = tenant(request)
+    if secret and claims is None:
+        from hypermesh_service.squad_browser import browser_owner
+        return await browser_owner(request, secret, tid)
     if not claims or _claimed_tenant(claims) != tid or not claims.get('sub'):
         raise HTTPException(401, 'Bound owner session required')
     fact = await identity_context('Bearer ' + secret, UUID(tid), claims['sub'])
