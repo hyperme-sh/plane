@@ -140,32 +140,36 @@ async def load_delegation(delegation_id_value: str, *, forum_id: str, at: int | 
             raise SquadAclMisconfigured()
         payload: dict[str, Any] = response.json()
         snapshot = payload.get('snapshot')
-        # Named journals echo evaluatedAt. Minted lookups use ACL's own second.
-        through = snapshot.get('completeThrough') if isinstance(snapshot, dict) else None
-        tolerance = 1 if owner is not None else 0
-        if type(through) is not int or abs(through - at) > tolerance:
-            raise SquadAclMisconfigured()
-        if snapshot.get('audience') != audience:
-            raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation audience differs'})
-        at = max(at, through)
-        signer = snapshot.get('currentKey') if owner is not None else None
-        if owner is not None and (not isinstance(signer, str) or not SEA_PUB_RE.fullmatch(signer)):
-            raise SquadAclMisconfigured()
-        rows = snapshot.get('rows') or []
-        for raw in rows:
-            parsed = _parse_delegation_row(raw, audience, at, signer)
-            if parsed and parsed.delegation_id == delegation_id_value:
-                if owner is not None and parsed.record['principal'] != owner:
-                    raise HTTPException(403, detail={'code': 'squad_delegation_wrong_forum',
-                                                     'detail': 'Delegation owner differs'})
-                if _delegation_revoked(rows, parsed.delegation_id, parsed.record['principal'], at, signer):
-                    raise HTTPException(403, detail={'code': 'squad_delegation_revoked', 'detail': 'Delegation revoked'})
-                return parsed
-        raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation unavailable'})
+        return _lookup_snapshot(snapshot, audience, at, owner, delegation_id_value)
     except HTTPException:
         raise
     except (httpx.HTTPError, ValueError, TypeError, KeyError):
         raise SquadAclMisconfigured() from None
+
+
+def _lookup_snapshot(snapshot, audience, at, owner, delegation_id_value):
+    # Named journals echo evaluatedAt. Minted lookups use ACL's own second.
+    through = snapshot.get('completeThrough') if isinstance(snapshot, dict) else None
+    tolerance = 1 if owner is not None else 0
+    if type(through) is not int or abs(through - at) > tolerance:
+        raise SquadAclMisconfigured()
+    if snapshot.get('audience') != audience:
+        raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation audience differs'})
+    at = max(at, through)
+    signer = snapshot.get('currentKey') if owner is not None else None
+    if owner is not None and (not isinstance(signer, str) or not SEA_PUB_RE.fullmatch(signer)):
+        raise SquadAclMisconfigured()
+    rows = snapshot.get('rows') or []
+    for raw in rows:
+        parsed = _parse_delegation_row(raw, audience, at, signer)
+        if parsed and parsed.delegation_id == delegation_id_value:
+            if owner is not None and parsed.record['principal'] != owner:
+                raise HTTPException(403, detail={'code': 'squad_delegation_wrong_forum',
+                                                 'detail': 'Delegation owner differs'})
+            if _delegation_revoked(rows, parsed.delegation_id, parsed.record['principal'], at, signer):
+                raise HTTPException(403, detail={'code': 'squad_delegation_revoked', 'detail': 'Delegation revoked'})
+            return parsed
+    raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation unavailable'})
 
 
 def verify_delegation_for_forum(parsed: ParsedDelegation, *, forum_id: str, agent: str) -> None:

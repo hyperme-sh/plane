@@ -184,6 +184,32 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_media_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_financial_upgrade_preserves_legacy_lease_and_tenant_scope
 
+  squad-signed-projection:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *fixture-checkout
+      - *fixture-uv
+      - *fixture-build
+      - *fixture-install
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: hyperme-sh/acl-service
+          ref: 705c39af4231bfcdcb1c1fc8ca50093553c6973e
+          path: acl-source
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Exercise real ACL owner rotation, Plane lookup and revocation
+        run: |
+          set -euo pipefail
+          cp scripts/squad-projection.mjs acl-source/admission/
+          (cd acl-source/admission && npm ci --ignore-scripts --no-audit)
+          (cd acl-source/admission && node squad-projection.mjs) |
+            PYTHONPATH=products/hypermesh/src .venv/bin/python scripts/check-squad-projection.py
+
   operator-directory-postgres:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
