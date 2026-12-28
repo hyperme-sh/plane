@@ -273,7 +273,7 @@ Forum and account-link refusals return `403` or `409` with a JSON body `{ "code"
 | `SQUAD_ACL_API_KEY` | Plane service credential for ACL snapshot |
 | `SQUAD_S3RCH_ORIGIN` | Expected delegation `audience` (s3r.ch origin) |
 | `SQUAD_ACCOUNT_LINK_ISSUER` | `iss` for link-challenge JWTs |
-| `SQUAD_ACCOUNT_LINK_SIGNING_KEY` | Ed25519 private key for challenge JWTs (PKCS#8 PEM) |
+| `SQUAD_ACCOUNT_LINK_SEED` | Plane-only Ed25519 seed for challenge JWTs (64 lowercase hex characters) |
 
 ## Shared model lease
 

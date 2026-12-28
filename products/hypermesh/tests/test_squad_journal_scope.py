@@ -164,3 +164,19 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
         request.url.path = '/api/v1/hypermesh/bots'
         with self.assertRaises(HTTPException):
             await browser_owner(request, 'bearer', tenant)
+
+    async def test_configuration_errors_name_only_the_setting(self):
+        from hypermesh_service import squad_account_link as link
+        from hypermesh_service.squad_browser import browser_owner
+
+        for name, operation in [('SQUAD_ACCOUNT_LINK_ISSUER', link._issuer),
+                                ('SQUAD_ACCOUNT_LINK_SEED', link._signing_key)]:
+            for value in ('', 'https://invalid.example/private'):
+                with patch.dict(os.environ, {name: value}), self.assertRaises(HTTPException) as error:
+                    operation()
+                self.assertEqual(error.exception.status_code, 503)
+                self.assertEqual(error.exception.detail, 'Missing or invalid ' + name)
+        with patch.dict(os.environ, SQUAD_ACL_TENANT=''), self.assertRaises(HTTPException) as error:
+            await browser_owner(None, 'bearer', 'unknown')
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertIn('SQUAD_ACL_TENANT', error.exception.detail)

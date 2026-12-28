@@ -196,7 +196,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: hyperme-sh/acl-service
-          ref: 705c39af4231bfcdcb1c1fc8ca50093553c6973e
+          ref: main
           path: acl-source
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -225,6 +225,7 @@ jobs:
         run: >-
           bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -v
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_history
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_squad_browser_authority
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_user_search
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_organization_search
 

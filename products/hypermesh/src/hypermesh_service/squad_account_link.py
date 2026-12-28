@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import secrets
+import re
+from urllib.parse import urlsplit
 import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -20,24 +22,23 @@ LINK_PURPOSE = 'squad-account-link'
 
 def _issuer() -> str:
     value = os.environ.get('SQUAD_ACCOUNT_LINK_ISSUER', '').rstrip('/')
-    if not value.startswith('https://'):
-        raise HTTPException(503, 'Squad account-link issuer unavailable')
+    try:
+        parsed = urlsplit(value)
+        if (not parsed.hostname or parsed.scheme != 'https' or parsed.username is not None
+                or value != 'https://' + parsed.netloc or any(c.isspace() for c in value)
+                or parsed.port == 0 or value.endswith(':') or chr(92) in value):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(503, 'Missing or invalid SQUAD_ACCOUNT_LINK_ISSUER') from None
     return value
 
 
 def _signing_key():
-    seed = os.environ.get('SQUAD_ACCOUNT_LINK_SEED')
-    if seed is not None:
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        try:
-            return Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed))
-        except ValueError:
-            raise HTTPException(503, 'Invalid SQUAD_ACCOUNT_LINK_SEED') from None
-    raw = os.environ.get('SQUAD_ACCOUNT_LINK_SIGNING_KEY', '')
-    if not raw.strip():
-        raise HTTPException(503, 'Squad account-link issuer unavailable')
-    from cryptography.hazmat.primitives.serialization import load_pem_private_key
-    return load_pem_private_key(raw.encode(), password=None)
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    seed = os.environ.get('SQUAD_ACCOUNT_LINK_SEED', '')
+    if not re.fullmatch('[0-9a-f]{64}', seed):
+        raise HTTPException(503, 'Missing or invalid SQUAD_ACCOUNT_LINK_SEED')
+    return Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed))
 
 
 async def issue_challenge(session: AsyncSession, *, tenant_id: str, owner_sub: str, owner_id: str) -> dict:
