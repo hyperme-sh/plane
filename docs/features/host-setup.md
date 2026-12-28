@@ -267,3 +267,7 @@ For a controller grant, Host includes the returned `synthetic_terms_version`
 in scoped enrollment. Plane matches the stored grant hash, version and
 device and limits first use to five minutes. The existing exact credential
 retry remains available if a successful response was lost.
+
+Only the synthetic variant returns 200 with the matching
+`synthetic_terms_version`. Host must verify that receipt before recording
+synthetic enrollment. Standard managed enrollment still returns 204.

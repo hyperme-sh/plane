@@ -1817,7 +1817,7 @@ ENROLLMENT_PERSIST_FAILURES = Counter(
     "Host enrollments refused because the database write did not commit.",
 )
 
-@router.post("/agent/enroll/{device_id}", status_code=204)
+@router.post("/agent/enroll/{device_id}", status_code=204, responses={200: {"description": "Synthetic TEST enrollment"}})
 async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: ScopedEnrollment):
     from starlette.concurrency import run_in_threadpool
 
@@ -1829,6 +1829,10 @@ async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: Scop
     await _refuse_banned_device(tenant_id, device_id)
     if await run_in_threadpool(enroll_scoped, session_factory, tenant_id, device_id, body):
         note_enrollment(store, tenant_id)
+    if body.synthetic_terms_version:
+        from starlette.responses import JSONResponse
+        return JSONResponse({"synthetic_terms_version": body.synthetic_terms_version},
+                            headers={"Cache-Control": "no-store"})
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
