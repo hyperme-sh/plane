@@ -42,3 +42,9 @@ Manually dispatch **Standalone plane integration** to run
 `operator-directory-postgres` on an isolated PostgreSQL fixture. The job
 checks ban history, user search and organization search, including loss of
 authority between requests. It does not contact TEST or production.
+
+POST `/api/v1/hypermesh/internal/user/operator/authority` checks the signed
+session and current network grant for User console and plugin reads. The
+operator directory credential identifies User. Only tenant_id is accepted
+in the body. The response names the tenant and verified subject for that
+request. Edits continue to check authority in their own transactions.
