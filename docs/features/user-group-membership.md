@@ -53,3 +53,24 @@ uses `Cache-Control: no-store`.
 
 An absent target returns 404. A target with no memberships returns empty
 `items`. Treat a storage error as unavailable and never as an empty directory.
+
+The same private directory credential and tenant checks cover group metadata.
+
+* `/group-detail` takes `tenant_id` and `group_id`. It returns the group ID,
+  tenant ID, name, description and role ID. A missing or foreign group returns 404.
+* `/group-search` takes `tenant_id`, optional `q` (up to 256 characters),
+  `limit` (1–500, default 50) and `offset` (default 0). It trims the search
+  term for PostgreSQL ILIKE matching on name or description, preserving wildcard
+  behavior. It echoes the original query and page parameters with the tenant ID,
+  total and group records ordered by name then ID from one read-only snapshot.
+
+### Group creation
+
+User checks live administrator authority before calling
+`POST /api/v1/hypermesh/internal/user/group-create` with the separate
+`PLANE_USER_GROUP_CREATE_TOKEN`. The body contains `tenant_id`, `role_id`,
+`name` (1–255 characters) and optional `description` (up to 2000 characters).
+The tenant header must match. Plane locks the active tenant and its role
+during insertion and returns the new group with its generated ID. Missing
+or foreign roles return 404. A duplicate tenant group name returns 409
+without changing the existing group. Creating a group adds no members.

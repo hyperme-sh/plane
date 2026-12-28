@@ -2048,6 +2048,50 @@ def test_http_producer_inbox(owner_schema, monkeypatch):
             assert db.scalar(text("SELECT count(*) FROM consumer_event_inbox")) == 1
 
 
+def test_group_creation(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import group_creation as api
+    from hypermesh_service.data_credentials import USER_GROUP_DIRECTORY, USER_MEMBERSHIP_WRITE
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    create, read, membership = (token_hex(32) for _ in range(3))
+    for key, value in [(api.USER_GROUP_CREATE, create), (USER_GROUP_DIRECTORY, read),
+                       (USER_MEMBERSHIP_WRITE, membership)]:
+        monkeypatch.setenv(key, value)
+    tenant, other = str(ids["tenant"]), str(ids["other"])
+    fields = dict(tenant_id=tenant, name="ops", description="Operators", role_id=str(ids["role"]))
+    with TestClient(app) as client:
+        def post(status, *, token=create, header=tenant, **changes):
+            response = client.post("/hypermesh/internal/user/group-create", json={**fields, **changes},
+                                   headers={"Authorization": "Bearer " + token, "X-Tenant-ID": header})
+            assert response.status_code == status, response.text
+            return response
+
+        post(403, token=read)
+        post(403, token=membership)
+        post(403, header=other)
+        post(404, header=other, tenant_id=other)
+        post(404, role_id=str(uuid.uuid4()))
+        post(422, name="")
+        post(422, id=str(uuid.uuid4()))
+        created = post(200)
+        assert created.headers["cache-control"] == "no-store"
+        group = uuid.UUID(created.json()["id"])
+        assert created.json() == dict(fields, id=str(group))
+        post(409, description="replacement")
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            assert db.scalar(text("SELECT description FROM groups WHERE id=:id"), {"id": group}) == "Operators"
+            db.execute(text("UPDATE tenants SET is_active=false WHERE id=:tenant"), ids)
+        post(403, name="inactive")
+
+
 def test_group_directory(directory_membership, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
@@ -2069,7 +2113,9 @@ def test_group_directory(directory_membership, monkeypatch):
     with TestClient(app) as client:
         def lookup(path, status=200, *, scope=tenant, header=tenant, token=directory, **fields):
             headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": header}
-            query = {"group_id": group} if path == "group-members" else {"user_id": user}
+            query = {"user_id": user} if path == "user-groups" else {"group_id": group}
+            if path == "group-search":
+                query = {}
             response = client.post("/hypermesh/internal/user/" + path, headers=headers,
                                    json=dict(query, tenant_id=scope, **fields))
             assert response.status_code == status, response.text
@@ -2077,7 +2123,7 @@ def test_group_directory(directory_membership, monkeypatch):
                 assert response.headers["cache-control"] == "no-store"
             return response.json()
 
-        for path in ("group-members", "user-groups"):
+        for path in ("group-members", "user-groups", "group-detail"):
             lookup(path, 403, token=read)
             lookup(path, 403, token=write)
             lookup(path, 403, header=other)
@@ -2098,3 +2144,19 @@ def test_group_directory(directory_membership, monkeypatch):
             db.execute(text("UPDATE users SET deleted_at=now() WHERE id=:person"), ids)
         lookup("user-groups", 404)
         assert lookup("group-members")["total"] == 0
+        lookup("group-search", 403, token=read)
+        lookup("group-search", 403, token=write)
+        lookup("group-search", 403, header=other)
+        lookup("group-search", 422, limit=501)
+        lookup("group-search", 422, q="x" * 257)
+        assert lookup("group-search", scope=other, header=other)["total"] == 0
+        detail = lookup("group-detail")
+        assert detail == dict(id=group, tenant_id=tenant, role_id=str(ids["role"]), name="team", description=None)
+        assert lookup("group-search", q=" EaM ", limit=1) == dict(
+            tenant_id=tenant, q=" EaM ", items=[detail], total=1, limit=1, offset=0)
+        assert lookup("group-search", offset=1) == dict(
+            tenant_id=tenant, q=None, items=[], total=1, limit=50, offset=1)
+        assert lookup("group-search", q="missing")["total"] == 0
+        with engine.begin() as db:
+            db.execute(text("UPDATE groups SET description='Volunteer' WHERE id=:group_id"), ids)
+        assert lookup("group-search", q="VOL")["items"][0]["id"] == group

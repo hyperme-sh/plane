@@ -22,6 +22,14 @@ Reject missing or mismatched credentials and tenant scope, malformed input,
 database errors and mismatched replies. User checks again at session issuance.
 The lookup never provisions accounts, bindings, roles or devices.
 
+## Recovery after maintenance or failed activation
+
+A registered Host with green Path B may probe its existing idle WireGuard peer
+while draining after maintenance or reporting selling after a failed start.
+Plane rechecks identity, class, holds and loaded work under the allocation lock.
+Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
+refresh liveness or change the reported posture.
+
 ## Operator assignment in TEST
 
 Only an authorized operator with an interactive terminal in the TEST Plane
@@ -86,7 +94,7 @@ measurement on the authenticated scorecard before completing the job.
 Only the current lab assignment may publish its matching revision. Model
 changes require a new revision. Exploratory fleet samples do not publish.
 
-The network administrator pins an independent verifier's Ed25519 public
+The network administrator pins an independent verifier's public
 key in `approval.verifier_public_key` as lowercase hex. The private key stays
 outside Host. After validating the runtime and measurements the verifier
 signs the canonical `signed_measurement` payload in `benchmark_matrix.py`.
@@ -132,10 +140,20 @@ on every signing attempt. Do not cache or sign after expiry. Missing authority,
 revocation, supersession, holds or completion invalidate the lookup. Repeating
 a pending lookup does not claim a job or mutate it. Plane rechecks publication.
 
-## Recovery after maintenance or failed activation
+### Verifier algorithm and environment
 
-A registered Host with green Path B may probe its existing idle WireGuard peer
-while draining after maintenance or reporting selling after a failed start.
-Plane rechecks identity, class, holds and loaded work under the allocation lock.
-Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
-refresh liveness or change the reported posture.
+Read GET /api/v1/oracles/fleet/keys on the matching environment. Pin the
+returned algorithm and verifier_public_key in the immutable approval. ES384
+uses P-384 uncompressed SEC1 points (04 and two 48-byte coordinates) and
+96-byte raw R || S signatures. Ed25519 uses 32-byte raw keys and 64-byte
+signatures. All encodings are lowercase hex. Legacy approvals without an
+algorithm retain Ed25519. Host relays measurement.signature unchanged. The
+approval selects the algorithm, and any optional measurement tag must agree.
+An absent measurement tag preserves the original canonical v1 bytes.
+
+Configure PLANE_FLEET_ES384_PUBLIC_KEY and PLANE_FLEET_ED25519_PUBLIC_KEY
+from the same environment. Never copy TEST pins into production. Only Oracles
+holds private keys. Leave approvals and publication pending until the verifier
+is live. Oracles sends the SHA-256 hex digest of the Host machine bearer in
+machine_digest with the private lookup. Only a response with machine_verified
+true confirms current machine authority for that assignment.

@@ -292,6 +292,8 @@ async def preview_model(request: Request, body: ModelRevision):
 async def put_model(request: Request, body: ModelRevision):
     async with scoped(request, "admin") as (session, scope):
         terms = body.model_dump(mode="json")
+        if body.approval and "algorithm" not in body.approval.model_fields_set:
+            terms["approval"].pop("algorithm", None)
         if not body.automatic_bundle:
             terms.pop("automatic_bundle", None)
         await lock_request(session, scope, body.revision_id)
@@ -629,6 +631,7 @@ async def automatic_status(request: Request, class_id: str):
 
 
 class AssignmentLookup(Strict):
+    machine_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     tenant_id: UUID
     device_id: UUID
     job_id: UUID
