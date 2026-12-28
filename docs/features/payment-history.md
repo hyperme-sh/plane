@@ -37,3 +37,11 @@ The TEST fixture catalog declares a
 single zero-value commitment for the primary payer. The existing TEST-only
 marketplace setup prepares it without editing conflicting records or restoring
 retired identities. No provider, wallet or payment event is involved.
+
+## Lease payment evidence
+
+Payment posts a lease_id UUID to /api/v1/hypermesh/internal/payments/{tenant}/lease
+with a distinct PLANE_PAYMENT_LEASE_TOKEN bearer. Plane reads billing records
+and allocations in one read-only snapshot. The response echoes the tenant
+and lease with a payment projection or null. Ambiguous or conflicting bindings
+return 409. No provider payload, wallet or raw billing metadata is returned.

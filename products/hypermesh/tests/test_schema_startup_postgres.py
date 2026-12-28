@@ -2180,3 +2180,51 @@ def test_group_directory(directory_membership, monkeypatch):
         with engine.begin() as db:
             db.execute(text("UPDATE groups SET description='Volunteer' WHERE id=:group_id"), ids)
         assert lookup("group-search", q="VOL")["items"][0]["id"] == group
+
+
+def test_lease_payment_postgres(owner_schema, monkeypatch):
+    import json
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import payment_lease as api
+
+    engine, _ = owner_schema
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    tenant, lease, billing = (str(uuid.uuid4()) for _ in range(3))
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.exec_driver_sql("CREATE TABLE payment_allocations " + ddl.split(
+            "CREATE TABLE payment_allocations ")[1].split("CREATE TABLE payment_settlement_intents")[0])
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        meta = {"actor_sub": "payer", "stripe_tax_recording": {"status": "platform_loss"}, "private": "omit"}
+        db.execute(text("""
+            INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, amount, status, metadata)
+            VALUES (:id, :tenant, 'lease', 'user', 'fiat_usd', 'usd', 42, 'failed', CAST(:meta AS jsonb))
+        """), dict(id=billing, tenant=tenant, meta=json.dumps(meta)))
+        db.execute(text("""
+            INSERT INTO payment_allocations VALUES (:tenant,:lease,:billing,:host,'wallet','test',0,0,0,0,0,0,false)
+        """), dict(tenant=tenant, lease=lease, billing=billing, host=uuid.uuid4()))
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token = token_hex(32)
+    monkeypatch.setenv(api.LEASE_READ, token)
+    path = f"/hypermesh/internal/payments/{tenant}/lease"
+    with TestClient(app) as client:
+        body = {"lease_id": lease}
+        assert client.post(path, json=body).status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        assert client.post(path.replace(tenant, str(uuid.uuid4())), json=body).json()["payment"] is None
+        response = client.post(path, json=body)
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == dict(tenant_id=tenant, lease_id=lease, payment=dict(
+            billing_record_id=billing, actor_sub="payer", amount_cents=42, currency="usd", status="failed",
+            provider_failures=["funding_failed", "tax_failed"], paid_at=None, test_credit_available=False))
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE billing_records SET metadata=CAST(:meta AS jsonb) WHERE id=:id"),
+                       dict(meta=json.dumps({"lease_id": str(uuid.uuid4())}), id=billing))
+        assert client.post(path, json=body).status_code == 409
