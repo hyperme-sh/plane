@@ -77,3 +77,13 @@ with PLANE_PAYMENT_REFUND_JOURNAL_TOKEN. A single read returns status, pending
 refund, late correction and transfer evidence. Missing, foreign or non-lease
 records and absent refund journals yield a scoped null. Inconsistent tenant or
 billing bindings return 409. The operation does not issue refunds.
+
+## Transfer journal
+
+POST /api/v1/hypermesh/internal/payments/{tenant}/transfer-journal accepts a billing_id
+with PLANE_PAYMENT_TRANSFER_JOURNAL_TOKEN. It reads only stripe_connect_transfer
+from a matching lease. A missing object returns a scoped null journal. Conflicting
+transfer or prepared-state identities return 409. This operation cannot send
+transfers, update attempts or return the rest of the billing metadata.
+A missing or blank transfer credential returns 503 naming the setting.
+Reused credentials return 503 naming both settings without their values.
