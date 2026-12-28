@@ -224,6 +224,11 @@ class ForumIntentTests(unittest.TestCase):
 
 class ForumRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_signed_publications_are_admitted_and_retried_per_artifact_kind(self):
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).parent / 'fixtures' / 'squad-task-status.json'
+        self.contract = json.loads(path.read_text())
         fixture = ForumIntentTests()
         fixture.setUp()
         f = fixture.f
@@ -587,3 +592,113 @@ class WorkerGrantRouteTests(unittest.IsolatedAsyncioTestCase):
                 await bot_machine_routes.worker_grant(UUID(state['bot_id']), body, None, response)
             self.assertEqual(refused.exception.status_code, 409)
             check.assert_not_awaited()
+
+
+class OwnerTaskStatusTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from contextlib import asynccontextmanager
+        from copy import deepcopy
+        from unittest.mock import Mock
+
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).parent / 'fixtures' / 'squad-task-status.json'
+        self.contract = json.loads(path.read_text())
+        fixture = ForumIntentTests()
+        fixture.setUp()
+        self.auth = fixture.f.auth
+        self.body = {**self.contract['request'], **fixture.scope}
+        self.state, _ = forum.admit(fixture.state, **fixture.intent, delegation_id='d' * 64, now=102)
+        self.original = deepcopy(self.state)
+        self.task = fixture.task
+        self.url = f"/{self.state['bot_id']}/forum/task-status"
+        self.database = Mock()
+        self.database.execute = AsyncMock(return_value=Mock())
+        self.row = self.database.execute.return_value.scalar_one_or_none
+        self.row.return_value = self.state
+
+        @asynccontextmanager
+        async def transaction(tenant):
+            self.assertEqual(tenant, self.auth['tenant_id'])
+            yield self.database
+
+        self.enterContext(patch.object(bot_routes.store, 'transaction', transaction))
+        self.enterContext(patch.object(bot_routes.store, 'change', side_effect=AssertionError('write')))
+        self.owner = self.enterContext(patch.object(bot_routes, 'owner', AsyncMock(return_value=self.auth)))
+        self.admit = self.enterContext(patch.object(routes, 'require_squad_forum_admission', AsyncMock()))
+        self.execution = self.enterContext(patch.object(routes, 'current_execution', AsyncMock()))
+        self.clock = self.enterContext(patch.object(routes.time, 'time', return_value=103))
+        self.app = FastAPI()
+        self.app.include_router(routes.router)
+        self.client = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=self.app), base_url='http://test'))
+
+    async def test_sdk_fixture_matches_the_dedicated_operation(self):
+        spec = self.app.openapi()
+        operation = spec['paths']['/{bot_id}/forum/task-status']['post']
+        self.assertEqual(operation['operationId'], self.contract['operationId'])
+        schema = spec['components']['schemas']['Scope']
+        self.assertFalse(schema['additionalProperties'])
+        self.assertNotIn('action', schema['properties'])
+        routes.Scope.model_validate(self.contract['request'])
+        routes.TaskStatus.model_validate(self.contract['success'])
+
+    async def test_read_rechecks_authority_and_does_not_persist_a_transition(self):
+        for _ in range(2):
+            response = await self.client.post(self.url, json=self.body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers['cache-control'], 'no-store')
+            self.assertEqual(response.json(), {**self.contract['success'], 'task_id': self.task})
+        self.assertEqual(self.state, self.original)
+        self.assertEqual(self.admit.await_count, 2)
+        self.assertEqual(self.execution.await_count, 2)
+        self.assertTrue(self.admit.await_args.kwargs['recheck_expiry'])
+        self.assertFalse(self.admit.await_args.kwargs['owner_control'])
+        self.assertEqual(self.admit.await_args.kwargs['agent_principal'], 'fixture')
+        self.assertEqual(self.database.execute.await_count, 2)
+        for call in self.database.execute.await_args_list:
+            query, params = call.args
+            self.assertTrue(str(query).strip().startswith('SELECT state FROM visor_bots'))
+            self.assertEqual(params, dict(tenant=self.auth['tenant_id'], owner=self.auth['owner_id'],
+                                          bot=self.state['bot_id']))
+
+    async def test_read_has_no_control_or_client_supplied_authority(self):
+        for extra in ({'action': 'pause'}, {'action': 'resume'}, {'action': None}, {'principal': 'other'}):
+            response = await self.client.post(self.url, json={**self.body, **extra})
+            self.assertEqual(response.status_code, 422)
+        self.database.execute.assert_not_awaited()
+        self.owner.side_effect = HTTPException(401)
+        self.assertEqual((await self.client.post(self.url, json=self.body)).status_code, 401)
+        self.database.execute.assert_not_awaited()
+
+    async def assert_denied(self, **changes):
+        response = await self.client.post(self.url, json={**self.body, **changes})
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json(), self.contract['denied'])
+        self.assertEqual(self.state, self.original)
+
+    async def test_unknown_and_mismatched_scope_are_indistinguishable(self):
+        for field in ('source_task_id', 'assignment_id', 'session_id', 'forum_id'):
+            await self.assert_denied(**{field: uid()})
+        await self.assert_denied(delegation_id='e' * 64)
+        self.state['tenant_id'] = uid()
+        self.original['tenant_id'] = self.state['tenant_id']
+        await self.assert_denied()
+        self.state['tenant_id'] = self.original['tenant_id'] = self.auth['tenant_id']
+        self.owner.return_value = {**self.auth, 'owner_id': uid()}
+        await self.assert_denied()
+        self.owner.return_value = self.auth
+        self.row.return_value = None
+        await self.assert_denied()
+        self.admit.assert_not_awaited()
+
+    async def test_revoke_expiry_and_host_loss_fail_closed(self):
+        self.admit.side_effect = HTTPException(403, 'revoked')
+        await self.assert_denied()
+        self.admit.side_effect = None
+        self.execution.side_effect = HTTPException(403, 'host unavailable')
+        await self.assert_denied()
+        self.execution.side_effect = None
+        self.clock.return_value = 500
+        await self.assert_denied()

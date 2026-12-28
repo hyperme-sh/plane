@@ -1,0 +1,18 @@
+{
+  "operationId": "readSquadTaskStatus",
+  "request": {
+    "version": 1,
+    "forum_id": "squad-example",
+    "delegation_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "source_task_id": "00000000-0000-4000-8000-000000000001",
+    "assignment_id": "00000000-0000-4000-8000-000000000002",
+    "session_id": "00000000-0000-4000-8000-000000000003"
+  },
+  "success": {
+    "version": 1,
+    "task_id": "00000000-0000-8000-8000-000000000004",
+    "status": "queued",
+    "desired": "running"
+  },
+  "denied": {"detail": {"code": "squad_task_unavailable"}}
+}

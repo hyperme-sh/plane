@@ -27,6 +27,13 @@ class Scope(BaseModel):
     session_id: UUID
 
 
+class TaskStatus(BaseModel):
+    version: Literal[1]
+    task_id: UUID
+    status: Literal['queued', 'delivered', 'completed', 'cancelled', 'failed', 'unknown']
+    desired: Literal['paused', 'running', 'stopped']
+
+
 class LocalTask(Scope):
     kind: Literal['local']
     principal: str = Field(pattern=r'^[A-Za-z0-9_-]{64}\.[A-Za-z0-9_-]{64}$')
@@ -109,6 +116,39 @@ async def revoke_worker_grant(bot_id: UUID, body: RevokeWorkerGrant, request: Re
         return updated, {'version': 1, 'grant_id': str(body.grant_id), 'revoked': True}
 
     return await bots.change(request, bot_id, transition)
+
+
+@router.post('/{bot_id}/forum/task-status', operation_id='readSquadTaskStatus')
+async def task_status(bot_id: UUID, body: Scope, request: Request, response: Response) -> TaskStatus:
+    """Read one already delegated task as its owner. There is no control action."""
+    from hypermesh_service import bot_routes as bots
+    response.headers['Cache-Control'] = 'no-store'
+    auth = await bots.owner(request)
+    tid = auth['tenant_id']
+    task_id = bot_forum.intent_id(tid, body.forum_id, str(body.source_task_id))
+    denied = HTTPException(403, detail={'code': 'squad_task_unavailable'},
+                           headers={'Cache-Control': 'no-store'})
+    try:
+        async with bots.store.read_owned(**auth, bot_id=str(bot_id)) as (session, state):
+            principal = _forum_principal(state, task_id, body)
+            if not principal or state['tasks'][task_id].get('forum_delegation_id') != body.delegation_id:
+                raise denied
+            await current_execution(session, UUID(tid), state, forum_id=body.forum_id)
+            await require_squad_forum_admission(
+                session, **auth, bot_id=str(bot_id), forum_id=body.forum_id,
+                delegation_id=body.delegation_id, agent_principal=principal,
+                owner_control=False, bot_state=state, recheck_expiry=True,
+            )
+            now = time.time()
+            bot_forum.require_assignment(state, str(body.assignment_id), str(body.session_id), now)
+            fact = bot_forum.status(state, task_id=task_id, now=now)
+            return TaskStatus(version=1, task_id=task_id, status=fact['status'], desired=fact['desired'])
+    except bots.policy.Refused:
+        raise denied from None
+    except HTTPException as exc:
+        if exc.status_code in (403, 404, 409):
+            raise denied from None
+        raise
 
 
 @router.post('/{bot_id}/forum/control')
