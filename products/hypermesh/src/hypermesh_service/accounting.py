@@ -164,5 +164,5 @@ def configured(config=None, *, database_url=None):
     mode=env.get('ACCOUNTING_BACKEND','internal')
     env['ACCOUNTING_DATABASE_URL'] = accounting_database_url(env, database_url)
     env.setdefault('ACCOUNTING_RESERVATION_TTL_SECONDS',str(32*86400))
-    backend=configured_backend(env,authorize=lambda scope,operation:operation!='grant',units=('milliseconds',))
+    backend=configured_backend(env,authorize=lambda scope,operation:operation!='grant',units=('milliseconds', 'tokens') if mode == 'internal' else ('milliseconds',))
     return LeaseAccounting(backend,mode=mode)

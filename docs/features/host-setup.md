@@ -100,3 +100,34 @@ the current native policy. Chat measures tokens per second, speech measures
 audio seconds per second, vision measures frames per second and embeddings
 measure vectors per second. The public catalog retains its public SKU filter.
 A measured revision does not change pricing or enable a private SKU.
+
+### Automatic fleet dispatch
+
+When registering an approved immutable revision the network admin may set
+automatic_bundle to one of its declared bundles. This authorizes that revision
+for current and future designated labs of its class. Omitting the field retains
+explicit targeting. Registration retries preserve the same plan, even after
+cancellation. No draft, enrollment flag or new host can grant authority.
+
+Normal agent polls reconcile targets under the device lock. Current successful
+samples are reused until a new approval, lab grant, hardware or software change.
+Failed assignments retry after an hour. Busy or blocked devices are rechecked
+after five minutes. GET /api/v1/hypermesh/fleet/admin/automatic/{class_id}
+lists active request IDs. Inspect admin/actions/{request_id} for per-device
+reasons or PUT admin/actions/{request_id}/cancel to stop future assignment.
+
+### Oracles assignment lookup
+
+Oracles privately posts tenant_id, device_id, job_id, network and environment
+(test or production) as JSON to /api/v1/hypermesh/fleet/verifier/assignment.
+Configure a dedicated per-environment PLANE_ORACLES_ASSIGNMENT_TOKEN (32 random
+bytes encoded as lowercase hex, sent as Bearer), PLANE_ORACLES_ASSIGNMENT_TENANT
+and PLANE_ORACLES_ASSIGNMENT_ENVIRONMENT. Use the configured network. No fallback
+to agent, admin or settlement credentials. This credential conveys no signing power.
+
+The response supplies the canonical job identifiers, environment_hash, class_id,
+catalog_id, suite_id, runtime, image_ref, revision_id, file_hash, artifact,
+backend, approval, purpose and expires_at. Compare these with observed evidence
+on every signing attempt. Do not cache or sign after expiry. Missing authority,
+revocation, supersession, holds or completion invalidate the lookup. Repeating
+a pending lookup does not claim a job or mutate it. Plane rechecks publication.

@@ -1868,6 +1868,79 @@ def test_group_changes_and_outbox(directory_membership, monkeypatch):
     assert relay_membership_batch(engine, ids["tenant"], deliver) == 0
 
 
+def test_ai_measurement_replay_and_tenant_policy(owner_schema):
+    engine, _ = owner_schema
+    tenant, other, actor, operation = (uuid.uuid4() for _ in range(4))
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
+        for table in ("plane_ai_usage", "plane_ai_budget_audit", "plane_ai_entitlements", "ai_accounting_requests"):
+            assert db.scalar(text("SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid=to_regclass(:name)"),
+                             dict(name=table))
+        insert = text("""INSERT INTO plane_ai_budget_audit VALUES (:tenant,:operation,:actor,'accepted',0)
+                         ON CONFLICT DO NOTHING RETURNING operation_id""")
+        args = dict(tenant=tenant, operation=operation, actor=actor)
+        db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(tenant)))
+        assert db.scalar(insert, args) == operation
+        assert db.scalar(insert, args) is None
+        db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(other)))
+        if not db.scalar(text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user")):
+            assert db.scalar(text("SELECT count(*) FROM plane_ai_budget_audit")) == 0
+
+
+@pytest.mark.asyncio
+async def test_ai_atomic_finish(owner_schema):
+    from controlplane_accounting import Scope
+    from hypermesh_service.ai_journal import PostgresJournal
+    from controlplane_events.outbox import OUTBOX_DDL
+
+    engine, _ = owner_schema
+    tenant, actor, operation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    scope = Scope(str(tenant), str(actor))
+    with engine.begin() as db:
+        db.exec_driver_sql(COMMON_DDL)
+        db.exec_driver_sql(OUTBOX_DDL)
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
+    url = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    journal = PostgresJournal(url)
+    await journal.create(scope, operation, {
+        "stage": "measured", "model": "fixture",
+        "result": {"input_tokens": 4, "output_tokens": 2, "outcome": "complete"},
+    })
+    update = dict(stage="complete", accounting_status="accepted", unfunded_tokens=0)
+    # Refusing the audit insert must also roll back the request transition.
+    from controlplane_accounting import AccountingError
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE plane_ai_budget_audit ADD CONSTRAINT refuse CHECK (false)")
+    with pytest.raises(AccountingError, match="unavailable"):
+        await journal.transition(scope, operation, "measured", update)
+    assert (await journal.read(scope, operation))["stage"] == "measured"
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE plane_ai_budget_audit DROP CONSTRAINT refuse")
+    for _ in range(2):
+        await journal.transition(scope, operation, "measured", update)
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=str(tenant)))
+        assert db.scalar(text("SELECT count(*) FROM plane_ai_budget_audit")) == 1
+        row = db.execute(text("SELECT * FROM plane_ai_usage")).one()
+        event = db.execute(text("SELECT * FROM service_outbox")).one()
+        assert event.envelope["payload"]["input_tokens"] == 4
+        assert event.envelope["correlation_id"] == str(row.id)
+        assert event.delivered_at is None
+    from hypermesh_service.owner_event_relay import relay_ai_batch
+    attempts = []
+
+    def send(identifier, envelope):
+        attempts.append(identifier)
+        if len(attempts) == 1:
+            raise OSError("fixture outage")
+
+    with pytest.raises(OSError):
+        relay_ai_batch(engine, tenant, send)
+    assert relay_ai_batch(engine, tenant, send) == 1
+    assert relay_ai_batch(engine, tenant, send) == 0
+    assert attempts == [event.id, event.id]
+
+
 def test_customer_usage_postgres(owner_schema, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from secrets import token_hex
@@ -1881,7 +1954,7 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
     ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
     with engine.begin() as db:
         db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
-        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0076.sql").read_text())
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
         for _ in range(2):
             fixture.prepare_usage(db, fixture.USAGE_COMMITMENT)
@@ -1952,6 +2025,47 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
             db.execute(text("UPDATE billing_records SET metadata=metadata || jsonb_build_object('failure_settled', true) "
                             "WHERE id=:id"), {"id": fixture.USAGE_COMMITMENT})
         assert post(dict(body, identifier="after-refund")).status_code == 400
+
+
+def test_http_producer_inbox(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import producer_inbox as inbox
+
+    engine, _ = owner_schema
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0057.sql").read_text())
+    app = FastAPI()
+    app.include_router(inbox.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, other = token_hex(32), token_hex(32)
+    monkeypatch.setenv(inbox.TURN_EVENTS, token)
+    monkeypatch.setenv(inbox.AI_EVENTS, other)
+    tenant, event = str(uuid.uuid4()), str(uuid.uuid4())
+    body = {"event_id": event, "envelope": {
+        "event_type": "turn.allocate.v1", "tenant_id": tenant, "service": "turn",
+        "occurred_at": "2026-12-27T12:00:00+00:00",
+        "payload": {"ttl_sec": 300, "expires_at": "2026-12-27T12:05:00+00:00",
+                    "client_id": "fixture", "relay_host": "relay.invalid", "grant_kind": "api_key"}}}
+    with TestClient(app) as client:
+        def send():
+            return client.post("/events", json=body)
+        assert send().status_code == 401
+        client.headers.update({"Authorization": "Bearer " + other, "Idempotency-Key": event})
+        assert send().status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        assert send().json() == {"event_id": event, "committed": True, "duplicate": False}
+        assert send().json()["duplicate"] is True
+        body["envelope"]["tenant_id"] = str(uuid.uuid4())
+        assert send().status_code == 409
+        body["envelope"]["tenant_id"] = tenant
+        body["envelope"]["payload"]["ttl_sec"] = 250
+        assert send().status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=tenant))
+            assert db.scalar(text("SELECT count(*) FROM consumer_event_inbox")) == 1
 
 
 def test_group_directory(directory_membership, monkeypatch):
