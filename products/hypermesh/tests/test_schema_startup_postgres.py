@@ -2840,5 +2840,15 @@ def test_operator_organization_search(operator_tenant, monkeypatch):
                                 items=[dict(tenant_id=tenant, id=str(org), legal_name="North Lab")])
         assert search(q=None)["total"] == 2
         with engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
+                SELECT :id,:tenant,'user',id,'review','admin',now() FROM users
+                WHERE tenant_id IS NULL AND keycloak_sub='operator'
+            """), dict(ids, id=uuid.uuid4()))
+        search(403)
+        with engine.begin() as db:
+            db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE tenant_id=:tenant"), ids)
+        assert search()["total"] == 1
+        with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         search(403)

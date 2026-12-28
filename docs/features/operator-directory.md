@@ -37,3 +37,8 @@ POST `/api/v1/hypermesh/internal/user/operator/organizations` uses the same
 operator directory credential and signed session as operator user search.
 Plane checks current authority and bans in the transaction that reads the
 tenant organization page. The ordinary organization search remains separate.
+
+Manually dispatch **Standalone plane integration** to run
+`operator-directory-postgres` on an isolated PostgreSQL fixture. The job
+checks ban history, user search and organization search, including loss of
+authority between requests. It does not contact TEST or production.

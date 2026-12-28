@@ -32,18 +32,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &fixture-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Check the canonical closure source inventory
         run: python3 -m unittest discover -s tests_tools -p test_closure_source_contract.py -v
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - &fixture-uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           version: '0.11.26'
           python-version: '3.13'
-      - name: Build locked dependency wheels
+      - &fixture-build
+        name: Build locked dependency wheels
         run: python3 scripts/refresh_dependency_fixtures.py
-      - name: Install verified neutral test dependencies
+      - &fixture-install
+        name: Install verified neutral test dependencies
         env:
           OWNER_TEST_FIXTURES: '1'
         run: |
@@ -175,6 +179,22 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_media_journal_access_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_media_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_financial_upgrade_preserves_legacy_lease_and_tenant_scope
+
+  operator-directory-postgres:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *fixture-checkout
+      - *fixture-uv
+      - *fixture-build
+      - *fixture-install
+      - name: Verify operator reads against isolated PostgreSQL
+        run: >-
+          bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -v
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_history
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_user_search
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_organization_search
 
   package:
     # Untrusted fork PRs never run this package job.
