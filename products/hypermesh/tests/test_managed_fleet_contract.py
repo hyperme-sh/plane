@@ -262,3 +262,37 @@ def test_shared_capacity_gets_fresh_managed_identity_token_for_each_connection(m
                        'postgresql+psycopg://role:password@capacity.example/host_capacity?sslmode=verify-full')
     with pytest.raises(RuntimeError, match='Invalid shared host capacity authority configuration'):
         SharedCapacity.from_environment()
+
+
+@pytest.mark.asyncio
+async def test_login_scoped_capacity_refreshes_on_sweep(monkeypatch):
+    from hypermesh_service import shared_capacity
+
+    monkeypatch.setenv('HYPERMESH_SHARED_CAPACITY_SOURCE', 'database')
+    monkeypatch.setenv('HYPERMESH_SHARED_CAPACITY_DSN',
+                       'postgresql+psycopg://plane_capacity_test@capacity.example/host_capacity?sslmode=verify-full')
+    monkeypatch.setenv('HYPERMESH_SHARED_CAPACITY_PASSWORD', 'fixture')
+    urls = []
+    monkeypatch.setattr(shared_capacity, 'create_engine', lambda url, **kwargs: urls.append(url))
+    authority = SharedCapacity.from_environment()
+    assert urls[0].password == 'fixture'
+    assert not authority.devices
+    tenant = uuid4()
+    device = uuid4()
+    store = SimpleNamespace(shared_capacity=authority, known_tenant_ids=lambda: [])
+    results = iter([[(tenant, device)], [], [(tenant, uuid4())]])
+
+    def read(statement):
+        assert 'host_capacity.my_devices()' in statement
+        return next(results)
+
+    monkeypatch.setattr(authority, '_read', read)
+    await lease_reconciliation.sweep_once(store, None, None)
+    assert authority.devices == {(tenant, device)}
+    await lease_reconciliation.sweep_once(store, None, None)
+    assert not authority.devices
+    await lease_reconciliation.sweep_once(store, None, None)
+    assert len(authority.devices) == 1 and (tenant, device) not in authority.devices
+    monkeypatch.setenv('HYPERMESH_SHARED_CAPACITY_DEVICES', '[]')
+    with pytest.raises(RuntimeError, match='Invalid shared host capacity'):
+        SharedCapacity.from_environment()

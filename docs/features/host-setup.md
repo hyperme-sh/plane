@@ -309,3 +309,12 @@ reservations intact. Both runtime logins can reserve, check ownership, list
 pending work and release leases through functions. Only TEST can invoke
 the corresponding certification functions. Neither runtime writes the
 participant or reservation tables directly.
+
+### Runtime discovery
+
+With the [login-scoped device source](../../deployment/shared-host-capacity.md#login-scoped-device-discovery)
+Plane starts with an empty set and refreshes its own participant pairs before
+each lease sweep. Successful reads replace the snapshot, including an empty
+result. A failed read preserves the last snapshot and retries on the next
+sweep. Shared devices without a binding remain unavailable. The reservation
+functions still check the current database mapping for each request.

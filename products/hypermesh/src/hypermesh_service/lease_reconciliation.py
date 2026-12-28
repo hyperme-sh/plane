@@ -508,6 +508,14 @@ async def sweep_once(store, payment, contract, *, blocked=lambda: False, now=Non
     from hypermesh_service.owner_host_retirement import retire_drained_hosts
 
     from hypermesh_service import startup_delegation
+    from hypermesh_service.shared_capacity import SharedCapacity
+
+    capacity = getattr(store, "shared_capacity", None)
+    if isinstance(capacity, SharedCapacity) and capacity.database_source and not blocked():
+        try:
+            await asyncio.to_thread(capacity.refresh_devices)
+        except HTTPException:
+            logger.warning("Shared capacity participant refresh unavailable")
     if not blocked():
         try:
             await startup_delegation.reconcile(store)

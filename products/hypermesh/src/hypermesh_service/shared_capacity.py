@@ -16,8 +16,21 @@ from hypermesh_service.database_budget import CAPACITY_CONNECTIONS, pool_options
 from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
 
 
+def configured_devices(device_json):
+    rows = json.loads(device_json or '')
+    if not isinstance(rows, list) or not rows or any(
+        not isinstance(row, dict) or row.keys() != {'tenant_id', 'device_id'} for row in rows
+    ):
+        raise ValueError
+    devices = {(UUID(row['tenant_id']), UUID(row['device_id'])) for row in rows}
+    if len(rows) != len(devices) or any(not tenant.int or not device.int for tenant, device in devices):
+        raise ValueError
+    return devices
+
+
 class SharedCapacity:
-    def __init__(self, devices, engine):
+    def __init__(self, devices, engine, *, database_source=False):
+        self.database_source = database_source
         self.devices = devices
         self.engine = engine
 
@@ -26,19 +39,29 @@ class SharedCapacity:
         device_json = os.environ.get('HYPERMESH_SHARED_CAPACITY_DEVICES')
         dsn = os.environ.get('HYPERMESH_SHARED_CAPACITY_DSN')
         identity = os.environ.get('HYPERMESH_SHARED_CAPACITY_MANAGED_IDENTITY_CLIENT_ID')
-        if device_json is None and dsn is None and identity is None:
+        source = os.environ.get('HYPERMESH_SHARED_CAPACITY_SOURCE')
+        password = os.environ.get('HYPERMESH_SHARED_CAPACITY_PASSWORD')
+        if all(value is None for value in (device_json, dsn, identity, source, password)):
             return None
         try:
-            rows = json.loads(device_json or '')
-            if not isinstance(rows, list) or not rows or any(
-                not isinstance(row, dict) or row.keys() != {'tenant_id', 'device_id'} for row in rows
-            ):
-                raise ValueError
-            devices = {(UUID(row['tenant_id']), UUID(row['device_id'])) for row in rows}
-            if len(rows) != len(devices) or any(not tenant.int or not device.int for tenant, device in devices):
+            if source == 'database' and device_json is None:
+                devices = set()
+            elif source is None:
+                devices = configured_devices(device_json)
+            else:
                 raise ValueError
             url = make_url(dsn or '')
             if url.drivername != 'postgresql+psycopg' or url.query.get('sslmode') != 'verify-full' or not url.host:
+                raise ValueError
+            if source == 'database':
+                if (url.database != 'host_capacity' or not url.username or url.password is not None
+                        or identity is not None):
+                    raise ValueError
+                if password is not None:
+                    if not password:
+                        raise ValueError
+                    url = url.set(password=password)
+            elif password is not None:
                 raise ValueError
             if identity is not None and (
                 not UUID(identity).int or not url.username or url.password is not None
@@ -64,7 +87,12 @@ class SharedCapacity:
                 except AzureError:
                     raise HTTPException(503, 'Shared host capacity identity unavailable') from None
 
-        return cls(devices, engine)
+        return cls(devices, engine, database_source=source == 'database')
+
+    def refresh_devices(self):
+        if self.database_source:
+            rows = self._read('SELECT tenant_id, device_id FROM host_capacity.my_devices()')
+            self.devices = {(tenant, device) for tenant, device in rows}
 
     def covers(self, lease):
         return (lease.tenant_id, lease.device_id) in self.devices

@@ -24,3 +24,18 @@ conflict, and database errors report type and SQLSTATE without credentials.
 Each runtime uses only its own plane_devices array and login. Never send the
 combined inventory or migration login to a runtime. Installing the inventory
 does not enroll hosts, qualify models or enable deployments.
+
+## Login-scoped device discovery
+
+After the roles and participant table exist, apply
+`shared-host-capacity-devices.sql` as the schema owner. It installs
+`host_capacity.my_devices()` with execute rights for both runtime roles.
+The function derives the caller from session_user. Each role sees only its
+own tenant and device UUIDs. Neither needs SELECT on participant.
+
+For automated runtime discovery use `HYPERMESH_SHARED_CAPACITY_SOURCE=database`
+and the local Plane role's verify-full DSN. Omit the static device array.
+Production uses a private pgpass entry. TEST passes the dedicated Key Vault
+value through `HYPERMESH_SHARED_CAPACITY_PASSWORD` in Plane's private environment.
+The inventory installer remains the writer. A discovery sweep cannot create
+participants or change reservations.

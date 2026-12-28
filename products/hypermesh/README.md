@@ -213,7 +213,8 @@ the token under lock, marks the device paused and publishes the owner event.
 An identical retry returns 204. A pending row can receive a replacement token
 while enrolled rows keep their existing credentials.
 
-Configure `HYPERMESH_SHARED_CAPACITY_DEVICES` with the local tenant/device pairs
+Use [database discovery](../../deployment/shared-host-capacity.md#login-scoped-device-discovery)
+or configure `HYPERMESH_SHARED_CAPACITY_DEVICES` with local tenant/device pairs
 and `HYPERMESH_SHARED_CAPACITY_DSN` with that Plane's own role and an authenticated
 PostgreSQL TLS connection. Install [the capacity schema](../../deployment/shared-host-capacity.sql)
 in its authoritative database and map both Plane roles to the same slot per
