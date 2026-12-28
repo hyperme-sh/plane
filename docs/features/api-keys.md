@@ -38,3 +38,13 @@ See [Gateway #164](https://github.com/hyperme-sh/gateway/issues/164).
 Plane requires `USER_SCOPED_AUTHORITY_REQUIRED=1` for organization key
 validation and touch. Without scoped authority, validation returns invalid
 and no last-use timestamp is recorded.
+
+## TEST Gateway control
+
+The TEST Compose fixture accepts PLANE_TEST_GATEWAY_CONTROL only with the
+declared tenant and organization UUID pair under the existing TEST issuer,
+database and marketplace checks. Plane creates the active control separately
+from the startup renter and the inactive isolation tenant. A conflicting or
+disabled row rolls back the transaction. Only the marketplace receives payer
+setup. The control receives no account, credential, purchase grant or ticket.
+A live foreign model still needs independent authorization and capacity.

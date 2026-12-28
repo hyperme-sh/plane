@@ -1523,6 +1523,23 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         assert notification["payload"]["rule_preview"] == f"p,{subject},user_profile,read"
 
 
+def test_gateway_control_replay_and_conflict(owner_schema):
+    from hypermesh_service.marketplace_fixture import CONTROL, CONTROL_ORG, reconcile
+
+    engine, _ = owner_schema
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, name text UNIQUE, is_active boolean)")
+        db.exec_driver_sql("CREATE TABLE organizations(id uuid PRIMARY KEY, tenant_id uuid, legal_name text)")
+    reconcile(engine, control=True)
+    reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM tenants WHERE is_active")) == 2
+        assert str(db.scalar(text("SELECT tenant_id FROM organizations WHERE id=:id"), {"id": CONTROL_ORG})) == CONTROL
+        db.execute(text("UPDATE tenants SET is_active=false WHERE id=:id"), {"id": CONTROL})
+    with pytest.raises(ValueError, match="inactive"):
+        reconcile(engine, control=True)
+
+
 def test_marketplace_atomic_replay_and_conflicts(owner_schema):
     from hypermesh_service.marketplace_fixture import reconcile
 
