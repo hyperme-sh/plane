@@ -2349,7 +2349,9 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
     from hypermesh_service.data_credentials import USER_MEMBERSHIP_WRITE
 
     engine, ids = directory_membership
+    group_name = "g" * 255
     with engine.begin() as db:
+        db.execute(text("UPDATE groups SET name=:name WHERE id=:group_id"), dict(ids, name=group_name))
         db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0064.sql").read_text())
         db.exec_driver_sql("CREATE TABLE service_tenants(tenant_id uuid PRIMARY KEY)")
         db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb)")
@@ -2389,20 +2391,23 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
         post("role", 404, role_id=role, user_id=str(uuid.uuid4()))
         post("role", 409, role_id=str(foreign_role))
         post("role", 503, role_id=role, reason="reject")
+        post("membership", 422, group_name=group_name + "x", op="add")
         post("membership", 409, group_name="unknown", op="add")
-        post("membership", 503, group_name="team", op="remove", reason="reject")
+        post("membership", 503, group_name=group_name, op="remove", reason="reject")
         with engine.begin() as db:
             assert db.scalar(text("SELECT role_id FROM users WHERE id=:person"), ids) is None
             assert db.scalar(text("SELECT count(*) FROM user_group_memberships")) == 1
             assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 0
         assert post("role", 200, role_id=role) == dict(tenant_id=tenant, user_id=user, role_id=role)
         for op in ("remove", "remove", "add", "add"):
-            assert post("membership", 200, group_name="team", op=op) == dict(
-                tenant_id=tenant, user_id=user, group="team", op=op)
+            assert post("membership", 200, group_name=group_name, op=op) == dict(
+                tenant_id=tenant, user_id=user, group=group_name, op=op)
         with engine.begin() as db:
             assert db.scalar(text("SELECT role_id FROM users WHERE id=:person"), ids) == ids["role"]
             assert db.scalar(text("SELECT count(*) FROM user_group_memberships")) == 1
             assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 2
+            audit = db.execute(text("SELECT target_id, detail FROM operator_audit WHERE action='role'")).one()
+            assert tuple(audit) == (user, {"role_id": role})
             assert db.scalar(text("SELECT count(*) FROM operator_audit WHERE actor='operator'")) == 5
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
-        post("membership", 403, group_name="team", op="remove")
+        post("membership", 403, group_name=group_name, op="remove")

@@ -26,7 +26,7 @@ class Edit(BaseModel):
 
 
 class Membership(Edit):
-    group_name: str = Field(min_length=1, max_length=64)
+    group_name: str = Field(min_length=1, max_length=255)
     op: Literal["add", "remove"]
 
 
