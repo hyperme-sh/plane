@@ -1,4 +1,4 @@
-"""Only a verified operator registration can consult staged User on Compose."""
+"""Only the declared TEST registration and synthetic renter can consult staged User."""
 import secrets
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -25,7 +25,7 @@ def staged(monkeypatch):
     monkeypatch.setenv("HOST_IDENTITY_OWNER_TOKEN", token)
     monkeypatch.delenv("HOST_IDENTITY_OWNER_URL", raising=False)
     monkeypatch.delenv("HOST_IDENTITY_OWNER_TOKEN_FILE", raising=False)
-    state = SimpleNamespace(token=token, seen=[], status=200, override={})
+    state = SimpleNamespace(token=token, seen=[], status=200, override={}, path="bans", tenant=TENANT)
 
     class Client:
         def __init__(self, **kwargs):
@@ -38,10 +38,10 @@ def staged(monkeypatch):
             return False
 
         async def post(self, url, *, headers, json):
-            assert url == "http://user:8000/api/v1/internal/host-authority/bans"
-            assert headers == {"Authorization": "Bearer " + token, "X-Tenant-ID": TENANT}
+            assert url == "http://user:8000/api/v1/internal/host-authority/" + state.path
+            assert headers == {"Authorization": "Bearer " + token, "X-Tenant-ID": state.tenant}
             state.seen.append(json)
-            result = dict(version=1, request_id=json["request_id"], tenant_id=TENANT,
+            result = dict(version=1, request_id=json["request_id"], tenant_id=state.tenant,
                           operation="bans", observed_at=datetime.now(UTC).isoformat(), banned=False)
             result.update(state.override)
             return httpx.Response(state.status, json=result, request=httpx.Request("POST", url))
@@ -160,3 +160,37 @@ async def test_probe_only_reports_fixed_marker(monkeypatch, capsys, fail):
     output = capsys.readouterr()
     assert output.out == ("" if fail else "host-registration-authority-confirmed\n")
     assert output.err == ("host-registration-authority-unavailable\n" if fail else "")
+
+
+@pytest.mark.parametrize("banned", [True, False])
+async def test_startup_person_uses_bound_user_decision(staged, banned):
+    from hypermesh_service import startup_lease
+
+    staged.tenant = str(startup_lease.TENANT)
+    staged.path = "startup-bans"
+    staged.override["banned"] = banned
+    assert await identity_authority.subject_banned(
+        None, startup_lease.TENANT, users=(startup_lease.OWNER,)
+    ) is banned
+    body, = staged.seen
+    assert body["tenant_id"] == staged.tenant
+    assert body["users"] == [str(startup_lease.OWNER)]
+    assert body["groups"] == body["devices"] == []
+
+
+@pytest.mark.parametrize("case", ["tenant", "subject", "extra", "issuer", "group", "device"])
+async def test_other_lookups_cannot_use_startup_bans(staged, monkeypatch, case):
+    from hypermesh_service import startup_lease
+
+    if case == "issuer":
+        monkeypatch.setenv("KEYCLOAK_ISSUER", "https://other.invalid")
+    users = [uuid4() if case == "subject" else startup_lease.OWNER]
+    if case == "extra":
+        users.append(uuid4())
+    with pytest.raises(HTTPException) as exc:
+        await identity_authority.subject_banned(
+            None, uuid4() if case == "tenant" else startup_lease.TENANT, users=users,
+            groups=[uuid4()] if case == "group" else [], devices=[uuid4()] if case == "device" else [],
+        )
+    assert exc.value.status_code == 503
+    assert staged.seen == []
