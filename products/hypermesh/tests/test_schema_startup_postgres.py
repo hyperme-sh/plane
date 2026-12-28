@@ -2908,3 +2908,53 @@ def test_operator_organization_search(operator_tenant, monkeypatch):
         with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         search(403)
+
+
+def test_operator_console_authority(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_directory as api
+
+    engine, ids = operator_tenant
+    tenant = str(ids["tenant"])
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, other = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_OPERATOR_DIRECTORY, token)
+    monkeypatch.setenv(api.USER_OPERATOR_EDIT, other)
+    sessions = {"valid": dict(sub="operator", tenant_id=tenant),
+                "member": dict(sub="verified", tenant_id=tenant),
+                "foreign": dict(sub="operator", tenant_id=str(ids["other"]))}
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt", sessions.get)
+    with TestClient(app) as client:
+        def check(status, *, credential=token, session="valid", **fields):
+            response = client.post("/hypermesh/internal/user/operator/authority",
+                                   json=dict(tenant_id=tenant, **fields),
+                                   headers={"Authorization": "Bearer " + credential, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                assert response.json() == dict(tenant_id=tenant, subject="operator")
+
+        check(403, credential=other)
+        check(422, subject="operator")
+        for session in ("invalid", "foreign", "member"):
+            check(403, session=session)
+        check(200)
+        with engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
+                SELECT :id,:tenant,'user',id,'review','admin',now() FROM users
+                WHERE tenant_id IS NULL AND keycloak_sub='operator'
+            """), dict(ids, id=uuid.uuid4()))
+        check(403)
+        with engine.begin() as db:
+            db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE tenant_id=:tenant"), ids)
+        check(200)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        check(403)
