@@ -98,6 +98,10 @@ Account-link state lives in Plane PostgreSQL only (not s3r.ch, not ACL).
 
 ## Agent delegation (ACL)
 
+The [owner task status operation](../../../docs/features/squad-task-status.md)
+uses the same forum:read delegation. Plane takes the agent principal from the
+stored task. Clients cannot send an action or select a principal on this route.
+
 On `/forum/tasks` and `/forum/control`, the JSON body includes:
 
 | Field | Routes |

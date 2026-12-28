@@ -224,6 +224,11 @@ class ForumIntentTests(unittest.TestCase):
 
 class ForumRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_signed_publications_are_admitted_and_retried_per_artifact_kind(self):
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).parent / 'fixtures' / 'squad-task-status.json'
+        self.contract = json.loads(path.read_text())
         fixture = ForumIntentTests()
         fixture.setUp()
         f = fixture.f
@@ -595,10 +600,15 @@ class OwnerTaskStatusTests(unittest.IsolatedAsyncioTestCase):
         from copy import deepcopy
         from unittest.mock import Mock
 
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).parent / 'fixtures' / 'squad-task-status.json'
+        self.contract = json.loads(path.read_text())
         fixture = ForumIntentTests()
         fixture.setUp()
         self.auth = fixture.f.auth
-        self.body = dict(version=1, delegation_id='d' * 64, **fixture.scope)
+        self.body = {**self.contract['request'], **fixture.scope}
         self.state, _ = forum.admit(fixture.state, **fixture.intent, delegation_id='d' * 64, now=102)
         self.original = deepcopy(self.state)
         self.task = fixture.task
@@ -624,13 +634,22 @@ class OwnerTaskStatusTests(unittest.IsolatedAsyncioTestCase):
         self.client = await self.enterAsyncContext(AsyncClient(
             transport=ASGITransport(app=self.app), base_url='http://test'))
 
+    async def test_sdk_fixture_matches_the_dedicated_operation(self):
+        spec = self.app.openapi()
+        operation = spec['paths']['/{bot_id}/forum/task-status']['post']
+        self.assertEqual(operation['operationId'], self.contract['operationId'])
+        schema = spec['components']['schemas']['Scope']
+        self.assertFalse(schema['additionalProperties'])
+        self.assertNotIn('action', schema['properties'])
+        routes.Scope.model_validate(self.contract['request'])
+        routes.TaskStatus.model_validate(self.contract['success'])
+
     async def test_read_rechecks_authority_and_does_not_persist_a_transition(self):
         for _ in range(2):
             response = await self.client.post(self.url, json=self.body)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers['cache-control'], 'no-store')
-            self.assertEqual(response.json(), dict(version=1, task_id=self.task,
-                                                   status='queued', desired='running'))
+            self.assertEqual(response.json(), {**self.contract['success'], 'task_id': self.task})
         self.assertEqual(self.state, self.original)
         self.assertEqual(self.admit.await_count, 2)
         self.assertEqual(self.execution.await_count, 2)
@@ -656,13 +675,17 @@ class OwnerTaskStatusTests(unittest.IsolatedAsyncioTestCase):
     async def assert_denied(self, **changes):
         response = await self.client.post(self.url, json={**self.body, **changes})
         self.assertEqual(response.status_code, 403, response.text)
-        self.assertEqual(response.json(), {'detail': {'code': 'squad_task_unavailable'}})
+        self.assertEqual(response.json(), self.contract['denied'])
         self.assertEqual(self.state, self.original)
 
     async def test_unknown_and_mismatched_scope_are_indistinguishable(self):
         for field in ('source_task_id', 'assignment_id', 'session_id', 'forum_id'):
             await self.assert_denied(**{field: uid()})
         await self.assert_denied(delegation_id='e' * 64)
+        self.state['tenant_id'] = uid()
+        self.original['tenant_id'] = self.state['tenant_id']
+        await self.assert_denied()
+        self.state['tenant_id'] = self.original['tenant_id'] = self.auth['tenant_id']
         self.owner.return_value = {**self.auth, 'owner_id': uid()}
         await self.assert_denied()
         self.owner.return_value = self.auth

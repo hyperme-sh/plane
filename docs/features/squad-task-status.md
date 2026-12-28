@@ -30,5 +30,9 @@ A missing owner session returns 401. Unknown tasks and refused scope return
 including an action or supplied principal, return 422. Propagate dependency
 outages separately from denials.
 
+The [SDK and Spanopticon examples](../../products/hypermesh/tests/fixtures/squad-task-status.json)
+use synthetic IDs. Substitute the task UUID returned at admission for the example
+correlation ID. The original signed delegation must still have `forum:read`.
+
 The committed unit fixtures in `products/hypermesh/tests/test_bot_forum.py`
 exercise repeated reads, invalid scope, revocation, expiry and control rejection.
