@@ -33,6 +33,17 @@ release source, reserves capacity, allocates a lease, or pulls tickets.
 Only the scheduled Gateway checks can verify actual catalog visibility
 and foreign isolation.
 
+## Managed lab diagnostics
+
+With the TEST lab fixture enabled, a separate `TEST lab` line for each
+hardware class distinguishes undeclared slots, missing or conflicting rows,
+pending enrollment grants and registered Hosts. Pending records have a shared
+serial before a Host name exists. Only fixed class and status labels leave
+Plane. A recorded heartbeat and lab flag do not prove freshness or job polling.
+For each startup model, `registered` means the catalog has a benchmark
+revision pointer. A reviewed input alone leaves the result at `no_revision`.
+These observations never filter fleet candidates or issue enrollment grants.
+
 ## Diagnosing missing rows
 
 The five fleet diagnostics cover the marketplace, startup renter, aggregate

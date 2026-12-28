@@ -142,6 +142,41 @@ def fleet_state(devices):
     return "enrolled" if any(d.enrolled for d in active) else "unenrolled"
 
 
+def lab_state(devices, alias, hardware):
+    from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
+
+    serial = SHARED_SERIAL_PREFIX + alias
+    rows = [d for d in devices if d.serial == serial or (d.host_name or "").lower() == alias]
+    active = [d for d in rows if d.archived_at is None]
+    if not active:
+        return "archived" if rows else "missing"
+    if len(active) != 1:
+        return "ambiguous"
+    device = active[0]
+    if (device.serial != serial or device.host_org_id != PRIMARY or device.class_id != hardware
+            or device.role != PlaneRole.HOST or device.host_name not in (None, alias)):
+        return "conflict"
+    if not device.enrolled:
+        return "grant_pending" if device.enroll_token_prefix else "grant_needed"
+    if device.host_name != alias:
+        return "conflict"
+    if not device.last_heartbeat_at:
+        return "heartbeat_missing"
+    return "lab" if device.lab else "not_lab"
+
+
+def lab_report(store, devices, declared):
+    from hypermesh_service.managed_lab_fixture import CLASSES
+
+    for alias, hardware in CLASSES.items():
+        state = lab_state(devices, alias, hardware) if alias in declared else "undeclared"
+        yield f"TEST lab {hardware} {state}"
+    for catalog in CATALOGS:
+        entry = store.catalog_for(TENANT).get(catalog)
+        state = "registered" if entry and entry.benchmark_revision else "no_revision"
+        yield f"TEST lab {catalog} {state}"
+
+
 def registration(named, matches):
     if not matches:
         return ("archived" if named else "absent"), "unknown"
@@ -172,6 +207,9 @@ def report(store, bindings, *, fleet=False):
         states["catalog/" + catalog] = catalog_state(store.catalog_for(TENANT).get(catalog), hardware)
     lines = []
     if fleet:
+        if os.environ.get("PLANE_TEST_MANAGED_LABS") and states["marketplace"] == "active":
+            from hypermesh_service.managed_lab_fixture import aliases
+            lines.extend(lab_report(store, devices, aliases()))
         hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]
         for catalog in CATALOGS:
             result = "unavailable"
