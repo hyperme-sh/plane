@@ -3,8 +3,8 @@
 For [HM-041](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md),
 User sends POST requests to `/api/v1/hypermesh/internal/user/operator/`
 with the dedicated `PLANE_USER_OPERATOR_EDIT_TOKEN`. The caller supplies
-a verified operator subject as `actor`, the reason, target user ID and
-tenant ID matching the tenant header. Plane rechecks live network administrator
+the tenant JWT in `X-Operator-Session`, the reason, target user ID and
+tenant ID matching the tenant header. Plane verifies the session, derives the actor and rechecks live network administrator
 authority and bans inside the serializable transaction.
 
 * `membership` accepts a group name and `op` (add or remove). Each request

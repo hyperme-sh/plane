@@ -2375,19 +2375,25 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
     monkeypatch.setenv(USER_MEMBERSHIP_WRITE, ordinary)
     tenant = str(ids["tenant"])
     user = str(ids["person"])
+    sessions = {"valid": {"sub": "operator", "tenant_id": tenant},
+                "foreign": {"sub": "operator", "tenant_id": str(ids["other"])},
+                "ordinary": {"sub": "verified", "tenant_id": tenant}}
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt", sessions.get)
     with TestClient(app) as client:
-        def post(path, status, *, header=tenant, credential=token, **changes):
-            fields = dict(tenant_id=tenant, user_id=user, actor="operator", reason="support request")
+        def post(path, status, *, header=tenant, credential=token, session="valid", **changes):
+            fields = dict(tenant_id=tenant, user_id=user, reason="support request")
             fields.update(changes)
             response = client.post("/hypermesh/internal/user/operator/" + path, json=fields, headers={
-                "Authorization": "Bearer " + credential, "X-Tenant-ID": header})
+                "Authorization": "Bearer " + credential, "X-Tenant-ID": header, "X-Operator-Session": session})
             assert response.status_code == status, response.text
             return response.json()
 
         role = str(ids["role"])
         post("role", 403, role_id=role, credential=ordinary)
         post("role", 403, role_id=role, header=str(ids["other"]))
-        post("role", 403, role_id=role, actor="verified")
+        post("role", 422, role_id=role, actor="verified")
+        for session in ("", "invalid", "ordinary", "foreign"):
+            post("role", 403, role_id=role, session=session)
         post("role", 404, role_id=role, user_id=str(uuid.uuid4()))
         post("role", 409, role_id=str(foreign_role))
         post("role", 503, role_id=role, reason="reject")

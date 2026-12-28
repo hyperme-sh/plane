@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import USER_OPERATOR_EDIT
+from hypermesh_service.operator_ban_api import operator_session_actor
 from hypermesh_service.operator_bans import authorize_operator
 from hypermesh_service.private_data import database, result
 from hypermesh_service.user_memberships import Change, publish
@@ -21,7 +22,6 @@ class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tenant_id: UUID
     user_id: UUID
-    actor: str = Field(min_length=1, max_length=512)
     reason: str = Field(min_length=1, max_length=2000)
 
 
@@ -37,15 +37,14 @@ class Role(Edit):
 @contextmanager
 def edit(request, body, action, detail):
     engine = database(request, USER_OPERATOR_EDIT)
-    if not body.tenant_id.int or request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]:
-        raise HTTPException(403, "Operator tenant mismatch")
+    actor = operator_session_actor(request, body.tenant_id)
     if not body.reason.strip():
         raise HTTPException(422, "Reason required")
     try:
         with engine.begin() as db:
             db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
-            authorize_operator(db, body.tenant_id, body.actor)
-            params = body.model_dump()
+            authorize_operator(db, body.tenant_id, actor)
+            params = dict(body.model_dump(), actor=actor)
             if not db.scalar(text("""
                 SELECT id FROM users WHERE tenant_id=:tenant_id AND id=:user_id
                 AND deleted_at IS NULL FOR UPDATE
