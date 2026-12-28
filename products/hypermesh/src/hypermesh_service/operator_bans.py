@@ -17,7 +17,7 @@ def _scope(db, tenant="", network=""):
     """), {"tenant": str(tenant), "network": network})
 
 
-def _authorize(db, tenant, actor):
+def authorize_operator(db, tenant, actor):
     if not actor.strip() or actor == _SETUP_SUBJECT:
         raise PermissionError
     _scope(db, tenant)
@@ -54,7 +54,7 @@ def _change(engine, tenant, actor, reason, action, statement, values):
     params = dict(values, tenant=tenant, actor=actor, reason=reason.strip())
     with engine.begin() as db:
         db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
-        _authorize(db, tenant, actor)
+        authorize_operator(db, tenant, actor)
         row = db.execute(statement, params).mappings().one_or_none()
         if row is None:
             raise LookupError("Active ban not found")

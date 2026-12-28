@@ -2338,3 +2338,82 @@ def test_organization_links(directory_membership, monkeypatch):
         with engine.begin() as db:
             db.execute(text("UPDATE tenants SET is_active=false WHERE id=:tenant"), ids)
         post("create", create, 403, legal_name="Inactive")
+
+
+def test_operator_directory_edits(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_directory as api
+    from hypermesh_service.data_credentials import USER_MEMBERSHIP_WRITE
+
+    engine, ids = directory_membership
+    group_name = "g" * 255
+    with engine.begin() as db:
+        db.execute(text("UPDATE groups SET name=:name WHERE id=:group_id"), dict(ids, name=group_name))
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0064.sql").read_text())
+        db.exec_driver_sql("CREATE TABLE service_tenants(tenant_id uuid PRIMARY KEY)")
+        db.exec_driver_sql("CREATE TABLE service_outbox(id uuid PRIMARY KEY, tenant_id uuid, envelope jsonb)")
+        db.exec_driver_sql("ALTER TABLE operator_audit ADD CHECK (reason <> 'reject')")
+        operator = uuid.uuid4()
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+            VALUES (:id,NULL,'operator','A','B','operator@example.org','unknown',true)
+        """), {"id": operator})
+        db.exec_driver_sql("INSERT INTO authority_networks VALUES ('one',true)")
+        db.execute(text("INSERT INTO authority_tenants VALUES (:tenant,'one')"), ids)
+        db.execute(text("INSERT INTO authority_network_admins VALUES ('one',:id,true)"), {"id": operator})
+        foreign_role = uuid.uuid4()
+        db.execute(text("INSERT INTO roles(id,tenant_id,name) VALUES (:id,:other,'other')"),
+                   dict(ids, id=foreign_role))
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, ordinary = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_OPERATOR_EDIT, token)
+    monkeypatch.setenv(USER_MEMBERSHIP_WRITE, ordinary)
+    tenant = str(ids["tenant"])
+    user = str(ids["person"])
+    sessions = {"valid": {"sub": "operator", "tenant_id": tenant},
+                "foreign": {"sub": "operator", "tenant_id": str(ids["other"])},
+                "ordinary": {"sub": "verified", "tenant_id": tenant}}
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt", sessions.get)
+    with TestClient(app) as client:
+        def post(path, status, *, header=tenant, credential=token, session="valid", **changes):
+            fields = dict(tenant_id=tenant, user_id=user, reason="support request")
+            fields.update(changes)
+            response = client.post("/hypermesh/internal/user/operator/" + path, json=fields, headers={
+                "Authorization": "Bearer " + credential, "X-Tenant-ID": header, "X-Operator-Session": session})
+            assert response.status_code == status, response.text
+            return response.json()
+
+        role = str(ids["role"])
+        post("role", 403, role_id=role, credential=ordinary)
+        post("role", 403, role_id=role, header=str(ids["other"]))
+        post("role", 422, role_id=role, actor="verified")
+        for session in ("", "invalid", "ordinary", "foreign"):
+            post("role", 403, role_id=role, session=session)
+        post("role", 404, role_id=role, user_id=str(uuid.uuid4()))
+        post("role", 409, role_id=str(foreign_role))
+        post("role", 503, role_id=role, reason="reject")
+        post("membership", 422, group_name=group_name + "x", op="add")
+        post("membership", 409, group_name="unknown", op="add")
+        post("membership", 503, group_name=group_name, op="remove", reason="reject")
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT role_id FROM users WHERE id=:person"), ids) is None
+            assert db.scalar(text("SELECT count(*) FROM user_group_memberships")) == 1
+            assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 0
+        assert post("role", 200, role_id=role) == dict(tenant_id=tenant, user_id=user, role_id=role)
+        for op in ("remove", "remove", "add", "add"):
+            assert post("membership", 200, group_name=group_name, op=op) == dict(
+                tenant_id=tenant, user_id=user, group=group_name, op=op)
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT role_id FROM users WHERE id=:person"), ids) == ids["role"]
+            assert db.scalar(text("SELECT count(*) FROM user_group_memberships")) == 1
+            assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 2
+            audit = db.execute(text("SELECT target_id, detail FROM operator_audit WHERE action='role'")).one()
+            assert tuple(audit) == (user, {"role_id": role})
+            assert db.scalar(text("SELECT count(*) FROM operator_audit WHERE actor='operator'")) == 5
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        post("membership", 403, group_name=group_name, op="remove")

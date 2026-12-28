@@ -34,7 +34,7 @@ class Create(Change):
     subject_label: str | None = Field(default=None, max_length=512)
 
 
-def _actor(request, tenant):
+def operator_session_actor(request, tenant):
     sessions = request.headers.getlist("x-operator-session")
     if len(sessions) != 1 or not sessions[0] or "," in sessions[0]:
         raise HTTPException(403, "Operator session required")
@@ -53,7 +53,7 @@ def _actor(request, tenant):
 
 def _write(request, body, operation, *args):
     engine = database(request, BAN_WRITE)
-    actor = _actor(request, body.tenant_id)
+    actor = operator_session_actor(request, body.tenant_id)
     try:
         row = operation(engine, body.tenant_id, actor, body.reason, *args)
     except PermissionError:
