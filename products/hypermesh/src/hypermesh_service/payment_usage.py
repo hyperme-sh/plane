@@ -23,22 +23,18 @@ class Usage(BaseModel):
 
 
 def replay(db, params, metadata):
-    # A tenant identifier spans different commitments. Serialize it before
-    # reading so a concurrent request observes the first writer's commit.
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-               {"key": f"payment-usage:{params['tenant']}:{params['identifier']}"})
-    rows = db.execute(text("""
-        SELECT id, metadata, scope, payment_type, status FROM billing_records
+    # READ COMMITTED gives this second statement a fresh snapshot after
+    # ON CONFLICT has waited for the winning transaction.
+    row = db.execute(text("""
+        SELECT id FROM billing_records
         WHERE tenant_id=:tenant AND metadata->>'usage_identifier'=:identifier
-        LIMIT 2 FOR UPDATE
-    """), params).mappings().all()
-    if not rows:
-        return None
-    row = rows[0]
-    if (len(rows) != 1 or row["scope"] != "usage" or row["status"] != "recorded"
-            or row["payment_type"] != "usage_meter" or row["metadata"] != metadata):
+          AND scope='usage' AND status='recorded' AND payment_type='usage_meter'
+          AND metadata=CAST(:metadata AS jsonb)
+        FOR UPDATE
+    """), dict(params, metadata=metadata)).scalar_one_or_none()
+    if row is None:
         raise HTTPException(409, "Usage identifier already in use")
-    return row["id"]
+    return row
 
 
 def record(db, tenant, body):
@@ -64,17 +60,17 @@ def record(db, tenant, body):
         metadata["listing_id"] = str(body.listing_id)
     if body.identifier is not None:
         metadata["usage_identifier"] = body.identifier
-        existing = replay(db, params, metadata)
-        if existing is not None:
-            return existing
-    identifier = uuid4()
-    db.execute(text("""
+    encoded = json.dumps(metadata)
+    inserted = db.execute(text("""
         INSERT INTO billing_records (id, tenant_id, scope, actor, user_id, payment_type,
             currency, status, price_id, customer_reference, subscription_reference, metadata)
         VALUES (:id, :tenant, 'usage', 'user', :user_id, 'usage_meter', :currency, 'recorded',
                 :price_id, :customer_reference, :subscription_reference, CAST(:metadata AS jsonb))
-    """), dict(parent, tenant=tenant, id=identifier, metadata=json.dumps(metadata)))
-    return identifier
+        ON CONFLICT (tenant_id, (metadata->>'usage_identifier'))
+            WHERE metadata->>'usage_identifier' IS NOT NULL DO NOTHING
+        RETURNING id
+    """), dict(parent, tenant=tenant, id=uuid4(), metadata=encoded)).scalar_one_or_none()
+    return inserted if inserted is not None else replay(db, params, encoded)
 
 
 @router.post("/hypermesh/internal/payments/{tenant}/usage")
