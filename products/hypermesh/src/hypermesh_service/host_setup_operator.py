@@ -1,4 +1,4 @@
-"""Interactive, fixed-scope TEST Host assignment. No startup or HTTP hooks."""
+"""Fixed TEST Host assignment for marketplace reconciliation and interactive repair."""
 import os
 import sys
 from uuid import UUID, uuid4
@@ -29,7 +29,25 @@ def _host_group(db, args):
     return None
 
 
-def _assign(db):
+def reconcile_owner(engine):
+    """Materialize only the TEST leaser. Never create devices or issuer credentials."""
+    with engine.connect().execution_options(isolation_level="SERIALIZABLE") as db, db.begin():
+        args = dict(tenant=TENANT, scope=str(TENANT), subject=HOST_SUBJECT,
+                    person=UUID(HOST_SUBJECT), email=EMAIL)
+        db.execute(text("SELECT set_config('app.current_tenant_id', :scope, true)"), args)
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,email,first_name,last_name,gender,is_active)
+            SELECT :person,:tenant,CAST(:subject AS text),CAST(:email AS text),'TEST','Owner','unknown',true
+            WHERE NOT EXISTS (
+                SELECT 1 FROM users WHERE tenant_id=:tenant
+                AND (keycloak_sub=:subject OR lower(email)=:email)
+            )
+            ON CONFLICT DO NOTHING
+        """), args)
+        _assign(db, automatic=True)
+
+
+def _assign(db, *, automatic=False):
     args = dict(tenant=TENANT, scope=str(TENANT), org=PRIMARY, subject=HOST_SUBJECT,
                 subject_id=UUID(HOST_SUBJECT), email=EMAIL)
     db.execute(text("SELECT set_config('app.current_tenant_id', :scope, true)"), args)
@@ -74,6 +92,14 @@ def _assign(db):
     """), args).one_or_none()
     if member and tuple(member) != ("member", True):
         raise ValueError("Conflicting organization membership")
+
+    # An established binding with lost membership needs deliberate operator repair.
+    if automatic and binding:
+        if not member or not group or not db.scalar(text("""
+            SELECT 1 FROM user_group_memberships WHERE tenant_id=:tenant AND group_id=:grp AND user_id=:person
+        """), args):
+            raise ValueError("Incomplete existing TEST Host membership")
+        return
 
     if group is None:
         args.update(role=uuid4())

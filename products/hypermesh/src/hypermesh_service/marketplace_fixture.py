@@ -16,6 +16,18 @@ def ensure(engine):
     fixture = os.environ.get("PLANE_TEST_MARKETPLACE_FIXTURE")
     if fixture is None:
         return
+    owner = os.environ.get("PLANE_TEST_HOST_OWNER")
+    if owner is not None:
+        from hypermesh_service.startup_capacity import HOST_SUBJECT
+        if owner != HOST_SUBJECT:
+            raise ValueError("Unexpected TEST host owner")
+    _prepare_marketplace(engine, fixture)
+    if owner is not None:
+        from hypermesh_service.host_setup_operator import reconcile_owner
+        reconcile_owner(engine)
+
+
+def _prepare_marketplace(engine, fixture):
     if fixture != TENANT + "," + PRIMARY or str(MARKETPLACE_TENANT_ID) != TENANT:
         raise ValueError("Unexpected TEST marketplace fixture")
     # The tier overlay arrives with the optional startup consumers. Require
