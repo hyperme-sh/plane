@@ -629,6 +629,7 @@ async def automatic_status(request: Request, class_id: str):
 
 
 class AssignmentLookup(Strict):
+    machine_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     tenant_id: UUID
     device_id: UUID
     job_id: UUID

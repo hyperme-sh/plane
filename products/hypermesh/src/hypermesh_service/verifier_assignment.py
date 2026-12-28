@@ -83,6 +83,24 @@ def evidence(body, job):
     )
 
 
+async def authenticate_machine(session, body, device):
+    from hypermesh_service.models import HypermeshHostRegistration as Registration
+    from hypermesh_service.machine_identity import legacy_snapshot, access_allowed
+    from hypermesh_service.host_onboarding import authenticated_snapshot, OnboardingCheck
+
+    registration = await session.scalar(select(Registration.id).where(
+        Registration.tenant_id == body.tenant_id, Registration.device_id == device.id,
+    ))
+    if registration is None:
+        await legacy_snapshot(session, body.tenant_id, device, None)
+        if not await access_allowed(body.tenant_id, device.id, device.id, body.machine_digest):
+            raise HTTPException(401, "Machine token expired or revoked")
+    else:
+        proof = OnboardingCheck(protocol_version=1, request_id=registration,
+                                device_id=device.id, nonce="0" * 64)
+        await authenticated_snapshot(session, body.tenant_id, "msi:" + body.machine_digest, proof)
+
+
 async def lookup(request, body):
     authorize(request, body)
     async with transaction(body.tenant_id) as session:
@@ -91,5 +109,7 @@ async def lookup(request, body):
             job, device = row[:2]
             checked_image(job.runtime, job.image_ref, job.lab_binding["approval"])
             if not await model_blocked(session, body.tenant_id, body.network, device, job.catalog_id):
-                return evidence(body, job)
+                if body.machine_digest:
+                    await authenticate_machine(session, body, device)
+                return evidence(body, job) | {"machine_verified": bool(body.machine_digest)}
     raise HTTPException(404, "No active fleet assignment")

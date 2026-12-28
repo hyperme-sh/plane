@@ -1,5 +1,9 @@
 """Class-specific fleet benchmark contracts. Model revisions live in FleetPlan.terms."""
 import json
+import re
+import os
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, utils
 from typing import Literal
 
 from cryptography.exceptions import InvalidSignature
@@ -64,8 +68,28 @@ class Artifact(Strict):
         return self
 
 
+def verifier_key(algorithm, encoded):
+    if not isinstance(encoded, str) or not re.fullmatch("[a-f0-9]+", encoded):
+        raise ValueError("Invalid verifier encoding")
+    if algorithm == "Ed25519" and len(encoded) == 64:
+        return Ed25519PublicKey.from_public_bytes(bytes.fromhex(encoded))
+    if algorithm == "ES384" and len(encoded) == 194 and encoded.startswith("04"):
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), bytes.fromhex(encoded))
+    raise ValueError("Invalid verifier key for algorithm")
+
+
 class Approval(Strict):
-    verifier_public_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+    algorithm: Literal["Ed25519", "ES384"] = "Ed25519"
+    verifier_public_key: str = Field(max_length=194)
+
+    @model_validator(mode="after")
+    def validate_verifier(self):
+        verifier_key(self.algorithm, self.verifier_public_key)
+        pin = os.getenv(f"PLANE_FLEET_{self.algorithm.upper()}_PUBLIC_KEY")
+        if pin is not None and pin != self.verifier_public_key:
+            raise ValueError("Verifier does not match this environment")
+        return self
+
     runner_version: str = Field(min_length=1, max_length=64)
     runtime_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     min_sample_ms: int = Field(gt=0)
@@ -84,7 +108,8 @@ class Measurement(Strict):
     samples: int = Field(gt=0)
     passed: bool
     stub: bool
-    signature: str | None = Field(default=None, pattern=r"^[a-f0-9]{128}$")
+    algorithm: Literal["Ed25519", "ES384"] | None = None
+    signature: str | None = Field(default=None, pattern=r"^(?:[a-f0-9]{128}|[a-f0-9]{192})$")
     artifact: Artifact | None = None
     collector_commit: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
 
@@ -108,6 +133,8 @@ def signed_measurement(job, evidence):
     """Canonical payload for the independent benchmark verifier."""
     data = dict(evidence["measurement"])
     data.pop("signature", None)
+    if data.get("algorithm") is None:
+        data.pop("algorithm", None)  # Preserve the original v1 bytes.
     document = {
         "purpose": "plane-fleet-benchmark-v1",
         "tenant_id": str(job.tenant_id), "device_id": str(job.device_id), "job_id": str(job.id),
@@ -122,14 +149,27 @@ def signed_measurement(job, evidence):
 
 
 def verified(job, evidence, policy):
-    encoded = policy.get("verifier_public_key")
-    signature = evidence["measurement"].get("signature")
-    if not encoded or not signature:
+    if not isinstance(policy, dict) or not isinstance(evidence, dict):
+        return False
+    algorithm = policy.get("algorithm", "Ed25519")
+    sample = evidence.get("measurement")
+    if not isinstance(sample, dict) or sample.get("algorithm") not in (None, algorithm):
+        return False
+    signature = sample.get("signature")
+    if not isinstance(signature, str) or not re.fullmatch("[a-f0-9]{128}|[a-f0-9]{192}", signature):
         return False
     try:
-        key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(encoded))
-        key.verify(bytes.fromhex(signature), signed_measurement(job, evidence))
-    except (InvalidSignature, ValueError):
+        key = verifier_key(algorithm, policy.get("verifier_public_key"))
+        raw = bytes.fromhex(signature)
+        payload = signed_measurement(job, evidence)
+        if algorithm == "ES384":
+            if len(raw) != 96:
+                return False
+            der = utils.encode_dss_signature(int.from_bytes(raw[:48], "big"), int.from_bytes(raw[48:], "big"))
+            key.verify(der, payload, ec.ECDSA(hashes.SHA384()))
+        else:
+            key.verify(raw, payload)
+    except (InvalidSignature, ValueError, TypeError, KeyError):
         return False
     return True
 
