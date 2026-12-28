@@ -177,8 +177,9 @@ def test_pending_lab_without_host_name(rows, grant, expected):
     rows["catalog"][CATALOG]["benchmark_revision"] = uuid4()
     store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
     devices = list(store.devices_for(TENANT).values())
-    lines = list(capacity.lab_report(store, devices, ["agx64-1", "halo395-1"]))
-    assert len(lines) == 7
+    lines = list(capacity.lab_report(store, devices, ["agx64-1", "halo395-1"], now=datetime.now(UTC)))
+    assert len(lines) == 12
+    assert "TEST heartbeat agx-large unavailable" in lines
     assert f"TEST lab agx-large {expected}" in lines
     assert "TEST lab amd-ryzen-ai-max-395 missing" in lines
     assert "TEST lab nx-volume undeclared" in lines
@@ -285,3 +286,19 @@ def test_shape_inventory_uses_declared_marketplace_slots_only(rows, monkeypatch,
         "agx-large": "absent"
     }
     session.scalar.assert_not_called()
+
+@pytest.mark.parametrize("age,expected", [(None, "missing"), (0, "current"), (180, "current"),
+                                          (181, "stale"), (-1, "future")])
+def test_lab_heartbeat_freshness(rows, age, expected):
+    now = datetime.now(UTC)
+    host = rows["devices"]["host"]
+    host.update(serial="managed-fleet:shared:agx64-1", host_org_id=capacity.PRIMARY,
+                last_heartbeat_at=None if age is None else now - timedelta(seconds=age))
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    devices = list(store.devices_for(TENANT).values())
+    lines = list(capacity.lab_report(store, devices, ["agx64-1"], now=now))
+    assert f"TEST heartbeat agx-large {expected}" in lines
+    assert "TEST heartbeat nx-volume unavailable" in lines
+    duplicate = list(capacity.lab_report(store, devices * 2, ["agx64-1"], now=now))
+    assert "TEST heartbeat agx-large unavailable" in duplicate
+    assert str(host["id"]) not in " ".join(lines)

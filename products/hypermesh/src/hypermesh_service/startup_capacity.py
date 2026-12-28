@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from hypermesh_service.catalog_pack import CATALOG_LLAMA_8B, CATALOG_LLAMA_8B_NX
 from hypermesh_service.certified_pairs import certified_catalog_ids_by_device
 from hypermesh_service.domain.models import HardwareClassId, PlaneRole, SellState
-from hypermesh_service.fleet_health import attach_host_health
+from hypermesh_service.fleet_health import attach_host_health, device_is_heartbeat_stale
 from hypermesh_service.leases import list_renter_host_devices
 from hypermesh_service.marketplace_fixture import CONTROL, CONTROL_ORG
 from hypermesh_service.persist import MemoryPersistSession, SqlPersistSession
@@ -239,12 +239,26 @@ def shape_inventory(session, rows):
     return results
 
 
-def lab_report(store, devices, declared):
+def heartbeat_status(store, devices, alias, state, now):
+    if state == "heartbeat_missing":
+        return "missing"
+    if state not in {"lab", "not_lab"}:
+        return "unavailable"
+    # lab_state has already checked the unique active tenant slot and alias.
+    device = next(d for d in devices if d.archived_at is None and d.host_name == alias)
+    seen = device.last_heartbeat_at
+    if (seen if seen.tzinfo else seen.replace(tzinfo=UTC)) > now:
+        return "future"
+    return "stale" if device_is_heartbeat_stale(store, device, now=now) else "current"
+
+
+def lab_report(store, devices, declared, *, now):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
     for alias, hardware in CLASSES.items():
         state = lab_state(devices, alias, hardware) if alias in declared else "undeclared"
         yield f"TEST lab {hardware} {state}"
+        yield f"TEST heartbeat {hardware} {heartbeat_status(store, devices, alias, state, now)}"
     for catalog in CATALOGS:
         entry = store.catalog_for(TENANT).get(catalog)
         state = "registered" if entry and entry.benchmark_revision else "no_revision"
@@ -315,7 +329,7 @@ def report(store, bindings, *, fleet=False):
     if fleet:
         if os.environ.get("PLANE_TEST_MANAGED_LABS") and states["marketplace"] == "active":
             from hypermesh_service.managed_lab_fixture import aliases
-            lines.extend(lab_report(store, devices, aliases()))
+            lines.extend(lab_report(store, devices, aliases(), now=now))
             lines.extend(f"TEST shape {hardware} {status}" for hardware, status in shapes.items())
         hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]
         for catalog in CATALOGS:
