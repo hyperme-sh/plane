@@ -72,6 +72,7 @@ def current(job, device, plan, revision, lease_id, now):
 
 
 def evidence(body, job):
+    from hypermesh_service.native_certification import runtime_policy
     b = job.lab_binding
     return dict(
         purpose="plane-fleet-benchmark-v1", environment=body.environment, network=b["network"],
@@ -80,6 +81,7 @@ def evidence(body, job):
         suite_id=job.suite_id, runtime=job.runtime, image_ref=job.image_ref,
         revision_id=b["model_revision"], file_hash=job.file_hash, artifact=b.get("artifact"),
         backend=b["backend"], approval=b["approval"],
+        collector_commit=runtime_policy().collector_commit if job.runtime == "metal" else None,
     )
 
 
