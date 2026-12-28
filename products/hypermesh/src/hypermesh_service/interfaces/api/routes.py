@@ -263,6 +263,7 @@ from hypermesh_service.updates.source import (
     UpdateSourceUnavailable,
 )
 from hypermesh_service.tunnels import registered_peer_public_key, revoke_expired_tunnels
+from hypermesh_service import lab_controller
 from hypermesh_service.enrollment_guard import note_enrollment
 from prometheus_client import Counter
 
@@ -975,6 +976,20 @@ async def bind_device_site(
     if updated is None:
         raise HTTPException(status_code=404, detail="Device not found")
     return updated
+
+
+@router.post("/agent/test-lab-controller")
+async def controller_request(request: Request, body: lab_controller.LabRequest):
+    import time
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+
+    tenant = require_enroll_tenant(request)
+    lab_controller.authorize(body, tenant, time.time())
+    await lab_controller.check_authority(tenant, body.device_id)
+    result = await run_in_threadpool(lab_controller.handle, _store(request)._persist, body)
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/devices/{device_id}/enroll-token", response_model=EnrollTokenResponse)
@@ -1799,7 +1814,7 @@ ENROLLMENT_PERSIST_FAILURES = Counter(
     "Host enrollments refused because the database write did not commit.",
 )
 
-@router.post("/agent/enroll/{device_id}", status_code=204)
+@router.post("/agent/enroll/{device_id}", status_code=204, responses={200: {"description": "Synthetic TEST enrollment"}})
 async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: ScopedEnrollment):
     from starlette.concurrency import run_in_threadpool
 
@@ -1808,9 +1823,16 @@ async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: Scop
     session_factory = getattr(store._persist, "session_factory", None)
     if session_factory is None:
         raise HTTPException(503, "Managed fleet enrollment requires persistent storage")
-    await _refuse_banned_device(tenant_id, device_id)
+    if body.synthetic_terms_version is not None:
+        await lab_controller.check_authority(tenant_id, device_id)
+    else:
+        await _refuse_banned_device(tenant_id, device_id)
     if await run_in_threadpool(enroll_scoped, session_factory, tenant_id, device_id, body):
         note_enrollment(store, tenant_id)
+    if body.synthetic_terms_version:
+        from starlette.responses import JSONResponse
+        return JSONResponse({"synthetic_terms_version": body.synthetic_terms_version},
+                            headers={"Cache-Control": "no-store"})
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 

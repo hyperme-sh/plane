@@ -101,6 +101,10 @@ def _test_ban_transport(tenant, organization, operation, payload):
         if tenant != STARTUP_TENANT or payload != dict(users=[str(OWNER)], groups=[], devices=[]):
             raise ValueError("Unexpected TEST renter")
         path = "startup-bans"
+    elif (str(tenant) == TENANT and str(organization) == PRIMARY
+          and payload["users"] == ["b5c6ec59-ffbd-5516-b65d-90fa3c14a7e1"]
+          and not payload["groups"] and len(payload["devices"]) == 1):
+        path = "lab-bans"
     elif (
         str(tenant) != TENANT
         or str(organization) != PRIMARY
