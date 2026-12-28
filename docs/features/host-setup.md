@@ -314,3 +314,10 @@ reservations intact. Both runtime logins can reserve, check ownership, list
 pending work and release leases through functions. Only TEST can invoke
 the corresponding certification functions. Neither runtime writes the
 participant or reservation tables directly.
+
+Once enrolled, an exact shared TEST slot uses the same fixed marketplace
+owner for the machine identity check as for signed registration. Plane
+checks current membership and the primary organization in the request
+transaction and consults User for owner and device bans. The device still
+authenticates with its own credential. A registration receipt alone does
+not count as a heartbeat.

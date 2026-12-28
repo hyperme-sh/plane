@@ -132,7 +132,7 @@ def verify_fixture(session, row, body, presented):
         raise HTTPException(403, "Current synthetic TEST enrollment required")
 
 
-async def check_authority(tenant, device):
+async def check_authority(tenant, device, *, session=None):
     from api.domain.operator.bans import ban_book
     from hypermesh_service.device_access import session_host_org
     from hypermesh_service.host_setup_operator import EMAIL
@@ -147,7 +147,13 @@ async def check_authority(tenant, device):
         raise HTTPException(403, "TEST owner unavailable")
     # The declared actor is fixed, never selected by the caller. Registration
     # checks active membership, subject and Host group through staged User.
-    org = await session_host_org(tenant, {"sub": HOST_SUBJECT, "email": EMAIL})
+    claims = {"sub": HOST_SUBJECT, "email": EMAIL}
+    if session is None:
+        org = await session_host_org(tenant, claims)
+    else:
+        from hypermesh_service.host_registration import owner as registered_owner
+
+        org = await registered_owner(session, tenant, claims)
     if str(org) != PRIMARY:
         raise HTTPException(403, "Expected primary TEST organization")
     if device is not None and (ban_book().active_row(tenant, "device", device) is not None

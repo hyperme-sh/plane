@@ -323,12 +323,23 @@ async def legacy_snapshot(session, tid, device, digest):
     """Attest an enroll-token device without fabricating browser approval."""
     if device is None or (digest is not None and not hmac.compare_digest(device.device_secret_hash or "", digest)):
         raise HTTPException(401, "Invalid enrollment credential")
-    if not await tenant_is_active(session, tid):
+    shared = False
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test" and os.getenv("PLANE_TEST_MANAGED_LABS"):
+        from hypermesh_service import managed_lab_fixture
+
+        shared = device.tenant_id == tid and managed_lab_fixture.matches(device)
+    if not shared and not await tenant_is_active(session, tid):
         raise HTTPException(403, "Tenant is inactive")
     if device.archived_at is not None or not device.enrolled:
         raise HTTPException(410, "Host retired")
     if device.role != "host" or device.host_type != "model":
         raise HTTPException(403, "Machine signing requires a model host")
+    if shared:
+        from hypermesh_service import lab_controller
+
+        # Registration checks tenant activity with the fixed owner subject.
+        await lab_controller.check_authority(tid, device.id, session=session)
+        return
     banned = await subject_banned(session, tid, devices=(device.id,))
     if banned:
         raise HTTPException(403, "Host is banned")
