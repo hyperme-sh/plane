@@ -460,7 +460,7 @@ async def test_initial_reviewed_revision(endpoint, monkeypatch):
     assert (await client.get(url, headers=admin)).status_code == 403
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
     drafts = (await client.get(url, headers=admin)).json()["drafts"]
-    assert [d["model_id"] for d in drafts] == ["llama-3.1-8b-q4", "llama-3.1-8b-q4-nx"]
+    assert [d["model_id"] for d in drafts[:2]] == ["llama-3.1-8b-q4", "llama-3.1-8b-q4-nx"]
     item = drafts[0] | dict(revision_id=str(uuid4()), bundles=["thin-v1"], automatic_bundle="thin-v1")
     assert (await client.put(url, headers=admin, json=item)).status_code == 422
     item["approval"] = dict(algorithm="Ed25519", verifier_public_key="a" * 64, runner_version="bench-1",

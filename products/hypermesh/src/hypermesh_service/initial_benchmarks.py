@@ -1,4 +1,4 @@
-"""Human-reviewed TEST bootstrap. No approvals are inferred from catalog data."""
+"""Manifest-reviewed TEST bootstrap. No approvals are inferred from catalog data."""
 import json
 import os
 
@@ -38,7 +38,7 @@ def require_inputs(body):
 
 
 def reviewed_inputs():
-    """Display only. A current network administrator still submits each PUT."""
+    """Parse reviewed inputs without treating drafts as approvals."""
     from hypermesh_service.fleet_management import ModelRevision
     try:
         raw = os.getenv("PLANE_TEST_REVIEWED_REVISIONS", "[]")
@@ -58,21 +58,30 @@ def reviewed_inputs():
         raise HTTPException(409, "Review TEST revision fixture and current verifier pins") from None
 
 
-def candidates():
+def initial_drafts():
     from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
     from hypermesh_service.seed import (
         CATALOG_LLAMA_8B, CATALOG_LLAMA_8B_NX, LLAMA_8B_HASH, LLAMA_8B_SIZE_BYTES, LLAMA_8B_SOURCE,
     )
-    return {
-        "verifier_pins": enrolled_pins(),
-        "reviewed_revisions": reviewed_inputs(),
-        "drafts": [
-            dict(model_id=model, title="Llama 3.1 8B Instruct Q4_K_M", classes=[target],
-                 source_ref=LLAMA_8B_SOURCE, file_hash=LLAMA_8B_HASH, size_bytes=LLAMA_8B_SIZE_BYTES,
-                 context_tokens=16384, runtime="nvidia", runtime_image=SEEDED_LLAMA_RUNTIME)
-            for model, target in ((CATALOG_LLAMA_8B, "agx-large"), (CATALOG_LLAMA_8B_NX, "nx-volume"))
-        ],
-    }
+    from hypermesh_service.seed import HALO_VULKAN_SHA256, HALO_VULKAN_SOURCE
+    from hypermesh_service.strix_vulkan import HALO_CLASSES
+
+    llama = dict(title="Llama 3.1 8B Instruct Q4_K_M", source_ref=LLAMA_8B_SOURCE,
+                 file_hash=LLAMA_8B_HASH, size_bytes=LLAMA_8B_SIZE_BYTES, context_tokens=16384)
+    return [
+        *[dict(llama, model_id=model, classes=[target], runtime="nvidia", runtime_image=SEEDED_LLAMA_RUNTIME)
+          for model, target in ((CATALOG_LLAMA_8B, "agx-large"), (CATALOG_LLAMA_8B_NX, "nx-volume"))],
+        dict(llama, model_id="llama-3.1-8b-q4-metal", classes=["apple-silicon"], runtime="metal"),
+        *[dict(model_id="qwen3-coder-30b-a3b-q4-k-m-" + target, title="Qwen3 Coder 30B A3B Q4_K_M",
+               classes=[target], source_ref=HALO_VULKAN_SOURCE, file_hash=HALO_VULKAN_SHA256,
+               size_bytes=18_556_689_568, context_tokens=32768, runtime="vulkan")
+          for target in HALO_CLASSES.values()],
+    ]
+
+
+def candidates():
+    return {"verifier_pins": enrolled_pins(), "reviewed_revisions": reviewed_inputs(),
+            "drafts": initial_drafts()}
 
 
 async def register_initial(session, scope, body):

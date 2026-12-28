@@ -116,3 +116,17 @@ certificate and matching scorecard; it does not independently attest inventory,
 prove a particular job's result-effect completion, establish firmware protection,
 or prove that restart, expiry and active-lease-drain experiments occurred. Record
 those scenarios and their exact deployment/build identities separately.
+
+### Managed TEST benchmark bootstrap
+
+The initial model endpoint lists separate GGUF drafts for Jetson AGX and NX,
+Apple Metal and each Halo Vulkan class. A draft carries no approval. Both
+Halos reuse the catalog Qwen3 weights under distinct IDs and require their own
+reviewed image and runtime policy. Metal uses the native executable policy.
+
+On the TEST Compose database, Plane reconciles the declared network-admin
+fixture and reviewed inputs through the same registration service as the
+administrator PUT. The public endpoint still requires interactive authority.
+Only opted-in lab classes with matching drafts, runtime, workload, verifier
+and bundle are eligible. A missing review, conflict or cancellation leaves
+that class waiting. The normal agent poll and signed publication rules apply.
