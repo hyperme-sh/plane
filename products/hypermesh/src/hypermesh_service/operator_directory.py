@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.data_credentials import USER_OPERATOR_EDIT
+from hypermesh_service.data_credentials import USER_OPERATOR_AUDIT, USER_OPERATOR_EDIT
 from hypermesh_service.operator_ban_api import operator_session_actor
 from hypermesh_service.operator_bans import authorize_operator
 from hypermesh_service.private_data import database, result
@@ -100,3 +100,32 @@ def role(body: Role, request: Request):
             UPDATE users SET role_id=:role_id, updated_at=now() WHERE tenant_id=:tenant_id AND id=:user_id
         """), params)
     return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), **detail)
+
+
+class AuditPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    limit: int = Field(strict=True, ge=1, le=200)
+    offset: int = Field(strict=True, ge=0, le=2**63 - 1)
+
+
+@router.post("/audit")
+def list_audit(body: AuditPage, request: Request):
+    engine = database(request, USER_OPERATOR_AUDIT)
+    actor = operator_session_actor(request, body.tenant_id)
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
+            authorize_operator(db, body.tenant_id, actor)
+            rows = db.execute(text("""
+                SELECT id, tenant_id, actor, action, target_kind, target_id, reason, created_at, detail
+                FROM operator_audit WHERE tenant_id=:tenant_id
+                ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
+            """), body.model_dump()).mappings()
+            items = [dict(row, id=str(row["id"]), tenant_id=str(row["tenant_id"]),
+                          created_at=row["created_at"].isoformat()) for row in rows]
+    except PermissionError:
+        raise HTTPException(403, "Current network administrator required") from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Operator audit unavailable") from None
+    return result(**body.model_dump(mode="json"), items=items)
