@@ -78,10 +78,18 @@ def reconcile(conn, rows):
     ).fetchall())
     if active - current:
         raise ValueError("Active reservation missing its participant")
-    assignments = {device: (role, tenant, slot) for role, tenant, device, slot in current}
-    for role, tenant, device, slot in rows:
+    assignments = {
+        device: (role, tenant, slot)
+        for device, role, tenant, slot in conn.execute(
+            "SELECT device_id, login_role::text, tenant_id, slot_id "
+            "FROM host_capacity.device_assignment WHERE device_id = ANY(%s)",
+            ([row[2] for row in current | rows],)
+        )
+    }
+    for role, tenant, device, slot in current | rows:
         if device in assignments and assignments[device] != (role, tenant, slot):
             raise ValueError("Existing device_id cannot move to a different physical slot or owner")
+        assignments[device] = (role, tenant, slot)
     target = {(role, slot) for role, _, _, slot in rows}
     stale = set()
     for row in current - rows:
@@ -99,6 +107,8 @@ def reconcile(conn, rows):
                      "AND device_id=%s AND slot_id=%s", row)
     for row in rows - current:
         conn.execute("INSERT INTO host_capacity.slot VALUES (%s) ON CONFLICT DO NOTHING", (row[3],))
+        conn.execute("INSERT INTO host_capacity.device_assignment (login_role,tenant_id,device_id,slot_id) "
+                     "VALUES (%s,%s,%s,%s) ON CONFLICT (device_id) DO NOTHING", row)
         conn.execute("INSERT INTO host_capacity.participant (login_role,tenant_id,device_id,slot_id) "
                      "VALUES (%s,%s,%s,%s)", row)
 

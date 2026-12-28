@@ -3,7 +3,9 @@
 The Plane capacity migration login owns the host_capacity schema in the separate
 host_capacity database. On an empty database, install shared-host-capacity.sql
 and then shared-host-capacity-certification.sql as plane_capacity_migration.
-The two scripts are initialization migrations. Do not replay them over existing
+Next apply shared-host-capacity-assignments.sql once. It records existing
+participants and reservation history so a device returning after an absence
+keeps its original assignment. All three scripts are initialization migrations. Do not replay them over existing
 reservations. Infrastructure owns database creation and login provisioning.
 
 The participant installer reads the private JSON output of the Infra fleet

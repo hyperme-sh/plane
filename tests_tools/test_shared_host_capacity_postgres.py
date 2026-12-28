@@ -134,7 +134,8 @@ def test_participant_permissions_and_replay():
     rows = {(role, uuid4(), uuid4(), slot) for role in ROLES.values()}
     with psycopg.connect(url.render_as_string(hide_password=False), autocommit=True) as conn:
         try:
-            for filename in ("shared-host-capacity.sql", "shared-host-capacity-certification.sql"):
+            for filename in ("shared-host-capacity.sql", "shared-host-capacity-certification.sql",
+                             "shared-host-capacity-assignments.sql"):
                 conn.execute((root / filename).read_text())
             for role in ROLES.values():
                 conn.execute(psycopg.sql.SQL("CREATE ROLE {} NOLOGIN").format(psycopg.sql.Identifier(role)))
@@ -158,6 +159,10 @@ def test_participant_permissions_and_replay():
                                 "WHERE released_at IS NULL").fetchone() == (active[2],)
             conn.execute("UPDATE host_capacity.reservation SET released_at=now()")
             install(conn, {replacement})
+            install(conn, {replacement})
+            with pytest.raises(ValueError, match="physical slot"):
+                install(conn, {replacement, (*active[:3], uuid4())})
+            install(conn, rows)
             install(conn, {replacement})
             assert set(conn.execute("SELECT device_id FROM host_capacity.participant").fetchall()) == {
                 (replacement[2],), *((row[2],) for row in rows if row[0] == ROLES["production"])

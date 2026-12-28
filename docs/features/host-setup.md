@@ -303,7 +303,7 @@ and previously installed production assignments survive their omission.
 
 After a TEST rebuild a new device UUID can replace the previous one on an
 idle slot. Omitting a TEST participant removes its idle binding. An existing
-UUID cannot change slot or owner. A lease or certification still holding a
+UUID keeps its original slot and owner even across inventory gaps. A lease or certification still holding a
 changed slot prevents reconciliation until release. Replay leaves unrelated
 reservations intact. Both runtime logins can reserve, check ownership, list
 pending work and release leases through functions. Only TEST can invoke
