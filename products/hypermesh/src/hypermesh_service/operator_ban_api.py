@@ -1,15 +1,15 @@
-"""User service writes with independent tenant-session verification."""
+"""Operator bans with independent tenant-session verification."""
 from typing import Literal
 from uuid import UUID
 
 from controlplane_identity.security.tenant_session_jwt import try_decode_tenant_session_jwt
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from hypermesh_service import operator_bans
-from hypermesh_service.data_credentials import BAN_WRITE
+from hypermesh_service.data_credentials import BAN_HISTORY, BAN_WRITE
 from hypermesh_service.private_data import database, result
 
 router = APIRouter(prefix="/hypermesh/internal/user/bans")
@@ -82,3 +82,31 @@ def lift(ban_id: UUID, body: Change, request: Request):
     if not ban_id.int:
         raise HTTPException(422, "Nonzero ban required")
     return _write(request, body, operator_bans.lift_ban, ban_id)
+
+
+class Position(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    created_at: AwareDatetime
+    id: UUID
+
+
+class History(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    subject_kind: str | None = Field(default=None, max_length=16)
+    subject_id: UUID | None = None
+    after: Position | None = None
+
+
+@router.post("/history")
+def history(body: History, request: Request):
+    engine = database(request, BAN_HISTORY)
+    actor = operator_session_actor(request, body.tenant_id)
+    try:
+        with engine.begin() as db:
+            rows = operator_bans.history(db, actor, body.model_dump())
+    except PermissionError:
+        raise HTTPException(403, "Current network administrator required") from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Ban history unavailable") from None
+    return result(tenant_id=str(body.tenant_id), items=jsonable_encoder(rows[:100]), more=len(rows) > 100)

@@ -84,3 +84,19 @@ def lift_ban(engine, tenant, actor, reason, ban_id):
         WHERE tenant_id=:tenant AND id=:id AND lifted_at IS NULL
         RETURNING *
     """), {"id": ban_id})
+
+
+def history(db, actor, params):
+    db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
+    authorize_operator(db, params["tenant_id"], actor)
+    params.update(params.pop("after") or {"created_at": None, "id": None})
+    query = text("""
+        SELECT id, tenant_id, subject_kind, subject_id, subject_label, reason,
+               created_by, created_at, lifted_at, lifted_by, lift_reason
+        FROM operator_bans WHERE tenant_id=:tenant_id
+          AND (CAST(:subject_kind AS text) IS NULL OR subject_kind=:subject_kind)
+          AND (CAST(:subject_id AS uuid) IS NULL OR subject_id=:subject_id)
+          AND (CAST(:created_at AS timestamptz) IS NULL OR (created_at, id) > (:created_at, :id))
+        ORDER BY created_at, id LIMIT 101
+    """)
+    return [dict(row) for row in db.execute(query, params).mappings()]
