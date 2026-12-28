@@ -331,3 +331,9 @@ sweep defers lease changes. Successful reads replace the snapshot, including an 
 result. A failed read preserves the last snapshot and retries on the next
 sweep. Shared devices without a binding remain unavailable. The reservation
 functions still check the current database mapping for each request.
+
+The Plane migration login initializes missing capacity schema steps in the
+same transaction as participant reconciliation. An initial install, a retry
+after partial provisioning and a TEST inventory replacement use the same
+[owner installer](../../deployment/shared-host-capacity.md). The serving
+logins retain function access only.
