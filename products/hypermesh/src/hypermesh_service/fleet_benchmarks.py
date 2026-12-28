@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 
+from hypermesh_service.automatic_fleet import active_plans, authority, reconcile, retry_time
 from hypermesh_service.certification_convergence import CERT_JOB_PENDING_MAX_AGE
 from hypermesh_service.fleet_management import SUPPORTED_CLASSES
 from hypermesh_service.lab_hosts import configured_network, transaction
@@ -116,8 +117,7 @@ async def finish_previous(session, target, plan, now):
     target.state = "completed" if previous and previous.status == "passed" else "retryable"
     target.reason = previous.dispatch_skip_reason if previous else "assignment-missing"
     target.updated_at = now
-    interval = plan.terms["action"]["interval_seconds"]
-    target.next_at = now + timedelta(seconds=interval) if interval and plan.cancelled_at is None else None
+    target.next_at = retry_time(plan, previous, now)
     return None
 
 
@@ -159,7 +159,7 @@ async def assign(session, device, target, plan, model, now):
         skip(target, "host-scope-or-class-changed", now)
         return None
     if await model_blocked(session, tenant, network, device, model["model_id"]):
-        interval = action["interval_seconds"]
+        interval = 300 if plan.terms.get("automatic_class") else action["interval_seconds"]
         skip(target, "model-blocked-by-leaser", now, delay=timedelta(seconds=interval) if interval else None)
         return None
     # Only the deployment-approved runtime repositories supply executable images.
@@ -196,6 +196,7 @@ async def assign(session, device, target, plan, model, now):
         suite_id=action["bundle"], catalog_id=model["model_id"], file_hash=model["file_hash"],
         source_ref=model["source_ref"], size_bytes=model["size_bytes"], image_ref=image, runtime=model["runtime"],
         lab_binding={
+            "automatic": bool(plan.terms.get("automatic_class")),
             "fleet_plan_id": str(plan.id), "network": network, "model_revision": action["revision_id"],
             "bundle": action["bundle"], "context_tokens": model["context_tokens"], "class_id": device.class_id,
             "hardware_shape_signature": device.hardware_shape_signature, "file_hash": model["file_hash"],
@@ -229,11 +230,13 @@ async def claim_next(device, *, now=None):
             FleetTarget.device_id == device.id,
             or_(FleetTarget.next_at <= now, FleetTarget.state == "running"),
         ).limit(1)
-        if await session.scalar(due) is None:
+        if await session.scalar(due) is None and await session.scalar(
+                active_plans(tenant, network, device.class_id).limit(1)) is None:
             return None
         locked = await session.scalar(locked_device_query(tenant, device.id))
         if locked is None:
             return None
+        await reconcile(session, locked, network, now)
         for target, plan in (await session.execute(due_targets(tenant, network, device.id, now))).all():
             if target.state == "running":
                 existing = await finish_previous(session, target, plan, now)
@@ -279,6 +282,13 @@ async def dispatchable(device, job):
             return False
         if row.class_id != job.lab_binding["class_id"] or row.observed_environment_hash != job.environment_hash:
             return False
+        if job.lab_binding.get("automatic"):
+            granted = await authority(session, row)
+            if not granted or granted > job.created_at or row.hardware_shape_signature != job.lab_binding["hardware_shape_signature"]:
+                return False
+            if await session.scalar(active_plans(device.tenant_id, network, row.class_id).where(
+                    FleetPlan.id == UUID(job.lab_binding["fleet_plan_id"]))) is None:
+                return False
         if job.lab_binding.get("approval"):
             active = await session.scalar(select(HypermeshCatalogEntry.benchmark_revision).where(
                 HypermeshCatalogEntry.tenant_id == device.tenant_id,
