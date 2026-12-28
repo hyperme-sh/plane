@@ -572,6 +572,8 @@ def create_app(
     app.include_router(private_data_router, prefix="/api/v1")
     from hypermesh_service.ai_data import router as ai_router
     app.include_router(ai_router, prefix="/api/v1")
+    from hypermesh_service.machine_state import router as machine_state_router
+    app.include_router(machine_state_router, prefix="/api/v1")
     from hypermesh_service.marketplace import router as marketplace_router
     app.include_router(marketplace_router, prefix="/api/v1")
     app.include_router(credential_source_router, prefix="/api/v1")

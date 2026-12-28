@@ -321,3 +321,16 @@ checks current membership and the primary organization in the request
 transaction and consults User for owner and device bans. The device still
 authenticates with its own credential. A registration receipt alone does
 not count as a heartbeat.
+
+### Local AIuditor Host credential state
+
+For one local operator and one local Plane, configure
+`PLANE_AIUDITOR_MACHINE_TENANT` and a dedicated `PLANE_AIUDITOR_MACHINE_TOKEN`.
+AIuditor sends that bearer and the matching X-Tenant-ID to
+`/api/v1/hypermesh/internal/aiuditor/{tenant}/machines/{device}`.
+GET returns revision zero for absence. PUT commits a registration ID and
+bounded state against the observed revision. A 409 requires re-reading and
+revalidating the proof before retry. POST to the device's `/revoke` suffix
+retires it permanently, including during first bind. Plane stores only
+public keys, proof nonces, token digests and timestamps. AIuditor owns
+proof verification and token issuance and returns tokens only after commit.
