@@ -78,6 +78,10 @@ def reconcile(conn, rows):
     ).fetchall())
     if active - current:
         raise ValueError("Active reservation missing its participant")
+    assignments = {device: (role, tenant, slot) for role, tenant, device, slot in current}
+    for role, tenant, device, slot in rows:
+        if device in assignments and assignments[device] != (role, tenant, slot):
+            raise ValueError("Existing device_id cannot move to a different physical slot or owner")
     target = {(role, slot) for role, _, _, slot in rows}
     stale = set()
     for row in current - rows:
@@ -90,9 +94,6 @@ def reconcile(conn, rows):
     changes = stale | (rows - current)
     if {row[3] for row in changes} & {row[3] for row in active}:
         raise ValueError("Cannot change a slot with an active reservation")
-    retained = current - stale
-    if {row[2] for row in retained} & {row[2] for row in rows - current}:
-        raise ValueError("Device already assigned to another participant")
     for row in stale:
         conn.execute("DELETE FROM host_capacity.participant WHERE login_role=%s AND tenant_id=%s "
                      "AND device_id=%s AND slot_id=%s", row)

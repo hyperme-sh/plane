@@ -143,6 +143,8 @@ def test_participant_permissions_and_replay():
             with pytest.raises(ValueError):
                 install(conn, {(role, tenant, device, uuid4()) for role, tenant, device, _ in rows})
             active = next(row for row in rows if row[0] == ROLES["test"])
+            with pytest.raises(ValueError, match="physical slot"):
+                install(conn, {(*active[:3], uuid4())})
             conn.execute("INSERT INTO host_capacity.reservation "
                          "(login_role,tenant_id,device_id,slot_id,lease_id) VALUES (%s,%s,%s,%s,%s)",
                          (*active, uuid4()))
