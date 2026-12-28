@@ -1523,6 +1523,29 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         assert notification["payload"]["rule_preview"] == f"p,{subject},user_profile,read"
 
 
+def test_gateway_control_member_revocation(owner_schema, monkeypatch):
+    from hypermesh_service import marketplace_fixture as fixture
+
+    engine, _ = owner_schema
+    monkeypatch.setenv("PLANE_TEST_GATEWAY_CONTROL_SUBJECT", fixture.CONTROL_SUBJECT)
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+    fixture.reconcile(engine, control=True)
+    fixture.reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert fixture.current_control(db)
+        db.execute(text("INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at) "
+                        "VALUES (:ban,:tenant,'user',:uid,'test','operator',now())"),
+                   dict(ban=uuid.uuid4(), tenant=fixture.CONTROL, uid=fixture.CONTROL_SUBJECT))
+        assert not fixture.current_control(db)
+        db.exec_driver_sql("DELETE FROM operator_bans")
+        assert fixture.current_control(db)
+        db.exec_driver_sql("UPDATE identity_org_memberships SET active=false")
+    fixture.reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert not fixture.current_control(db)
+
+
 def test_gateway_control_replay_and_conflict(owner_schema):
     from hypermesh_service.marketplace_fixture import CONTROL, CONTROL_ORG, reconcile
 

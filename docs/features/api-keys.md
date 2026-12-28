@@ -46,5 +46,8 @@ declared tenant and organization UUID pair under the existing TEST issuer,
 database and marketplace checks. Plane creates the active control separately
 from the startup renter and the inactive isolation tenant. A conflicting or
 disabled row rolls back the transaction. Only the marketplace receives payer
-setup. The control receives no account, credential, purchase grant or ticket.
-A live foreign model still needs independent authorization and capacity.
+setup. An additional fixed
+PLANE_TEST_GATEWAY_CONTROL_SUBJECT opts in to a separate non-purchasing
+member. The private User scope lookup checks the current membership, bans
+and account state on each request. Reconciliation never restores a revoked
+membership. This grants no startup lease, key, ticket or purchasing rights.

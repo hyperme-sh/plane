@@ -71,10 +71,10 @@ def validate_mapping(config, stamp):
     require(digest(config) == digest(expected) == stamp)
 
 
-def authorize(request, stamp, role=USER_STARTUP):
+def authorize(request, stamp, role=USER_STARTUP, *, tenant=TENANT):
     authorize_data(request, role)
     check_strength(os.environ[role])
-    if request.headers.getlist("x-tenant-id") != [str(TENANT)]:
+    if request.headers.getlist("x-tenant-id") != [str(tenant)]:
         raise HTTPException(403, "Tenant required")
     try:
         database(os.environ)
@@ -158,6 +158,20 @@ def bind(request: Request, command: Bind):
 
 @router.post(USER + "scope")
 def scope(request: Request, command: Scope):
+    from hypermesh_service import marketplace_fixture as fixture
+
+    if str(command.tenant_id) == fixture.CONTROL:
+        authorize(request, command.mapping_sha256, tenant=command.tenant_id)
+        if (not fixture.control_enabled() or command.subject != fixture.CONTROL_SUBJECT
+                or str(command.organization_id) != fixture.CONTROL_ORG):
+            return None
+        with transaction(request, command.tenant_id) as db:
+            if not fixture.current_control(db):
+                return None
+        return dict(subject=command.subject, user_id=command.subject, network_id="hyperme.sh",
+                    tenant_id=command.tenant_id, organization_id=command.organization_id,
+                    role="member", can_purchase=False, generation="gateway-control-v1",
+                    manifest_sha256=command.mapping_sha256, startup_lease_id=None)
     authorize(request, command.mapping_sha256)
     if command.subject != SUBJECT or command.tenant_id != TENANT or command.organization_id not in ORGS.values():
         return None
