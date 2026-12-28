@@ -7,6 +7,8 @@ from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
 from hypermesh_service.startup_lease import database
 
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
+CONTROL = "dc0c18ce-4f02-5cf7-9a0b-240d465d1ce9"
+CONTROL_ORG = "d7413821-719a-56e3-a95c-cd7abf4ee8be"
 PAYER = "305c5037-e850-5069-a782-b65ff6320d80"
 USAGE_COMMITMENT = "eac34891-0f81-4c04-9247-ebd5b9ad1c60"
 PRIMARY = "6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04"
@@ -35,6 +37,9 @@ def _prepare_marketplace(engine, fixture):
     env = {"HYPERMESH_DEPLOYMENT_TIER": "test", **os.environ}
     if database(env) != engine.url:
         raise ValueError("Unexpected TEST marketplace database")
+    control = os.environ.get("PLANE_TEST_GATEWAY_CONTROL")
+    if control is not None and control != CONTROL + "," + CONTROL_ORG:
+        raise ValueError("Unexpected TEST Gateway control")
     payer = os.environ.get("PLANE_TEST_PRIMARY_PAYER")
     if payer is not None and payer != PAYER:
         raise ValueError("Unexpected TEST primary payer")
@@ -42,34 +47,42 @@ def _prepare_marketplace(engine, fixture):
     if commitment is not None:
         if commitment != USAGE_COMMITMENT or payer != PAYER:
             raise ValueError("Unexpected TEST usage commitment")
-        reconcile(engine, payer=payer, commitment=commitment)
+        reconcile(engine, payer=payer, commitment=commitment, control=control is not None)
     else:
-        reconcile(engine, payer=payer)
+        reconcile(engine, payer=payer, control=control is not None)
 
 
-def reconcile(engine, *, payer=None, commitment=None):
+def reconcile(engine, *, payer=None, commitment=None, control=False):
     params = dict(tenant=TENANT, name="hyperme.sh TEST", org=PRIMARY, legal="Primary TEST organization")
     with engine.begin() as db:
-        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), params)
-        db.execute(text("""
-            INSERT INTO tenants (id, name, is_active) VALUES (:tenant, :name, true)
-            ON CONFLICT DO NOTHING
-        """), params)
-        if not db.scalar(text("""
-            SELECT is_active FROM tenants WHERE id=:tenant AND name=:name FOR SHARE
-        """), params):
-            raise ValueError("Conflicting or inactive TEST marketplace tenant")
-        db.execute(text("""
-            INSERT INTO organizations (id, tenant_id, legal_name) VALUES (:org, :tenant, :legal)
-            ON CONFLICT DO NOTHING
-        """), params)
-        if not db.scalar(text("""
-            SELECT 1 FROM organizations WHERE tenant_id=:tenant AND id=:org AND legal_name=:legal FOR SHARE
-        """), params):
-            raise ValueError("Conflicting TEST primary organization")
+        if control:
+            ensure_organization(db, dict(tenant=CONTROL, name="Gateway control TEST", org=CONTROL_ORG,
+                                         legal="Gateway control TEST organization"))
+        # Restore marketplace scope before any payer or usage work.
+        ensure_organization(db, params)
         if payer is not None:
             if prepare_payer(db, params) and commitment:
                 prepare_usage(db, commitment)
+
+
+def ensure_organization(db, params):
+    db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), params)
+    db.execute(text("""
+        INSERT INTO tenants (id, name, is_active) VALUES (:tenant, :name, true)
+        ON CONFLICT DO NOTHING
+    """), params)
+    if not db.scalar(text("""
+        SELECT is_active FROM tenants WHERE id=:tenant AND name=:name FOR SHARE
+    """), params):
+        raise ValueError("Conflicting or inactive TEST fixture tenant")
+    db.execute(text("""
+        INSERT INTO organizations (id, tenant_id, legal_name) VALUES (:org, :tenant, :legal)
+        ON CONFLICT DO NOTHING
+    """), params)
+    if not db.scalar(text("""
+        SELECT 1 FROM organizations WHERE tenant_id=:tenant AND id=:org AND legal_name=:legal FOR SHARE
+    """), params):
+        raise ValueError("Conflicting TEST fixture organization")
 
 
 def prepare_payer(db, params):

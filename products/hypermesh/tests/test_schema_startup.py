@@ -574,7 +574,7 @@ def test_marketplace_requires_test_fixture_issuer_and_database(monkeypatch):
     url = "postgresql+psycopg://plane_runtime:fixture@postgres:5432/plane"
     engine = SimpleNamespace(url=make_url(url))
     calls = []
-    monkeypatch.setattr(fixture, "reconcile", lambda db, *, payer: calls.append((db, payer)))
+    monkeypatch.setattr(fixture, "reconcile", lambda db, *, payer, control=False: calls.append((db, payer, control)))
     monkeypatch.delenv("PLANE_TEST_PRIMARY_PAYER", raising=False)
     monkeypatch.delenv("PLANE_TEST_MARKETPLACE_FIXTURE", raising=False)
     fixture.ensure(engine)
@@ -595,4 +595,10 @@ def test_marketplace_requires_test_fixture_issuer_and_database(monkeypatch):
     monkeypatch.setenv("PLANE_TEST_PRIMARY_PAYER", "unrelated")
     with pytest.raises(ValueError):
         fixture.ensure(engine)
-    assert calls == [(engine, None), (engine, fixture.PAYER)]
+    monkeypatch.delenv("PLANE_TEST_PRIMARY_PAYER")
+    monkeypatch.setenv("PLANE_TEST_GATEWAY_CONTROL", fixture.TENANT + "," + fixture.PRIMARY)
+    with pytest.raises(ValueError, match="Gateway control"):
+        fixture.ensure(engine)
+    monkeypatch.setenv("PLANE_TEST_GATEWAY_CONTROL", fixture.CONTROL + "," + fixture.CONTROL_ORG)
+    fixture.ensure(engine)
+    assert calls == [(engine, None, False), (engine, fixture.PAYER, False), (engine, None, True)]
