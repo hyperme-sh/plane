@@ -173,6 +173,30 @@ async def _has_relation(session, name: str) -> bool:
     return await session.scalar(text("SELECT CASE WHEN current_schema()='public' THEN to_regclass(:name) ELSE NULL END"), {'name': name}) is not None
 
 
+async def _host_relation(session, name, tenant, subject):
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test":
+        from hypermesh_service.startup_capacity import HOST_SUBJECT, PRIMARY, TENANT
+        from hypermesh_service.startup_lease import database
+
+        if (tenant == TENANT and subject == HOST_SUBJECT
+                and os.getenv("PLANE_TEST_HOST_OWNER") == HOST_SUBJECT
+                and os.getenv("PLANE_TEST_MARKETPLACE_FIXTURE") == f"{TENANT},{PRIMARY}"):
+            try:
+                database(os.environ)
+            except (KeyError, ValueError):
+                raise HTTPException(503, "TEST registration database unavailable") from None
+            # Never resolve an absent fixture through the public search path.
+            found = await session.scalar(text("""
+                SELECT current_schema() = 'plane_owner'
+                   AND to_regclass(:qualified) IS NOT NULL
+                   AND to_regclass(:qualified) = to_regclass(:name)
+            """), {"qualified": "plane_owner." + name, "name": name})
+            if found is not True:
+                raise HTTPException(503, "TEST registration relation unavailable")
+            return True
+    return await _has_relation(session, name)
+
+
 async def relation_present(session, name: str) -> bool:
     return await _has_relation(session, name)
 
@@ -225,7 +249,7 @@ async def tenant_is_active(session, tenant_id, *, lock: bool = False, claims: di
     """Current owner observation; remote checks do not hold a foreign SQL lock."""
     if _host_selected():
         return (await _host_lookup(tenant_id,'tenant-active')).active
-    if await _has_relation(session, 'tenants'):
+    if await _host_relation(session, 'tenants', tenant_id, (claims or {}).get('sub')):
         from controlplane_tenancy.tenant_registry import tenant_active
         return await tenant_active(session, tenant_id, lock=lock)
     if owner_configured():
@@ -246,7 +270,7 @@ async def load_host_member(session, tenant_id, *, email: str | None = None,
         if row.keycloak_sub!=keycloak_sub:raise HTTPException(503,'Host identity owner binding differs')
         return HostMember(id=row.id,email=row.email,is_active=row.is_active,keycloak_sub=row.keycloak_sub,
                           group_ids=tuple(row.group_ids),host_group=row.host_group)
-    if await _has_relation(session, 'users'):
+    if await _host_relation(session, 'users', tenant_id, keycloak_sub):
         from controlplane_tenancy.tenant_membership import (
             get_tenant_membership_row, get_tenant_role_group_ids,
         )

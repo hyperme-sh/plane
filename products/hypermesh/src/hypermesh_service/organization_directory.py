@@ -32,11 +32,15 @@ MATCHES = " FROM organizations WHERE tenant_id=:tenant_id AND legal_name ILIKE :
 
 @router.post("/organization-search")
 def search(body: Search, request: Request):
-    params = dict(body.model_dump(), pattern="%" + (body.q or "").strip() + "%")
     with snapshot(request, body.tenant_id, USER_ORG_DIRECTORY) as db:
-        total = db.scalar(text("SELECT count(*)" + MATCHES), params)
-        rows = db.execute(text("SELECT id::text, tenant_id::text, legal_name" + MATCHES +
-                               " ORDER BY legal_name,id LIMIT :limit OFFSET :offset"), params).mappings()
-        items = [dict(row) for row in rows]
+        return organization_page(db, body)
+
+
+def organization_page(db, body):
+    params = dict(body.model_dump(), pattern="%" + (body.q or "").strip() + "%")
+    total = db.scalar(text("SELECT count(*)" + MATCHES), params)
+    rows = db.execute(text("SELECT id::text, tenant_id::text, legal_name" + MATCHES +
+                           " ORDER BY legal_name,id LIMIT :limit OFFSET :offset"), params).mappings()
+    items = [dict(row) for row in rows]
     return result(tenant_id=str(body.tenant_id), q=body.q, limit=body.limit, offset=body.offset,
                   total=total, items=items)

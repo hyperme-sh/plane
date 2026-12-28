@@ -71,6 +71,11 @@ certification and capacity checks remain separate.
 
 ## TEST registration authority
 
+The fixed TEST leaser uses the marketplace fixture in the Compose database.
+Plane checks that tenants and users resolve inside plane_owner before reading
+active membership. Missing tables block enrollment. Other subjects and
+production keep their existing identity authority.
+
 For the designated Host in the primary organization, registration asks
 staged User for a current ban decision at
 `POST /api/v1/internal/host-authority/bans`. The TEST Compose transport
