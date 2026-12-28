@@ -134,14 +134,20 @@ async def load_delegation(delegation_id_value: str, *, forum_id: str, at: int | 
                     'Content-Type': 'application/json',
                 },
             )
+        if owner is not None and response.status_code == 403:
+            raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation unavailable'})
         if response.status_code != 200:
             raise SquadAclMisconfigured()
         payload: dict[str, Any] = response.json()
         snapshot = payload.get('snapshot')
-        if not snapshot or snapshot.get('completeThrough') != at:
+        # Named journals echo evaluatedAt. Minted lookups use ACL's own second.
+        through = snapshot.get('completeThrough') if isinstance(snapshot, dict) else None
+        tolerance = 1 if owner is not None else 0
+        if type(through) is not int or abs(through - at) > tolerance:
             raise SquadAclMisconfigured()
         if snapshot.get('audience') != audience:
             raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation audience differs'})
+        at = max(at, through)
         rows = snapshot.get('rows') or []
         for raw in rows:
             parsed = _parse_delegation_row(raw, audience, at)

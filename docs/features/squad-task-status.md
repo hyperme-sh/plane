@@ -60,3 +60,8 @@ their configured snapshot route. ACL loads the checkpointed journal and its
 recorded signers through the private `statements/delegation-read` operation using
 its existing journal credential. This read accepts no actor, grant or mutation.
 Both contracts are needed for TEST. Missing authority fails closed.
+
+A minted lookup that ACL refuses returns a delegation denial (403). A changed
+journal or unavailable dependency still reports 503. ACL evaluates on its own
+clock, so Plane accepts an adjacent second and checks expiration at the later
+time. Named journals still have to echo the exact requested second.
