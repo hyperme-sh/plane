@@ -2046,3 +2046,55 @@ def test_http_producer_inbox(owner_schema, monkeypatch):
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id',:t,true)"), dict(t=tenant))
             assert db.scalar(text("SELECT count(*) FROM consumer_event_inbox")) == 1
+
+
+def test_group_directory(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import group_directory as api
+    from hypermesh_service.data_credentials import USER_MEMBERSHIP, USER_MEMBERSHIP_WRITE
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    directory, read, write = (token_hex(32) for _ in range(3))
+    for key, value in [(api.USER_GROUP_DIRECTORY, directory), (USER_MEMBERSHIP, read),
+                       (USER_MEMBERSHIP_WRITE, write)]:
+        monkeypatch.setenv(key, value)
+    tenant, other = str(ids["tenant"]), str(ids["other"])
+    group, user = str(ids["group_id"]), str(ids["person"])
+    with TestClient(app) as client:
+        def lookup(path, status=200, *, scope=tenant, header=tenant, token=directory, **fields):
+            headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": header}
+            query = {"group_id": group} if path == "group-members" else {"user_id": user}
+            response = client.post("/hypermesh/internal/user/" + path, headers=headers,
+                                   json=dict(query, tenant_id=scope, **fields))
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+            return response.json()
+
+        for path in ("group-members", "user-groups"):
+            lookup(path, 403, token=read)
+            lookup(path, 403, token=write)
+            lookup(path, 403, header=other)
+            lookup(path, 404, scope=other, header=other)
+        lookup("group-members", 422, limit=501)
+        lookup("group-members", 422, offset=-1)
+        assert lookup("group-members", limit=1, offset=1) == dict(
+            group_id=group, tenant_id=tenant, limit=1, offset=1, total=1, items=[])
+        assert lookup("group-members")["items"] == [dict(
+            user_id=user, group_id=group, group_name="team", email="member@example.org",
+            first_name="A", last_name="B", is_active=True, role_id=None)]
+        assert lookup("user-groups") == dict(tenant_id=tenant, user_id=user, items=[
+            dict(id=group, name="team", description=None, role_id=str(ids["role"]), tenant_id=tenant)])
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=false WHERE id=:person"), ids)
+        assert lookup("group-members")["items"][0]["is_active"] is False
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET deleted_at=now() WHERE id=:person"), ids)
+        lookup("user-groups", 404)
+        assert lookup("group-members")["total"] == 0

@@ -60,6 +60,7 @@ class ModelRevision(Strict):
     size_bytes: int = Field(gt=0, le=512 * 2**30)
     context_tokens: int = Field(ge=512, le=131072)
     runtime: str
+    automatic_bundle: Literal["thin-v1", "pack-v1"] | None = None
     approval: Approval | None = None
     artifact: Artifact | None = None
     runtime_image: str | None = Field(default=None, min_length=1, max_length=256)
@@ -68,6 +69,8 @@ class ModelRevision(Strict):
 
     @model_validator(mode="after")
     def validate_pins(self):
+        if self.automatic_bundle and (not self.approval or self.automatic_bundle not in self.bundles):
+            raise ValueError("Automatic dispatch requires approval and an enabled bundle")
         source = self.source_ref
         if self.artifact or (self.approval and self.approval.task != "chat"):
             # Reuse the reviewed publisher, revision and relative path grammar.
@@ -289,12 +292,19 @@ async def preview_model(request: Request, body: ModelRevision):
 async def put_model(request: Request, body: ModelRevision):
     async with scoped(request, "admin") as (session, scope):
         terms = body.model_dump(mode="json")
+        if not body.automatic_bundle:
+            terms.pop("automatic_bundle", None)
         await lock_request(session, scope, body.revision_id)
         row = await idempotent_plan(session, scope, body.revision_id, "model", terms)
         if row is None:
             await model_preview(session, scope, body)
             await draft(session, scope.tenant, body)
             row = new_plan(session, scope, body.revision_id, "model", terms, datetime.now(UTC))
+            if body.automatic_bundle:
+                action = Benchmark(kind="benchmark", revision_id=row.id, bundle=body.automatic_bundle)
+                new_plan(session, scope, uuid4(), "benchmark", {
+                    "automatic_class": body.classes[0], "action": action.model_dump(mode="json"),
+                }, row.created_at)
         return plan_view(row)
 
 
@@ -504,7 +514,7 @@ async def action_state(session, scope, request_id):
         raise HTTPException(404, "Fleet request not found")
     query = target_query(scope).where(FleetTarget.plan_id == row.id)
     targets = (await session.scalars(query.order_by(FleetTarget.device_id))).all()
-    if not targets:
+    if not targets and (scope.org is not None or not row.terms.get("automatic_class")):
         raise HTTPException(404, "Fleet request not found")
     ids = [target.job_id for target in targets if target.job_id is not None]
     jobs, commands = {}, {}
@@ -539,7 +549,9 @@ async def actions(request: Request, role: Role, limit: Annotated[int, Field(ge=1
     async with scoped(request, role) as (session, scope):
         visible = target_query(scope).with_only_columns(FleetTarget.plan_id)
         rows = await session.scalars(
-            plan_query(scope).where(FleetPlan.id.in_(visible))
+            plan_query(scope).where(
+                FleetPlan.id.in_(visible) | (FleetPlan.terms["automatic_class"].as_string().is_not(None)
+                                             if scope.org is None else False))
             .order_by(FleetPlan.created_at.desc(), FleetPlan.id).limit(limit)
         )
         return [{"request_id": str(row.id), "kind": row.kind, "created_at": row.created_at} for row in rows]
@@ -596,3 +608,21 @@ def benchmark_run_view(job, now):
             "hardware_shape_signature", "model_revision", "bundle",
         )},
     }
+
+
+@router.get("/admin/automatic/{class_id}")
+async def automatic_status(request: Request, class_id: str):
+    from hypermesh_service.automatic_fleet import active_plans
+    async with scoped(request, "admin") as (session, scope):
+        if class_id not in SUPPORTED_CLASSES:
+            return {"reason": "unsupported-class", "plans": []}
+        plans = (await session.scalars(active_plans(scope.tenant, scope.network, class_id))).all()
+        host = await session.scalar(select(HypermeshDevice.id).where(
+            HypermeshDevice.tenant_id == scope.tenant, HypermeshDevice.role == "host",
+            HypermeshDevice.class_id == class_id, HypermeshDevice.enrolled.is_(True),
+            HypermeshDevice.archived_at.is_(None),
+        ).limit(1))
+        reason = None if plans else "no-approved-automatic-revision"
+        return {"reason": reason if host else "no-matching-host",
+                "plans": [{"request_id": p.id, "revision_id": p.terms["action"]["revision_id"]}
+                          for p in plans]}

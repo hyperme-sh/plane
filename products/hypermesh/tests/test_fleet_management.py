@@ -309,3 +309,56 @@ def test_selector_requires_a_single_bounded_scope():
     for fields in ({}, {"class_id": "agx-large", "device_ids": [uuid4()]}, {"device_ids": [UUID(int=1)] * 2}):
         with pytest.raises(ValueError):
             fleet.Selector.model_validate(fields)
+
+
+def test_automatic_refresh_and_retry():
+    from types import SimpleNamespace as Obj
+    from hypermesh_service.automatic_fleet import needs_refresh, retry_time
+
+    now = datetime.now(UTC)
+    plan = Obj(terms={"automatic_class": "thor", "action": {"interval_seconds": None}}, cancelled_at=None)
+    job = Obj(status="passed", environment_hash=ENVIRONMENT, created_at=now,
+              lab_binding={"hardware_shape_signature": "shape"})
+    device = Obj(observed_environment_hash=ENVIRONMENT, hardware_shape_signature="shape")
+    assert not needs_refresh(job, device, now)
+    assert retry_time(plan, job, now) is None
+    assert needs_refresh(job, device, now + timedelta(seconds=1))
+    device.observed_environment_hash = "changed"
+    assert needs_refresh(job, device, now)
+    job.status = "failed"
+    assert retry_time(plan, job, now) == now + timedelta(hours=1)
+    plan.cancelled_at = now
+    assert retry_time(plan, job, now) is None
+
+
+@pytest.mark.integration
+async def test_automatic_late_lab_and_cancellation(endpoint):
+    from hypermesh_service.models import HypermeshLabHostDesignation, HypermeshDevice
+    client, maker, authorized = endpoint
+    first = await account(maker)
+    tenant = first["tenant_id"]
+    authorized.add((tenant, first["subject"], "hyperme.sh"))
+    admin = admin_headers(first)
+    item = model() | {"automatic_bundle": "thin-v1"}
+    url = f"{BASE}/admin/models"
+    assert (await client.put(url, headers=admin, json=item)).status_code == 422
+    item["approval"] = dict(verifier_public_key="a" * 64, runner_version="bench-1",
+                            runtime_sha256="c" * 64, min_sample_ms=1000, min_rate=1, task="chat")
+    for _ in range(2):
+        response = await client.put(url, headers=admin, json=item)
+        assert response.status_code == 200, response.text
+    device = await device_for(maker, first)
+    assert await execution.claim_next(device) is None
+    async with maker() as session, session.begin():
+        row = await session.get(HypermeshDevice, device.id)
+        row.lab = True
+        session.add(HypermeshLabHostDesignation(
+            id=uuid4(), tenant_id=tenant, device_id=device.id, previous_lab=False,
+            lab=True, actor_subject=first["subject"], reason="fixture", created_at=datetime.now(UTC)))
+    plans = (await client.get(f"{BASE}/admin/automatic/agx-large", headers=admin)).json()["plans"]
+    assert len(plans) == 1
+    job = await execution.claim_next(device)
+    assert job and (await execution.claim_next(device)).id == job.id
+    cancel = f"{BASE}/admin/actions/{plans[0]['request_id']}/cancel"
+    assert (await client.put(cancel, headers=admin)).status_code == 200
+    assert not await execution.dispatchable(device, job)
