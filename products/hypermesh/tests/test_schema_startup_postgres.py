@@ -2230,6 +2230,52 @@ def test_organization_directory(directory_membership, monkeypatch):
             tenant_id=tenant, q=None, limit=50, offset=2, total=2, items=[])
 
 
+def test_invoice_entitlement_postgres(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import payment_invoice as api
+
+    engine, _ = owner_schema
+    tenant, user = str(uuid.uuid4()), str(uuid.uuid4())
+    cases = [
+        ("invoice", "stripe_invoice", "succeeded", user, True),
+        ("invoice", "stripe_invoice", "succeeded", None, True),
+        ("invoice", "stripe_invoice", "refunded", user, False),
+        ("invoice", "usage_meter", "succeeded", user, False),
+        ("commitment", "stripe_invoice", "succeeded", user, False),
+    ]
+    ids = [str(uuid.uuid4()) for _ in cases]
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        for billing, (scope, kind, status, owner, _) in zip(ids, cases, strict=True):
+            db.execute(text("""
+                INSERT INTO billing_records (id, tenant_id, scope, actor, user_id, payment_type, currency, status)
+                VALUES (:id, :tenant, :scope, 'user', :owner, :kind, 'usd', :status)
+            """), dict(id=billing, tenant=tenant, scope=scope, kind=kind, owner=owner, status=status))
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token = token_hex(32)
+    monkeypatch.setenv(api.INVOICE_READ, token)
+    path = f"/hypermesh/internal/payments/{tenant}/invoice"
+    with TestClient(app) as client:
+        assert client.post(path, json={"billing_id": ids[0]}).status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        for billing, (_, _, _, owner, eligible) in zip(ids, cases, strict=True):
+            response = client.post(path, json={"billing_id": billing})
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json() == dict(tenant_id=tenant, billing_id=billing, entitlement=dict(
+                eligible=eligible, user_id=owner if eligible else None))
+        foreign = str(uuid.uuid4())
+        miss = client.post(path.replace(tenant, foreign), json={"billing_id": ids[0]})
+        assert miss.json() == dict(tenant_id=foreign, billing_id=ids[0], entitlement=None)
+
+
 def test_lease_payment_postgres(owner_schema, monkeypatch):
     import json
     from secrets import token_hex

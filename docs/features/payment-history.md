@@ -45,3 +45,11 @@ with a distinct PLANE_PAYMENT_LEASE_TOKEN bearer. Plane reads billing records
 and allocations in one read-only snapshot. The response echoes the tenant
 and lease with a payment projection or null. Ambiguous or conflicting bindings
 return 409. No provider payload, wallet or raw billing metadata is returned.
+
+## Invoice entitlement
+
+Payment posts billing_id to /api/v1/hypermesh/internal/payments/{tenant}/invoice
+with the dedicated PLANE_PAYMENT_INVOICE_TOKEN bearer. The reply echoes the
+tenant and billing UUIDs. A missing or foreign record yields null entitlement.
+Only a succeeded stripe_invoice in invoice scope is eligible. Other records
+return eligible false with no user ID. This read never grants access itself.
