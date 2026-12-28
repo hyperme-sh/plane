@@ -124,7 +124,7 @@ def snapshot(env, *, fleet=False):
     return HypermeshStore(Inventory(rows, reserved)), states
 
 
-def host_state(store, device, now):
+def host_state(store, device, now, *, current=None):
     if not device.enrolled:
         return "not_enrolled"
     if device.last_heartbeat_at is None:
@@ -139,7 +139,8 @@ def host_state(store, device, now):
         return "paused"
     if status.certification_fresh is not True:
         return "uncertified"
-    if store.active_lease_on_device(TENANT, device.id) or device.id in store.reserved_lab_devices(TENANT):
+    live = store.active_lease_on_device(TENANT, device.id)
+    if (live and live.id != current) or device.id in store.reserved_lab_devices(TENANT):
         return "occupied"
     if (status.tunnel_readiness != "ready" or not tunnel or not tunnel.assigned_gateway_id
             or tunnel.revoked_at or (tunnel.expires_at and tunnel.expires_at <= now)):
