@@ -72,6 +72,7 @@ jobs:
           products/hypermesh/tests/test_payment_budgets.py
           products/hypermesh/tests/test_payment_history.py
           products/hypermesh/tests/test_credential_source.py
+          products/hypermesh/tests/test_data_credentials.py
           products/hypermesh/tests/test_acl_journals.py
           products/hypermesh/tests/test_acl_vault.py
           products/hypermesh/tests/test_room_webhooks.py
