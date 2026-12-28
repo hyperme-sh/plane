@@ -249,3 +249,39 @@ def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
     assert "TEST delegation control candidate" not in output
     assert str(host["id"]) not in output and str(renter.tenant) not in output
     assert "private" not in output
+
+
+@pytest.mark.parametrize("approval,status", [(None, "absent"), (False, "observed"), (True, "approved")])
+def test_shape_inventory_uses_declared_marketplace_slots_only(rows, monkeypatch, approval, status):
+    from hypermesh_service import managed_lab_fixture
+
+    alias = "agx64-1"
+    signature = "sha256:" + "e" * 64
+    host = rows["devices"]["host"]
+    host.update(serial="managed-fleet:shared:" + alias, host_org_id=capacity.PRIMARY,
+                hardware_shape_signature=signature)
+    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", json.dumps([alias]))
+    monkeypatch.setattr(managed_lab_fixture, "aliases", lambda: [alias])
+    session = MagicMock()
+    session.scalar.return_value = approval
+    shapes = capacity.shape_inventory(session, rows["devices"])
+    assert shapes == {"agx-large": status}
+    query, params = session.scalar.call_args.args
+    assert str(query).strip().startswith("SELECT approved_at IS NOT NULL")
+    assert params == {"tenant": TENANT, "signature": signature}
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    states = dict(STATES, shapes=shapes)
+    output = capacity.report(store, states, fleet=True)
+    assert [line for line in output.splitlines() if line.startswith("TEST shape")] == [
+        f"TEST shape agx-large {status}"
+    ]
+    assert signature not in output and alias not in output
+    assert "shape" not in capacity.report(store, states)
+    session.reset_mock()
+    for change in (dict(enrolled=False), dict(hardware_shape_signature=None),
+                   dict(host_org_id=uuid4()), dict(tenant_id=uuid4()), dict(serial="other")):
+        assert capacity.shape_inventory(session, {"host": host | change}) == {"agx-large": "absent"}
+    assert capacity.shape_inventory(session, {"first": host, "second": dict(host, id=uuid4())}) == {
+        "agx-large": "absent"
+    }
+    session.scalar.assert_not_called()
