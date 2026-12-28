@@ -32,7 +32,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
         os.environ.pop('SQUAD_ACL_SCOPE', None)
         self.client = self.enterContext(patch.object(acl.httpx, 'AsyncClient'))
         self.post = self.client.return_value.__aenter__.return_value.post
-        self.snapshot = dict(completeThrough=101, audience='https://site.example', rows=[])
+        self.snapshot = dict(completeThrough=101, audience='https://site.example', currentKey=fixture(3, 'a'*32)[0], rows=[])
         self.post.return_value = Mock(status_code=200, json=lambda: {'snapshot': self.snapshot})
         self.enterContext(patch.object(acl, 'verify_sea_signature', return_value=True))
 
@@ -122,3 +122,43 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             self.snapshot['completeThrough'] = through
             with self.assertRaises(acl.SquadAclMisconfigured):
                 await acl.load_delegation(wanted, forum_id=forum, at=101)
+
+    async def test_only_acl_current_key_verifies_minted_grants(self):
+        owner, forum, _ = fixture(1, 'b' * 32)
+        wanted = self.grant(owner, forum)
+        await acl.load_delegation(wanted, forum_id=forum, at=101)
+        self.assertEqual(acl.verify_sea_signature.call_args.args[0], self.snapshot.pop('currentKey'))
+        with self.assertRaises(acl.SquadAclMisconfigured):
+            await acl.load_delegation(wanted, forum_id=forum, at=101)
+
+
+class BrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tenantless_browser_requires_bound_member(self):
+        import time
+        from types import SimpleNamespace
+        from uuid import uuid4
+        from hypermesh_service.squad_browser import browser_owner
+        from hypermesh_service import self_use
+
+        tenant, subject, member = (str(uuid4()) for _ in range(3))
+        request = SimpleNamespace(state=SimpleNamespace(), method='POST',
+            url=SimpleNamespace(path='/api/v1/hypermesh/squad/account-link/challenge'))
+        key = fixture(1, 'a'*32)[0]
+        claims = dict(azp='s3rch-web', typ='Bearer', aud=['s3rch-web'], scope='openid',
+                      exp=int(time.time())+60, sub=subject, principal=key, currentKey=key)
+        self.enterContext(patch.dict(os.environ, SQUAD_ACL_TENANT=tenant))
+        validator = self.enterContext(patch('controlplane_identity.security.keycloak_jwt.get_keycloak_jwt_validator'))
+        validator.return_value.validate = AsyncMock(return_value=claims)
+        self.enterContext(patch.object(self_use, '_session'))
+        active = self.enterContext(patch.object(self_use, '_active_member', return_value=SimpleNamespace(id=member)))
+        result = await browser_owner(request, 'bearer', tenant)
+        self.assertEqual(result, dict(tenant_id=tenant, owner_id=member))
+        self.assertEqual(request.state.squad_principal, key)
+        for change in [dict(tenant_id=str(uuid4())), dict(azp='other'), dict(scope=''), dict(currentKey='')]:
+            validator.return_value.validate.return_value = claims | change
+            with self.assertRaises(HTTPException):
+                await browser_owner(request, 'bearer', tenant)
+        active.assert_awaited_once()
+        request.url.path = '/api/v1/hypermesh/bots'
+        with self.assertRaises(HTTPException):
+            await browser_owner(request, 'bearer', tenant)

@@ -26,6 +26,13 @@ def _issuer() -> str:
 
 
 def _signing_key():
+    seed = os.environ.get('SQUAD_ACCOUNT_LINK_SEED')
+    if seed is not None:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        try:
+            return Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed))
+        except ValueError:
+            raise HTTPException(503, 'Invalid SQUAD_ACCOUNT_LINK_SEED') from None
     raw = os.environ.get('SQUAD_ACCOUNT_LINK_SIGNING_KEY', '')
     if not raw.strip():
         raise HTTPException(503, 'Squad account-link issuer unavailable')

@@ -13,7 +13,7 @@ import httpx
 from fastapi import HTTPException
 
 from hypermesh_service.squad_sociacl import (
-    DELEGATION_ID_RE,
+    DELEGATION_ID_RE, SEA_PUB_RE,
     ParsedDelegation,
     agent_delegation_bytes,
     delegation_id,
@@ -61,7 +61,7 @@ def _acl_config() -> tuple[str, str, str, str]:
     return origin, tenant, api_key, audience
 
 
-def _parse_delegation_row(raw: dict, audience: str, at: int) -> ParsedDelegation | None:
+def _parse_delegation_row(raw: dict, audience: str, at: int, signer: str | None = None) -> ParsedDelegation | None:
     if raw.get('kind') != 'delegation':
         return None
     record = raw.get('record')
@@ -82,12 +82,12 @@ def _parse_delegation_row(raw: dict, audience: str, at: int) -> ParsedDelegation
     if at < issued or at >= expires:
         return None
     principal = record['principal']
-    if not verify_sea_signature(principal, record['sig'], agent_delegation_bytes(record)):
+    if not verify_sea_signature(signer or principal, record['sig'], agent_delegation_bytes(record)):
         return None
     return ParsedDelegation(record=record, delegation_id=delegation_id(record))
 
 
-def _delegation_revoked(rows: list, wanted: str, owner: str, at: int) -> bool:
+def _delegation_revoked(rows: list, wanted: str, owner: str, at: int, signer: str | None = None) -> bool:
     for raw in rows:
         if raw.get('kind') != 'revocation':
             continue
@@ -98,7 +98,7 @@ def _delegation_revoked(rows: list, wanted: str, owner: str, at: int) -> bool:
             continue
         issued = record.get('issuedAt')
         if isinstance(issued, int) and issued <= at:
-            if verify_sea_signature(owner, record.get('sig', ''), _revocation_bytes(record)):
+            if verify_sea_signature(signer or owner, record.get('sig', ''), _revocation_bytes(record)):
                 return True
     return False
 
@@ -148,14 +148,17 @@ async def load_delegation(delegation_id_value: str, *, forum_id: str, at: int | 
         if snapshot.get('audience') != audience:
             raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation audience differs'})
         at = max(at, through)
+        signer = snapshot.get('currentKey') if owner is not None else None
+        if owner is not None and (not isinstance(signer, str) or not SEA_PUB_RE.fullmatch(signer)):
+            raise SquadAclMisconfigured()
         rows = snapshot.get('rows') or []
         for raw in rows:
-            parsed = _parse_delegation_row(raw, audience, at)
+            parsed = _parse_delegation_row(raw, audience, at, signer)
             if parsed and parsed.delegation_id == delegation_id_value:
                 if owner is not None and parsed.record['principal'] != owner:
                     raise HTTPException(403, detail={'code': 'squad_delegation_wrong_forum',
                                                      'detail': 'Delegation owner differs'})
-                if _delegation_revoked(rows, parsed.delegation_id, parsed.record['principal'], at):
+                if _delegation_revoked(rows, parsed.delegation_id, parsed.record['principal'], at, signer):
                     raise HTTPException(403, detail={'code': 'squad_delegation_revoked', 'detail': 'Delegation revoked'})
                 return parsed
         raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation unavailable'})

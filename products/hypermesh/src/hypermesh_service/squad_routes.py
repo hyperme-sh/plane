@@ -54,6 +54,8 @@ async def account_link_challenge(request: Request, response: Response):
 async def account_link_submit(body: LinkSubmit, request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     auth = await bots.owner(request)
+    if getattr(getattr(request, 'state', None), 'squad_principal', body.sea_pubkey) != body.sea_pubkey:
+        raise HTTPException(403, 'Squad owner differs')
     async with get_session_maker()() as session:
         async with session.begin():
             await set_current_tenant_id_guc(session, auth['tenant_id'])
@@ -91,6 +93,8 @@ async def account_link_delete(link_id: UUID, request: Request, response: Respons
 async def bot_binding(body: BotBinding, request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     auth = await bots.owner(request)
+    if getattr(getattr(request, 'state', None), 'squad_principal', body.owner_sea_pubkey) != body.owner_sea_pubkey:
+        raise HTTPException(403, 'Squad owner differs')
     async with get_session_maker()() as session:
         async with session.begin():
             await set_current_tenant_id_guc(session, auth['tenant_id'])
@@ -103,6 +107,8 @@ async def bot_binding(body: BotBinding, request: Request, response: Response):
 
 
 async def _owner_sub(request: Request) -> str:
+    if getattr(getattr(request, 'state', None), 'squad_subject', None):
+        return request.state.squad_subject
     from hypermesh_service.lease_auth import _tenant_session_claims
     from hypermesh_service.site_auth import bearer_secret
     claims = _tenant_session_claims(bearer_secret(request) or '')
