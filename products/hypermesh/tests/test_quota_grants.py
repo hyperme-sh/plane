@@ -198,6 +198,18 @@ async def _assert_grant_and_offer(http_client, app, tenant, dsn, renter, offer):
         rows = await db.execute("SELECT actor, reason FROM hypermesh_accounting_grant_audit ORDER BY created_at")
         assert await rows.fetchall() == [("operator-a", "Initial allocation")] * 2
 
+    tokens = grant_body(org, kind="organization", amount=200)
+    tokens["quantity"]["unit"] = "tokens"
+    conflict = await http_client.post(PATH, headers=headers | {"Idempotency-Key": "organization"}, json=tokens)
+    assert conflict.status_code == 409
+    for _ in range(2):
+        funded = await http_client.post(PATH, headers=headers | {"Idempotency-Key": "ai-tokens"}, json=tokens)
+        assert funded.status_code == 200, funded.text
+        assert funded.json()["available"] == tokens["quantity"]
+    scope = Scope(str(tenant), f"org:{org}")
+    assert (await lease_backend.balance(scope, "tokens")).available.amount == 200
+    assert (await lease_backend.balance(scope, "milliseconds")).available.amount == 3600000
+
 
 async def test_internal_organization_reads_follow_current_lease_authority(http_client, app, tenant_a, monkeypatch):
     from types import SimpleNamespace

@@ -518,18 +518,20 @@ def ensure_accounting_grant_schema(engine):
 def _quota_grant_schema(connection):
     from hypermesh_service.owner_version import bundle_path
 
-    ddl = bundle_path().with_name("0039.sql").read_text()
-    digest = hashlib.sha256(ddl.encode()).hexdigest()
-    applied = connection.scalar(text(
-        "SELECT sha256 FROM plane_feature_schema WHERE name='accounting_grant_audit'"
-    ))
-    if applied is None:
-        connection.exec_driver_sql(ddl)
-        connection.execute(text(
-            "INSERT INTO plane_feature_schema VALUES ('accounting_grant_audit', :digest)"
-        ), {"digest": digest})
-    elif applied != digest:
-        raise ValueError("Plane quota grant migration identity differs")
+    for path, name in ((bundle_path().with_name("0039.sql"), "accounting_grant_audit"),
+                           (bundle_path().with_name("0075.sql"), "accounting_token_grants")):
+        ddl = path.read_text()
+        digest = hashlib.sha256(ddl.encode()).hexdigest()
+        applied = connection.scalar(text(
+            "SELECT sha256 FROM plane_feature_schema WHERE name=:name"
+        ), {"name": name})
+        if applied is None:
+            connection.exec_driver_sql(ddl)
+            connection.execute(text(
+                "INSERT INTO plane_feature_schema VALUES (:name, :digest)"
+            ), {"name": name, "digest": digest})
+        elif applied != digest:
+            raise ValueError("Plane quota grant migration identity differs")
 
 
 def _admission_runtime_tag_schema(connection):
@@ -728,6 +730,7 @@ def _domain_schema(connection):
         ("acl_contact_lanes", base.with_name("0071.sql")),
         ("retired_replacements", base.with_name("0072.sql")),
         ("benchmark_revision", base.with_name("0073.sql")),
+        ("ai_persistence", base.with_name("0074.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

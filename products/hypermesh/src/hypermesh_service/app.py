@@ -116,6 +116,7 @@ def create_app(
         from hypermesh_service.quota_grants import QuotaGrants
 
         grant_database = accounting_database_url(os.environ, settings.database_url)
+        app.state.ai_database = accounting_database_url({}, settings.database_url) if enable_db_middleware else None
         app.state.quota_grants = (
             QuotaGrants(grant_database)
             if neutral is not None and neutral.mode == "internal" and grant_database else None
@@ -271,6 +272,7 @@ def create_app(
         auth_relay = None
         budget_relay = None
         membership_relay = None
+        ai_relay = None
         listing_relay = None
         meter_relay = None
         if enable_db_middleware and test_event_sink is None:
@@ -281,9 +283,12 @@ def create_app(
             )
             from hypermesh_service.owner_event_relay import start_owner_event_relay, start_auth_relay
             from hypermesh_service.owner_event_relay import start_budget_relay
-            from hypermesh_service.owner_event_relay import start_listing_relay
+            from hypermesh_service.owner_event_relay import start_listing_relay, start_ai_relay
             from hypermesh_service.owner_event_relay import start_membership_relay
             membership_relay = start_membership_relay(
+                settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
+            )
+            ai_relay = start_ai_relay(
                 settings.database_url, outcome_stop, blocked=background_blocked, engine=primary_engine,
             )
             listing_relay = start_listing_relay(
@@ -322,6 +327,8 @@ def create_app(
             if store.meter_sender is not None:store.meter_sender.close()
             if membership_relay is not None:
                 await _join_worker(membership_relay)
+            if ai_relay is not None:
+                await _join_worker(ai_relay)
             if listing_relay is not None:
                 await _join_worker(listing_relay)
             if budget_relay is not None:
@@ -514,6 +521,8 @@ def create_app(
     app.include_router(sea_router, prefix="/api/v1")
     app.include_router(peer_router, prefix='/api/v1')
     app.include_router(consumer_router(), prefix='/api/v1')
+    from hypermesh_service.producer_inbox import router as producer_inbox
+    app.include_router(producer_inbox)
     app.include_router(protection_review_router, prefix="/api/v1")
     from hypermesh_service.gateway_control import router as gateway_control_router
     app.include_router(gateway_control_router, prefix="/api/v1")
@@ -542,6 +551,8 @@ def create_app(
     app.include_router(budget_readiness_router, prefix="/api/v1")
     app.include_router(payment_budgets_router, prefix="/api/v1")
     app.include_router(private_data_router, prefix="/api/v1")
+    from hypermesh_service.ai_data import router as ai_router
+    app.include_router(ai_router, prefix="/api/v1")
     from hypermesh_service.marketplace import router as marketplace_router
     app.include_router(marketplace_router, prefix="/api/v1")
     app.include_router(credential_source_router, prefix="/api/v1")
