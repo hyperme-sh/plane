@@ -2415,5 +2415,37 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
             audit = db.execute(text("SELECT target_id, detail FROM operator_audit WHERE action='role'")).one()
             assert tuple(audit) == (user, {"role_id": role})
             assert db.scalar(text("SELECT count(*) FROM operator_audit WHERE actor='operator'")) == 5
+            db.execute(text("UPDATE operator_audit SET created_at=now()"))
+            db.execute(text("""
+                INSERT INTO operator_audit(id, tenant_id, actor, action, target_kind, target_id, reason, created_at)
+                VALUES (:id, :other, 'foreign', 'role', 'user', 'other', 'foreign', now() + interval '1 day')
+            """), dict(ids, id=uuid.uuid4()))
+            expected = [str(value) for value in db.scalars(text(
+                "SELECT id FROM operator_audit WHERE tenant_id=:tenant ORDER BY id DESC"), ids)]
+
+        read_token = token_hex(32)
+        monkeypatch.setenv(api.USER_OPERATOR_AUDIT, read_token)
+
+        def page(status, *, credential=read_token, session="valid", limit=2, offset=0):
+            response = client.post("/hypermesh/internal/user/operator/audit",
+                                   json=dict(tenant_id=tenant, limit=limit, offset=offset),
+                                   headers={"Authorization": "Bearer " + credential, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                data = response.json()
+                assert data == dict(tenant_id=tenant, limit=limit, offset=offset, items=data["items"])
+                assert all(row["tenant_id"] == tenant for row in data["items"])
+                return [row["id"] for row in data["items"]]
+
+        page(403, credential=token)
+        page(403, session="foreign")
+        page(422, limit=201)
+        page(422, offset=-1)
+        assert page(200) + page(200, offset=2) + page(200, offset=4) == expected
+        assert page(200, offset=5) == []
+        with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         post("membership", 403, group_name=group_name, op="remove")
+        page(403)

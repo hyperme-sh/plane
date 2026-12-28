@@ -15,3 +15,8 @@ authority and bans inside the serializable transaction.
 A missing user returns 404. An unavailable group or role returns 409 so
 User can distinguish the reference error and preserve its public 404.
 Audit failures roll back the edit and any outbox row.
+
+POST `audit` under the same prefix requires `PLANE_USER_OPERATOR_AUDIT_TOKEN`
+and the signed operator session. Plane checks live authority and bans before
+reading the requested tenant. Pages contain tenant_id, limit (1–200), offset
+and items ordered by descending creation time then descending audit UUID.
