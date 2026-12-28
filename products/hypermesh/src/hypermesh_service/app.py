@@ -110,7 +110,10 @@ def create_app(
         primary_engine = persist.engine if isinstance(persist, SqlPersistSession) else None
         from hypermesh_service.peer_inventory import configured as configure_peers
         app.state.peer_inventory = configure_peers(persist)
+        from hypermesh_service.lease_reconciliation import refresh_participants
         store = new_seeded_store(persist)
+        # Unavailable participants fail closed until the reconciliation loop retries.
+        await refresh_participants(store)
         if isinstance(persist, SqlPersistSession):
             from hypermesh_service.managed_lab_fixture import provision
             provision(store, persist)

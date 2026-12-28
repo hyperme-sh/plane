@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -28,10 +29,57 @@ def configured_devices(device_json):
     return devices
 
 
+def invalid(setting):
+    return RuntimeError(f'Invalid shared host capacity authority configuration: HYPERMESH_SHARED_CAPACITY_{setting}')
+
+
+def participant_source(source, device_json):
+    if source == 'database':
+        if device_json is not None:
+            raise invalid('DEVICES conflicts with HYPERMESH_SHARED_CAPACITY_SOURCE')
+        return None
+    if source is not None:
+        raise invalid('SOURCE')
+    try:
+        return configured_devices(device_json)
+    except (ValueError, TypeError, AttributeError):
+        raise invalid('DEVICES') from None
+
+
+def capacity_url(dsn, database, password, identity):
+    try:
+        url = make_url(dsn or '')
+    except (ValueError, SQLAlchemyError):
+        raise invalid('DSN') from None
+    if url.drivername != 'postgresql+psycopg' or url.query.get('sslmode') != 'verify-full' or not url.host:
+        raise invalid('DSN')
+    if database:
+        if identity is not None:
+            raise invalid('MANAGED_IDENTITY_CLIENT_ID conflicts with HYPERMESH_SHARED_CAPACITY_SOURCE')
+        if url.database != 'host_capacity' or not url.username or url.password is not None:
+            raise invalid('DSN')
+        if password is None:  # libpq password file
+            return url
+        if not password.strip():
+            raise invalid('PASSWORD')
+        return url.set(password=password)
+    if password is not None:
+        raise invalid('PASSWORD requires HYPERMESH_SHARED_CAPACITY_SOURCE')
+    if identity is not None:
+        if not url.username or url.password is not None:
+            raise invalid('DSN conflicts with HYPERMESH_SHARED_CAPACITY_MANAGED_IDENTITY_CLIENT_ID')
+        try:
+            if not UUID(identity).int:
+                raise ValueError
+        except ValueError:
+            raise invalid('MANAGED_IDENTITY_CLIENT_ID') from None
+    return url
+
+
 class SharedCapacity:
     def __init__(self, devices, engine, *, database_source=False):
         self.database_source = database_source
-        self.devices = devices
+        self._devices = devices
         self.engine = engine
 
     @classmethod
@@ -43,32 +91,8 @@ class SharedCapacity:
         password = os.environ.get('HYPERMESH_SHARED_CAPACITY_PASSWORD')
         if all(value is None for value in (device_json, dsn, identity, source, password)):
             return None
-        try:
-            if source == 'database' and device_json is None:
-                devices = set()
-            elif source is None:
-                devices = configured_devices(device_json)
-            else:
-                raise ValueError
-            url = make_url(dsn or '')
-            if url.drivername != 'postgresql+psycopg' or url.query.get('sslmode') != 'verify-full' or not url.host:
-                raise ValueError
-            if source == 'database':
-                if (url.database != 'host_capacity' or not url.username or url.password is not None
-                        or identity is not None):
-                    raise ValueError
-                if password is not None:
-                    if not password:
-                        raise ValueError
-                    url = url.set(password=password)
-            elif password is not None:
-                raise ValueError
-            if identity is not None and (
-                not UUID(identity).int or not url.username or url.password is not None
-            ):
-                raise ValueError
-        except (ValueError, TypeError, AttributeError, SQLAlchemyError):
-            raise RuntimeError('Invalid shared host capacity authority configuration') from None
+        devices = participant_source(source, device_json)
+        url = capacity_url(dsn, source == 'database', password, identity)
         engine = create_engine(url, pool_pre_ping=True, hide_parameters=True,
                                connect_args={'connect_timeout': 3, 'options': '-c statement_timeout=4000'},
                                **pool_options(CAPACITY_CONNECTIONS))
@@ -89,10 +113,20 @@ class SharedCapacity:
 
         return cls(devices, engine, database_source=source == 'database')
 
+    @property
+    def participants_loaded(self):
+        return self._devices is not None
+
+    @property
+    def devices(self):
+        if not self.participants_loaded:
+            raise HTTPException(503, 'Shared capacity participants not loaded')
+        return self._devices
+
     def refresh_devices(self):
         if self.database_source:
             rows = self._read('SELECT tenant_id, device_id FROM host_capacity.my_devices()')
-            self.devices = {(tenant, device) for tenant, device in rows}
+            self._devices = {(tenant, device) for tenant, device in rows}
 
     def covers(self, lease):
         return (lease.tenant_id, lease.device_id) in self.devices
@@ -101,7 +135,11 @@ class SharedCapacity:
         try:
             with self.engine.begin() as connection:
                 return connection.execute(text(statement), parameters).all()
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
+            logging.getLogger(__name__).warning(
+                'Capacity read failed: %s SQLSTATE=%s', type(exc).__name__,
+                getattr(getattr(exc, 'orig', None), 'sqlstate', None),
+            )
             raise HTTPException(503, 'Shared host capacity authority unavailable') from None
 
     async def reserve(self, lease):

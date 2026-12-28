@@ -39,3 +39,5 @@ Production uses a private pgpass entry. TEST passes the dedicated Key Vault
 value through `HYPERMESH_SHARED_CAPACITY_PASSWORD` in Plane's private environment.
 The inventory installer remains the writer. A discovery sweep cannot create
 participants or change reservations.
+
+Plane reads participants before serving requests. If the first read fails, participant checks return 503 and the reconciliation loop retries before processing leases. Later read failures preserve the last successful snapshot. A successful empty result clears it.
