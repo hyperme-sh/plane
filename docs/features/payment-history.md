@@ -53,3 +53,11 @@ with the dedicated PLANE_PAYMENT_INVOICE_TOKEN bearer. The reply echoes the
 tenant and billing UUIDs. A missing or foreign record yields null entitlement.
 Only a succeeded stripe_invoice in invoice scope is eligible. Other records
 return eligible false with no user ID. This read never grants access itself.
+
+## Payment obligations
+
+Payment posts an empty JSON object to /api/v1/hypermesh/internal/payments/{tenant}/obligations
+with a dedicated PLANE_PAYMENT_OBLIGATIONS_TOKEN bearer. Plane returns the tenant ID
+and allocated obligations ordered by observation time and lease ID from one
+read-only snapshot. Missing or inconsistent billing evidence fails the read.
+Transfer identifiers and raw metadata stay in Plane. No payout is executed.

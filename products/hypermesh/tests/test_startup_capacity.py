@@ -169,6 +169,26 @@ def test_mismatch_never_selects_another_tenant(rows, monkeypatch):
     assert " candidate" not in capacity.report(store, states)
 
 
+@pytest.mark.parametrize("grant,expected", [(None, "grant_needed"), ("redacted", "grant_pending")])
+def test_pending_lab_without_host_name(rows, grant, expected):
+    host = rows["devices"]["host"]
+    host.update(serial="managed-fleet:shared:agx64-1", host_name=None, enrolled=False,
+                host_org_id=capacity.PRIMARY, enroll_token_prefix=grant)
+    rows["catalog"][CATALOG]["benchmark_revision"] = uuid4()
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    devices = list(store.devices_for(TENANT).values())
+    lines = list(capacity.lab_report(store, devices, ["agx64-1", "halo395-1"]))
+    assert len(lines) == 7
+    assert f"TEST lab agx-large {expected}" in lines
+    assert "TEST lab amd-ryzen-ai-max-395 missing" in lines
+    assert "TEST lab nx-volume undeclared" in lines
+    assert f"TEST lab {CATALOG} registered" in lines
+    assert f"TEST lab {capacity.CATALOGS[1]} no_revision" in lines
+    assert not any("redacted" in line or "agx64" in line for line in lines)
+    assert capacity.lab_state(devices * 2, "agx64-1", "agx-large") == "ambiguous"
+    assert capacity.lab_state(devices, "agx64-1", "nx-volume") == "conflict"
+
+
 @pytest.mark.parametrize("condition,expected", [
     ("ready", "candidate"), ("empty", "unavailable"), ("held", "unavailable"),
     ("inactive", "unavailable"), ("uncertified", "unavailable"), ("pending", "tunnel_pending"),
