@@ -97,7 +97,7 @@ async def test_production_onboarding_reserves_capacity_for_active_leases(tenant_
         assert set(args.values()) == {device.tenant_id, device.host_org_id, *(row.device_id for row in idle)}
 
 
-@pytest.mark.parametrize("failure", ["none", "green", "production", "production-reuse", "busy", "hold", "retired", "program", "commit"])
+@pytest.mark.parametrize("failure", ["none", "green", "draining", "selling", "missing", "uncertified", "loaded", "production", "production-reuse", "busy", "hold", "retired", "program", "commit"])
 async def test_endpoint_rechecks_authority_before_commit_and_never_updates_device(monkeypatch, failure):
     device, gateway = fixtures()
     production = failure in ("production", "production-reuse")
@@ -107,9 +107,14 @@ async def test_endpoint_rechecks_authority_before_commit_and_never_updates_devic
         monkeypatch.setenv("HYPERMESH_PRIMARY_GATEWAY_ID", str(gateway.id))
         monkeypatch.setenv("HYPERMESH_PRODUCTION_WG_ENDPOINT", "wireguard.example.com:51820")
         monkeypatch.setenv("HYPERMESH_PRODUCTION_WG_OVERLAY", "10.78.0.0/24")
-    existing = [onboarding.idle_peer(device, gateway, [])[0]] if failure == "production-reuse" else []
-    if failure == "green":
+    existing = [onboarding.idle_peer(device, gateway, [])[0]] if failure in ("production-reuse", "draining", "selling", "uncertified", "loaded") else []
+    if failure in ("draining", "selling", "missing", "loaded", "uncertified"):
+        device.sell_state = "draining" if failure == "draining" else "selling"
+    if failure == "loaded":
+        device.loaded_catalog_id = "busy"
+    if failure in ("green", "draining", "selling", "missing", "loaded"):
         device.path_b_state = "green"
+    posture = device.sell_state, device.path_b_state
     body = OnboardingCheck(protocol_version=1, request_id=uuid.uuid4(),
                            device_id=device.id, nonce=secrets.token_hex(32))
     secret = "hm_dev_" + secrets.token_urlsafe(24)
@@ -162,10 +167,10 @@ async def test_endpoint_rechecks_authority_before_commit_and_never_updates_devic
     monkeypatch.setattr(onboarding, "authenticated_snapshot", auth)
     monkeypatch.setattr(onboarding, "get_session_maker", lambda: Session)
     monkeypatch.setattr(onboarding, "set_current_tenant_id_guc", guc)
-    if failure not in ("none", "green", "production", "production-reuse"):
+    if failure not in ("none", "green", "draining", "selling", "production", "production-reuse"):
         with pytest.raises(HTTPException) as caught:
             await onboarding.prepare_onboarding_tunnel(request,body,Response())
-        assert caught.value.status_code == {"busy":409,"hold":409,"retired":410,"program":409,"commit":503}[failure]
+        assert caught.value.status_code == {"missing":409,"loaded":409,"uncertified":409,"busy":409,"hold":409,"retired":410,"program":409,"commit":503}[failure]
         assert "private error" not in str(caught.value.detail)
         if failure != "commit": assert "peer" not in calls and "commit" not in calls
     else:
@@ -182,7 +187,7 @@ async def test_endpoint_rechecks_authority_before_commit_and_never_updates_devic
             assert result["tunnel"]["endpoint"] == "wireguard.example.com:51820"
             assert result["tunnel"]["client_address"] == "10.78.0.2/32"
             assert result["tunnel"]["probe_address"] == "10.78.0.1"
-    assert device.sell_state == "paused" and device.path_b_state == ("green" if failure == "green" else "uncertified")
+    assert (device.sell_state, device.path_b_state) == posture
 
 
 def test_peer_rows_written_by_other_replica_are_reloaded():
