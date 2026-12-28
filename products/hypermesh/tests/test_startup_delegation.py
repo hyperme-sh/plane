@@ -68,3 +68,16 @@ def test_lost_binding_or_expiry_cannot_serve():
     row = delegation.contract("renter", uuid4(), NOW)
     assert not delegation.still_eligible(None, row, set(), {}, NOW)
     assert not delegation.still_eligible(None, row, set(delegation.SCOPES.values()), {}, row.contract_until)
+
+
+def test_recipient_key_projection(monkeypatch):
+    from types import SimpleNamespace
+    from hypermesh_service import api_keys
+
+    scope = delegation.SCOPES["renter"]
+    def key(tenant=scope.tenant, org=scope.organization, kind="renter", fp="a"):
+        return SimpleNamespace(tenant_id=tenant, organization_id=org, kind=kind, fingerprint=fp * 64)
+
+    rows = [key(), key(tenant=uuid4(), fp="b"), key(org=uuid4(), fp="c"), key(kind="ir", fp="d")]
+    monkeypatch.setattr(api_keys, "scoped_discovery", lambda *args: (set(), set(), rows))
+    assert delegation.recipient_keys(None, None, scope) == ["a" * 64]

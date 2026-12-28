@@ -92,6 +92,14 @@ def still_eligible(store, lease, bound, certified, now):
                 and host_state(store, device, now, current=lease.id) == "candidate")
 
 
+def recipient_keys(request, store, scope):
+    from hypermesh_service.api_keys import scoped_discovery
+
+    _, _, active = scoped_discovery(request, store, scope.tenant)
+    return sorted({key.fingerprint for key in active if key.tenant_id == scope.tenant
+                   and key.organization_id == scope.organization and key.kind == "renter"})
+
+
 async def authorized(store, lease, now):
     """Recheck the grant at activation and before distributing an active ticket."""
     if not enabled() or lease.status not in (LeaseStatus.STARTING, LeaseStatus.ACTIVE):

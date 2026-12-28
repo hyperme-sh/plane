@@ -2821,10 +2821,15 @@ async def gateway_list_tickets(request: Request) -> GatewayTicketPull:
     for issued in live:
         lease = leases.get(issued.lease_id)
         delegated = None
+        fingerprints = []
         if lease is not None and lease.ruleset_version == startup_delegation.RULE:
             if not await startup_delegation.authorized(store, lease, now):
                 continue
-            delegated = startup_delegation.beneficiary(lease).tenant
+            scope = startup_delegation.beneficiary(lease)
+            fingerprints = startup_delegation.recipient_keys(request, store, scope)
+            if not fingerprints:
+                continue
+            delegated = scope.tenant
         path_b = (
             devices[issued.device_id].path_b_state
             if issued.device_id in devices
@@ -2844,7 +2849,8 @@ async def gateway_list_tickets(request: Request) -> GatewayTicketPull:
                 activated_at=lease.activated_at if lease is not None else None,
                 renter_organization_id=lease.renter_organization_id if lease is not None else None,
                 digest_meters=digest_meter_selection(lease),
-            ).model_copy(update={"delegated_tenant_id": delegated})
+            ).model_copy(update={"delegated_tenant_id": delegated,
+                                 "delegated_key_fingerprints": fingerprints})
         )
     from hypermesh_service.api_keys import ticket_registry
     renter_keys, ir_keys, revoked_keys, scoped_keys = ticket_registry(request, store, record.tenant_id)

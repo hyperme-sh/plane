@@ -74,3 +74,7 @@ on that row of the marketplace Gateway pull. The device stays in the
 marketplace. Expiry or loss of eligibility uses normal stop and revocation.
 Physical release still requires stop confirmation. Rebuilds never import
 old tickets or release an uncertain physical reservation.
+
+Each delegated row carries delegated_key_fingerprints for active renter
+keys of its recipient organization only. These do not enter the marketplace
+key registry. Gateway still validates the presented key and its scope.
