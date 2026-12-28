@@ -72,6 +72,7 @@ jobs:
           products/hypermesh/tests/test_payment_budgets.py
           products/hypermesh/tests/test_payment_history.py
           products/hypermesh/tests/test_credential_source.py
+          products/hypermesh/tests/test_data_credentials.py
           products/hypermesh/tests/test_acl_journals.py
           products/hypermesh/tests/test_acl_vault.py
           products/hypermesh/tests/test_room_webhooks.py
@@ -202,6 +203,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_user_search
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_organization_search
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_console_authority
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_peers
 
   package:
     # Untrusted fork PRs never run this package job.

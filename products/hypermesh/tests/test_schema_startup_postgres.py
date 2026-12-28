@@ -2958,3 +2958,56 @@ def test_operator_console_authority(operator_tenant, monkeypatch):
         with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         check(403)
+
+
+def test_operator_peers(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_peers as api
+
+    engine, ids = operator_tenant
+    tenant = str(ids["tenant"])
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    read, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_PEER_READ, read)
+    monkeypatch.setenv(api.USER_PEER_WRITE, write)
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt",
+                        {"valid": dict(sub="operator", tenant_id=tenant)}.get)
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE operator_audit ADD CHECK (reason <> 'reject')")
+        db.execute(text("""
+            INSERT INTO operator_peers(id,tenant_id,display_name,base_url,peer_tenant_id,
+                                       last_health_ok,last_health_detail,checked_at)
+            VALUES (:id,:other,'foreign','https://foreign.invalid','external',false,'down',now())
+        """), dict(ids, id=uuid.uuid4()))
+    with TestClient(app) as client:
+        def post(path, token, status=200, *, session="valid", **fields):
+            reply = client.post("/hypermesh/internal/user/operator/peers/" + path,
+                                json=dict(tenant_id=tenant, **fields),
+                                headers={"Authorization": "Bearer " + token, "X-Tenant-ID": tenant,
+                                         "X-Operator-Session": session})
+            assert reply.status_code == status
+            if status == 200:
+                assert reply.headers["cache-control"] == "no-store"
+                return reply.json()
+
+        peer = dict(display_name="Lab", base_url="https://peer.invalid", peer_tenant_id="external",
+                    last_health_ok=False, last_health_detail="offline")
+        post("save", read, 403, **peer)
+        post("list", write, 403)
+        post("save", write, 403, session="invalid", **peer)
+        post("save", write, 503, **dict(peer, display_name="reject"))
+        assert post("list", read)["items"] == []
+        saved = post("save", write, **peer)
+        assert post("list", read) == dict(tenant_id=tenant, items=[saved], more=False)
+        assert post("list", read, after=dict(id=saved["id"], checked_at=saved["checked_at"]))["items"] == []
+        with engine.begin() as db:
+            audit = db.execute(text("SELECT actor,target_id,detail FROM operator_audit WHERE action='peer_save'")).one()
+            assert tuple(audit) == ("operator", saved["id"], {"health": "down"})
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        post("list", read, 403)
+        post("save", write, 403, **peer)
