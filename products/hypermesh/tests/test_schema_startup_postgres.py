@@ -2279,3 +2279,62 @@ def test_lease_payment_postgres(owner_schema, monkeypatch):
                 db.execute(text("UPDATE billing_records SET metadata=CAST(:meta AS jsonb) WHERE id=:id"),
                            dict(meta=json.dumps({key: str(uuid.uuid4())}), id=billing))
             assert client.post(path, json=body).status_code == 409
+
+
+def test_organization_links(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import organization_links as api
+    from hypermesh_service.data_credentials import USER_ORG_DIRECTORY
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    create, read, write, directory = (token_hex(32) for _ in range(4))
+    for name, value in [(api.USER_ORG_CREATE, create), (api.USER_IDP_READ, read),
+                        (api.USER_IDP_WRITE, write), (USER_ORG_DIRECTORY, directory)]:
+        monkeypatch.setenv(name, value)
+    tenant, other = str(ids["tenant"]), str(ids["other"])
+    with TestClient(app) as client:
+        def post(path, token, status=200, *, scope=tenant, header=None, **fields):
+            response = client.post("/hypermesh/internal/user/organization-" + path,
+                                   json=dict(tenant_id=scope, **fields),
+                                   headers={"Authorization": "Bearer " + token, "X-Tenant-ID": header or scope})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+            return response.json()
+
+        post("create", directory, 403, legal_name="Acme")
+        post("create", create, 403, header=other, legal_name="Acme")
+        org = post("create", create, legal_name="Acme")
+        assert org["tenant_id"] == tenant and org["legal_name"] == "Acme"
+        post("create", create, 409, legal_name="Acme")
+        target = dict(organization_id=org["id"])
+        key = dict(provider="google", external_key="example.org")
+        fields = dict(**target, **key, linked_by_sub="operator")
+        post("idp/link", read, 403, **fields)
+        post("idp/link", create, 403, **fields)
+        post("idp/link", write, 404, scope=other, **fields)
+        post("idp/link", write, 422, **dict(fields, external_key="Example.org."))
+        post("idp/list", directory, 403, **target)
+        post("idp/list", read, 404, scope=other, **target)
+        assert post("idp/list", read, **target)["items"] == []
+        link = post("idp/link", write, **fields)
+        assert link == dict(id=link["id"], tenant_id=tenant, **target, **key)
+        second = post("create", create, legal_name="Second")
+        post("idp/link", write, 409, **dict(fields, organization_id=second["id"]))
+        post("idp/match", read, 404, scope=other, **key)
+        assert post("idp/match", read, **key) == link
+        assert post("idp/list", read, **target)["items"] == [link]
+        remove = dict(**target, link_id=link["id"])
+        post("idp/unlink", write, 404, **dict(remove, organization_id=second["id"]))
+        post("idp/unlink", read, 403, **remove)
+        assert post("idp/unlink", write, **remove) == dict(tenant_id=tenant, **remove)
+        post("idp/match", read, 404, **key)
+        with engine.begin() as db:
+            db.execute(text("UPDATE tenants SET is_active=false WHERE id=:tenant"), ids)
+        post("create", create, 403, legal_name="Inactive")

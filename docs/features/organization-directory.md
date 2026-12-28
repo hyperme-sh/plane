@@ -12,3 +12,21 @@ The `X-Tenant-ID` header must match the active tenant in `tenant_id`.
   matching. The result echoes tenant, original query, limit (1–500, default
   50) and offset (default 0). It includes items and total from one read-only
   snapshot. User must never substitute this search for a member-only page.
+
+## Organization creation and external identity
+
+All operations use the same private prefix and matching active tenant header.
+User authorizes the administrator and verifies provider ownership before linking.
+
+* `organization-create` uses `PLANE_USER_ORG_CREATE_TOKEN`. Send a legal name
+  of 1–512 characters. Plane assigns an ID and returns the organization.
+  Duplicate names within a tenant return 409.
+* `organization-idp/link` uses `PLANE_USER_IDP_WRITE_TOKEN`. Send
+  `organization_id`, `provider`, normalized `external_key` and `linked_by_sub`.
+  Plane locks the tenant and organization and inserts once. The same tenant,
+  provider and key cannot be reassigned by another insertion (409).
+  `organization-idp/unlink` requires both organization ID and link ID.
+* `organization-idp/list` and `organization-idp/match` use
+  `PLANE_USER_IDP_READ_TOKEN`. List by organization ID in provider and key
+  order. Match by provider and key. Responses omit the linking subject.
+  Missing or foreign targets return 404.
