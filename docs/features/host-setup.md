@@ -115,3 +115,11 @@ Failed assignments retry after an hour. Busy or blocked devices are rechecked
 after five minutes. GET /api/v1/hypermesh/fleet/admin/automatic/{class_id}
 lists active request IDs. Inspect admin/actions/{request_id} for per-device
 reasons or PUT admin/actions/{request_id}/cancel to stop future assignment.
+
+## Recovery after maintenance or failed activation
+
+A registered Host with green Path B may probe its existing idle WireGuard peer
+while draining after maintenance or reporting selling after a failed start.
+Plane rechecks identity, class, holds and loaded work under the allocation lock.
+Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
+refresh liveness or change the reported posture.
