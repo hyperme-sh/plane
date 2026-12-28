@@ -343,3 +343,15 @@ class separately from lab admission. A current heartbeat falls within the
 tenant fleet health window and is no later than the observation time.
 Missing, stale, future and unavailable readings cannot confirm freshness.
 The report omits device identifiers and timestamps.
+
+### Ban checks during concurrent Host requests
+
+Plane waits for User while processing Host requests. User calls back to
+`POST /api/v1/hypermesh/internal/user/active-ban` before answering. If all
+ordinary HTTP database permits belong to those waiting requests, the
+callback must still be able to finish. Plane admits one such read at a time
+per middleware instance independently of those permits. The handler uses
+the existing primary pool for its own read-only transaction and sets the
+tenant there. It needs no outer async database checkout. The database
+guard, dedicated service credential, tenant checks and failure responses
+still apply. An unavailable ban decision never grants access.
