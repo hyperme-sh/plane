@@ -4,7 +4,9 @@ import os
 import time
 from uuid import UUID
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 from fastapi import HTTPException
@@ -26,7 +28,7 @@ class LabRequest(BaseModel):
     alias: str = Field(pattern=r"^[a-z0-9-]{1,63}$")
     issued: int = Field(strict=True, gt=0)
     device_id: UUID | None = None
-    signature: str = Field(max_length=88)
+    signature: str = Field(max_length=256)
 
     def message(self):
         action = f"grant/{self.device_id}" if self.device_id else "observe"
@@ -39,10 +41,16 @@ def authorize(body, tenant, now):
         raise HTTPException(403, "Unavailable TEST controller")
     try:
         public = load_der_public_key(base64.b64decode(key, validate=True))
-        if not isinstance(public, Ed25519PublicKey) or not 0 <= now - body.issued < 60:
+        if not 0 <= now - body.issued < 60:
             raise ValueError
-        public.verify(base64.b64decode(body.signature, validate=True), body.message())
-    except (ValueError, InvalidSignature):
+        signature = base64.b64decode(body.signature, validate=True)
+        if isinstance(public, Ed25519PublicKey):
+            public.verify(signature, body.message())
+        elif isinstance(public, ec.EllipticCurvePublicKey) and public.key_size >= 384:
+            public.verify(signature, body.message(), ec.ECDSA(hashes.SHA384()))
+        else:
+            raise ValueError
+    except (ValueError, InvalidSignature, UnsupportedAlgorithm):
         raise HTTPException(401, "Invalid TEST controller request") from None
 
 
@@ -108,8 +116,6 @@ def grant(session, row, body):
 
 def verify_fixture(session, row, body, presented):
     """Only an owner-issued TEST grant can select the synthetic account path."""
-    if not row.serial.startswith(SHARED_SERIAL_PREFIX) or body.host_name not in aliases():
-        raise HTTPException(403, "Declared TEST lab required")
     issued = session.scalar(text("""
         SELECT lab_controller_last_issue FROM hypermesh_devices
         WHERE tenant_id=:tenant AND host_org_id=:org AND id=:device
@@ -117,6 +123,8 @@ def verify_fixture(session, row, body, presented):
     """), dict(tenant=UUID(TENANT), org=UUID(PRIMARY), device=row.id, digest=presented, version=TERMS))
     if issued is None and body.synthetic_terms_version is None:
         return
+    if not row.serial.startswith(SHARED_SERIAL_PREFIX) or body.host_name not in aliases():
+        raise HTTPException(403, "Declared TEST lab required")
     if (body.synthetic_terms_version != TERMS or issued is None
             or not os.getenv("PLANE_TEST_LAB_CONTROLLER_SPKI")
             or os.getenv("PLANE_TEST_LAB_TERMS") != TERMS

@@ -250,7 +250,7 @@ POST `/api/v1/hypermesh/agent/test-lab-controller` with marketplace
 `X-Tenant-ID` and JSON fields `alias`, `issued` (Unix seconds), optional
 `device_id` and `signature`. Sign UTF-8
 `plane-lab-v1/{tenant}/{primary_org}/{alias}/{action}/{issued}`
-with the dedicated Ed25519 key. Use standard base64 for the signature.
+with the dedicated key (Ed25519 or ECDSA/SHA-384 with a 384-bit or larger curve). Use standard base64 for the signature.
 The action is `observe` without a device or `grant/{device_id}` with the
 current pending UUID. Requests expire in 60 seconds. Each grant advances
 a per-device timestamp under row lock. An observation returns only id,

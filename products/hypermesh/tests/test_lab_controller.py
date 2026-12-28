@@ -76,3 +76,23 @@ def test_fixture_requires_matching_fresh_grant(monkeypatch, signed):
     body.synthetic_terms_version = None
     with pytest.raises(HTTPException):
         lab.verify_fixture(session, row, body, "digest")
+
+
+def test_unrelated_shared_token_does_not_require_lab_declaration(monkeypatch):
+    session = Mock()
+    session.scalar.return_value = None
+    monkeypatch.setattr(lab, "aliases", Mock(side_effect=AssertionError))
+    lab.verify_fixture(session, SimpleNamespace(id=uuid4()), SimpleNamespace(synthetic_terms_version=None), "other")
+
+
+def test_controller_key_rotation(monkeypatch, signed):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.generate_private_key(ec.SECP384R1())
+    public = key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    monkeypatch.setenv("PLANE_TEST_LAB_CONTROLLER_SPKI", base64.b64encode(public).decode())
+    with pytest.raises(HTTPException):
+        lab.authorize(signed, UUID(lab.TENANT), signed.issued)
+    signature = key.sign(signed.message(), ec.ECDSA(hashes.SHA384()))
+    signed.signature = base64.b64encode(signature).decode()
+    lab.authorize(signed, UUID(lab.TENANT), signed.issued)
