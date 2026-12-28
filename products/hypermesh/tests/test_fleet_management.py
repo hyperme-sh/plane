@@ -362,3 +362,46 @@ async def test_automatic_late_lab_and_cancellation(endpoint):
     cancel = f"{BASE}/admin/actions/{plans[0]['request_id']}/cancel"
     assert (await client.put(cancel, headers=admin)).status_code == 200
     assert not await execution.dispatchable(device, job)
+
+
+def test_verifier_assignment_contract(monkeypatch):
+    from types import SimpleNamespace as Obj
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from starlette.datastructures import Headers
+    from hypermesh_service import verifier_assignment as verifier
+    from hypermesh_service.fleet_management import AssignmentLookup
+
+    body = AssignmentLookup(tenant_id=uuid4(), device_id=uuid4(), job_id=uuid4(),
+                            environment="test", network="hyperme.sh")
+    token = secrets.token_hex(32)
+    monkeypatch.setenv(verifier.CREDENTIAL_SETTING, token)
+    monkeypatch.setenv("PLANE_ORACLES_ASSIGNMENT_TENANT", str(body.tenant_id))
+    monkeypatch.setenv("PLANE_ORACLES_ASSIGNMENT_ENVIRONMENT", "test")
+    monkeypatch.setenv("HYPERMESH_NETWORK_ID", body.network)
+    request = Obj(headers=Headers({"authorization": "Bearer " + token}))
+    verifier.authorize(request, body)
+    with pytest.raises(HTTPException):
+        verifier.authorize(Obj(headers=Headers()), body)
+    for key, wrong in [("environment", "production"), ("tenant_id", uuid4()), ("network", "other")]:
+        with pytest.raises(HTTPException):
+            verifier.authorize(request, body.model_copy(update={key: wrong}))
+    now, revision, lease = datetime.now(UTC), uuid4(), uuid4()
+    plan = Obj(id=uuid4(), network=body.network, terms={"action": {"revision_id": str(revision)}})
+    device = Obj(host_org_id=uuid4(), class_id="agx-large", hardware_shape_signature="shape",
+                 observed_environment_hash="env")
+    monkeypatch.setattr(verifier, "postponed", lambda d: False)
+    job = Obj(id=body.job_id, device_id=body.device_id, tenant_id=body.tenant_id,
+              environment_hash="env", until=now + timedelta(seconds=30), catalog_id="llama",
+              runtime="nvidia", image_ref="image", suite_id="thin-v1", file_hash="hash",
+              lab_binding=dict(approval={"task": "chat"}, network=plan.network,
+                  fleet_plan_id=str(plan.id), benchmark_lease_id=str(lease), backend="cuda-jetson",
+                  model_revision=str(revision), owner_id=str(device.host_org_id),
+                  class_id=device.class_id, hardware_shape_signature="shape"))
+    assert verifier.current(job, device, plan, revision, lease, now)
+    assert not verifier.current(job, device, plan, uuid4(), lease, now)
+    assert not verifier.current(job, device, plan, revision, lease, job.until)
+    assert "owner_id" not in verifier.evidence(body, job)
+    assert verifier.evidence(body, job)["revision_id"] == str(revision)
+    assert "cancelled_at IS NULL" in str(verifier.active_query(body, now))

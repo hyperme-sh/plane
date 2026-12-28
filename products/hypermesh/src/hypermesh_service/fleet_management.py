@@ -626,3 +626,17 @@ async def automatic_status(request: Request, class_id: str):
         return {"reason": reason if host else "no-matching-host",
                 "plans": [{"request_id": p.id, "revision_id": p.terms["action"]["revision_id"]}
                           for p in plans]}
+
+
+class AssignmentLookup(Strict):
+    tenant_id: UUID
+    device_id: UUID
+    job_id: UUID
+    network: str = Field(min_length=1, max_length=254)
+    environment: Literal["test", "production"]
+
+
+@router.post("/verifier/assignment")
+async def verifier_assignment(request: Request, body: AssignmentLookup):
+    from hypermesh_service.verifier_assignment import lookup
+    return await lookup(request, body)
