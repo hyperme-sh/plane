@@ -2612,6 +2612,51 @@ def test_refund_journal_postgres(journal_record, monkeypatch):
             assert client.post(path, json=body).status_code == 409
 
 
+def test_transfer_journal_postgres(journal_record, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import bank_journal
+
+    engine, tenant, billing, insert = journal_record
+    app = FastAPI()
+    app.include_router(bank_journal.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    bank = token_hex(32)
+    monkeypatch.setenv(bank_journal.TRANSFER_JOURNAL, token)
+    monkeypatch.setenv(bank_journal.BANK_JOURNAL, bank)
+    scope = dict(tenant_id=tenant, billing_record_id=billing)
+    transfer = dict(scope, owner_dispatch={"prepared": {"state": scope}, "posts": [{"status": "unknown"}]})
+    metadata = dict(stripe_connect_transfer=transfer, pending_refund={"private": True})
+    insert(metadata)
+    with TestClient(app) as client:
+        def read(target=tenant, operation="transfer"):
+            return client.post(f"/hypermesh/internal/payments/{target}/{operation}-journal",
+                               json={"billing_id": billing})
+
+        assert read().status_code == 403
+        client.headers["Authorization"] = "Bearer " + bank
+        assert read().status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        assert read(operation="bank").status_code == 403
+        response = read()
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == dict(tenant_id=tenant, billing_id=billing, journal=transfer)
+        other = str(uuid.uuid4())
+        assert read(other).json() == dict(tenant_id=other, billing_id=billing, journal=None)
+        insert(metadata, "commitment")
+        assert read().json()["journal"] is None
+        insert({"pending_refund": {}})
+        assert read().json()["journal"] is None
+        for bad in ({}, dict(scope, tenant_id=other), dict(scope, billing_record_id=other),
+                    dict(scope, owner_dispatch={"prepared": {"state": dict(scope, tenant_id=other)}})):
+            insert({"stripe_connect_transfer": bad})
+            assert read().status_code == 409
+
+
 def test_bank_journal_postgres(journal_record, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
