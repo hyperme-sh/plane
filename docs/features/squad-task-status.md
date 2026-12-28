@@ -1,0 +1,34 @@
+# Owner read of a delegated Squad task
+
+[HM-023](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md) uses
+the Plane operation `readSquadTaskStatus` for the Visor and s3r.ch clients.
+Send POST to `/api/v1/hypermesh/bots/{bot_id}/forum/task-status` with the
+owner session and matching X-Tenant-ID. The request body keeps delegation
+references out of the URL. Use the identifiers from the existing assignment.
+
+```json
+{
+  "version": 1,
+  "forum_id": "squad-example",
+  "delegation_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "source_task_id": "00000000-0000-4000-8000-000000000001",
+  "assignment_id": "00000000-0000-4000-8000-000000000002",
+  "session_id": "00000000-0000-4000-8000-000000000003"
+}
+```
+
+Plane derives the task ID from the tenant, forum and source task. It checks the
+owner, current execution, original delegation, account link, bot binding and
+assignment on every call. Forum membership alone grants no access. The bot row
+is read under a shared lock. No control command, task admission, lease update,
+charge, publication or bot revision is written.
+
+A 200 response contains only version 1, task_id (the correlation UUID), status
+and desired. Do not cache it. Never substitute a control call for a failed read.
+A missing owner session returns 401. Unknown tasks and refused scope return
+403 with `detail.code` set to `squad_task_unavailable`. Invalid bodies,
+including an action or supplied principal, return 422. Propagate dependency
+outages separately from denials.
+
+The committed unit fixtures in `products/hypermesh/tests/test_bot_forum.py`
+exercise repeated reads, invalid scope, revocation, expiry and control rejection.

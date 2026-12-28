@@ -26,6 +26,21 @@ class BotStore:
                      owner=state['owner_id'], state=json.dumps(state)))
         return state
 
+    @asynccontextmanager
+    async def read_owned(self, tenant_id, owner_id, bot_id):
+        """Keep the assignment stable through admission without persisting a transition."""
+        async with self.transaction(tenant_id) as session:
+            state = (await session.execute(text("""
+                SELECT state FROM visor_bots
+                WHERE tenant_id=:tenant AND owner_id=:owner AND bot_id=:bot FOR SHARE
+            """), dict(tenant=tenant_id, owner=owner_id, bot=bot_id))).scalar_one_or_none()
+            if state is None:
+                raise policy.Refused('Bot is unavailable')
+            policy.owner(state, tenant_id=tenant_id, owner_id=owner_id)
+            if state['bot_id'] != bot_id:
+                raise policy.Refused('Bot is unavailable')
+            yield session, state
+
     async def change(self, tenant_id, bot_id, transition, *, authorize=None, forum_intent=None):
         async with self.transaction(tenant_id) as session:
             if forum_intent is not None:

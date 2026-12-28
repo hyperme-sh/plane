@@ -68,15 +68,20 @@ def status(state, *, task_id, now):
                 status=task['status'])
 
 
+def require_assignment(state, assignment_id, session_id, now):
+    assignment = bots._assignment(state, now)
+    if assignment['id'] != assignment_id or assignment['session_id'] != session_id:
+        raise bots.Refused('Current forum assignment required')
+
+
 def control(state, *, tenant_id, owner_id, task_id, forum_id, source_task_id,
             assignment_id, session_id, action, now):
     bots.owner(state, tenant_id=tenant_id, owner_id=owner_id)
-    assignment = bots._assignment(state, now)
+    require_assignment(state, assignment_id, session_id, now)
     task = state['tasks'].get(task_id)
     if (not task or task.get('forum', {}).get('id') != forum_id
             or task['forum']['source_task_id'] != source_task_id
-            or task['assignment_id'] != assignment_id or task['session_id'] != session_id
-            or assignment['id'] != assignment_id or assignment['session_id'] != session_id):
+            or task['assignment_id'] != assignment_id or task['session_id'] != session_id):
         raise bots.Refused('Current forum assignment required')
     updated = (bots.control(state, tenant_id=tenant_id, owner_id=owner_id, action=action, now=now)
                if action else state)
