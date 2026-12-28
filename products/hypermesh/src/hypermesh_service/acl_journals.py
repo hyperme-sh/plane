@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from hypermesh_service.acl_journal_store import (
-    CONTACT, STATEMENT, Commit, Digest, Journal, JournalWrite, MIB, encoded, parse, relation, require, scope, transaction, where,
+    CONTACT, STATEMENT, Commit, Digest, Journal, JournalWrite, MIB, SquadJournalRead, encoded, parse, relation, require, scope, transaction, where,
 )
 from hypermesh_service.acl_media import router as media_router
 from hypermesh_service.acl_vault import router as vault_router
@@ -171,6 +171,11 @@ def statement(db, body):
     if raw != journal.held.raw:
         validate_append(body, doc, parse(raw))
     return dict(scope=body.scope, floors=floors, **journal.save(raw).response(not isinstance(body, Commit)))
+
+
+@router.post("/statements/delegation-read")
+def delegation_read(request: Request, body: SquadJournalRead):
+    return transaction(request, body, statement)
 
 
 @router.post("/statements/read")

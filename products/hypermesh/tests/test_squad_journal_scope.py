@@ -50,8 +50,8 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             parsed = await acl.load_delegation(wanted, forum_id=forum, at=101)
             self.assertEqual(parsed.record['principal'], owner)
             self.post.assert_awaited_once_with(
-                f'https://acl.example/api/v1/acl/sociacl/delegations/{scope}/snapshot',
-                json={'evaluatedAt': 101},
+                f'https://acl.example/api/v1/acl/sociacl/agent-authority/{scope}/snapshot',
+                json={'forum': forum, 'delegationId': wanted},
                 headers={'X-Tenant-ID': os.environ['SQUAD_ACL_TENANT'], 'X-Api-Key': 'fixture',
                          'Content-Type': 'application/json'})
             self.post.reset_mock()
