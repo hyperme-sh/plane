@@ -202,6 +202,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_user_search
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_organization_search
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_console_authority
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_peers
 
   package:
     # Untrusted fork PRs never run this package job.
