@@ -48,3 +48,8 @@ session and current network grant for User console and plugin reads. The
 operator directory credential identifies User. Only tenant_id is accepted
 in the body. The response names the tenant and verified subject for that
 request. Edits continue to check authority in their own transactions.
+
+POST `model-preference/clear` removes only the target user's top-level
+`model_name` preference. Plane records `clear_model_preference` in the same
+transaction, even when the preference was already absent. The response
+contains the tenant ID, user ID and a null `model_name`.

@@ -2538,8 +2538,33 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
         page(422, offset=-1)
         assert page(200) + page(200, offset=2) + page(200, offset=4) == expected
         assert page(200, offset=5) == []
+
+        clear = "model-preference/clear"
+        post(clear, 403, credential=read_token)
+        post(clear, 403, session="foreign")
+        post(clear, 404, user_id=str(uuid.uuid4()))
+        post(clear, 422, reason="   ")
+        preference = text("SELECT preferences FROM user_preferences WHERE id=:id")
+        key = dict(ids, id=uuid.uuid4())
+        with engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO user_preferences(id, tenant_id, user_id, preferences)
+                VALUES (:id, :tenant, :person, jsonb_build_object('model_name','old','theme','dark'))
+            """), key)
+        post(clear, 503, reason="reject")
+        with engine.begin() as db:
+            assert db.scalar(preference, key) == {"model_name": "old", "theme": "dark"}
+        for _ in range(2):
+            assert post(clear, 200) == dict(tenant_id=tenant, user_id=user, model_name=None)
+        with engine.begin() as db:
+            assert db.scalar(preference, key) == {"theme": "dark"}
+            assert db.scalar(text("""
+                SELECT count(*) FROM operator_audit WHERE tenant_id=:tenant AND actor='operator'
+                AND action='clear_model_preference' AND target_id=:target AND reason='support request'
+            """), dict(ids, target=user)) == 2
         with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        post(clear, 403)
         post("membership", 403, group_name=group_name, op="remove")
         page(403)
 

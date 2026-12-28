@@ -104,6 +104,18 @@ def role(body: Role, request: Request):
     return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), **detail)
 
 
+@router.post("/model-preference/clear")
+def clear_model_preference(body: Edit, request: Request):
+    with edit(request, body, "clear_model_preference", {}) as (db, params):
+        db.execute(text("""
+            UPDATE user_preferences
+            SET preferences = preferences - 'model_name', updated_at = now()
+            WHERE tenant_id = :tenant_id AND user_id = :user_id
+              AND jsonb_typeof(preferences) = 'object' AND preferences ? 'model_name'
+        """), params)
+    return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), model_name=None)
+
+
 class OperatorPage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tenant_id: UUID
