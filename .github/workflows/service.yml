@@ -190,6 +190,8 @@ jobs:
       - *fixture-build
       - *fixture-install
       - name: Verify operator reads against isolated PostgreSQL
+        env:
+          PLANE_INTERNAL_OFFER_CONTRACT: "1"
         run: >-
           bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -v
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_history
