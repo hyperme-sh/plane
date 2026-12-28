@@ -61,3 +61,11 @@ with a dedicated PLANE_PAYMENT_OBLIGATIONS_TOKEN bearer. Plane returns the tenan
 and allocated obligations ordered by observation time and lease ID from one
 read-only snapshot. Missing or inconsistent billing evidence fails the read.
 Transfer identifiers and raw metadata stay in Plane. No payout is executed.
+
+## Private bank journal
+
+Payment posts billing_id to /api/v1/hypermesh/internal/payments/{tenant}/bank-journal
+with PLANE_PAYMENT_BANK_JOURNAL_TOKEN. Plane returns only the tenant and billing
+UUIDs and the retained stripe_bank_payout object. A foreign, missing or non-lease
+record returns a null journal. A present plan must match both IDs and explicitly
+declare livemode false. Conflicts return 409. This read never calls a provider.
