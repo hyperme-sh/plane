@@ -32,3 +32,53 @@ def test_fixture_requires_matching_approval(monkeypatch):
     monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "c" * 64)
     with pytest.raises(ValueError):
         matching_revision(draft, [item])
+
+
+def test_halo_runtime_matches_own_policy(monkeypatch):
+    import json
+
+    monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "a" * 64)
+    monkeypatch.setenv("HYPERMESH_RUNTIME_IMAGE_REPOSITORIES", '["ghcr.io/example/vulkan"]')
+    draft = initial_drafts()[3]
+    item = draft | dict(revision_id=str(uuid4()), bundles=["thin-v1"], automatic_bundle="thin-v1",
+                        runtime_image="ghcr.io/example/vulkan:latest",
+                        approval=dict(algorithm="Ed25519", verifier_public_key="a" * 64, task="chat",
+                                      runner_version="test", min_sample_ms=1000, min_rate=1,
+                                      runtime_sha256="b" * 64))
+    target = draft["classes"][0]
+    for digest in ("b", "c"):
+        monkeypatch.setenv("HYPERMESH_NATIVE_VULKAN_POLICY",
+                           json.dumps({target: {"runtime_sha256": digest * 64}}))
+        if digest == "b":
+            assert matching_revision(draft, [item]).runtime == "vulkan"
+        else:
+            with pytest.raises(ValueError, match="Stale Vulkan"):
+                matching_revision(draft, [item])
+
+
+def test_startup_scoped_to_test(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hypermesh_service import benchmark_fixture as fixture
+
+    url = "postgresql+psycopg://plane_runtime@postgres:5432/plane"
+    persist = SimpleNamespace(engine=SimpleNamespace(url=fixture.make_url(url)))
+    monkeypatch.setattr(fixture, "database", lambda env: fixture.make_url(url))
+    monkeypatch.setattr(fixture, "aliases", lambda: ["macmini-1"])
+    monkeypatch.setattr(fixture, "configured_network", lambda: "hyperme.sh")
+    apply = AsyncMock(return_value="registered")
+    monkeypatch.setattr(fixture, "apply_candidate", apply)
+    monkeypatch.setenv("PLANE_TEST_BENCHMARK_ADMIN", fixture.ADMIN)
+    monkeypatch.setenv("PLANE_ORACLES_ASSIGNMENT_ENVIRONMENT", "test")
+    monkeypatch.setenv("PLANE_ORACLES_ASSIGNMENT_TENANT", str(fixture.MARKETPLACE_TENANT_ID))
+    monkeypatch.setenv("PLANE_TEST_REVIEWED_REVISIONS", "[]")
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    asyncio.run(fixture.reconcile_fixture(persist, url))
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    asyncio.run(fixture.reconcile_fixture(persist, url + "-other"))
+    apply.assert_not_awaited()
+    asyncio.run(fixture.reconcile_fixture(persist, url))
+    apply.assert_awaited_once()
+    assert apply.await_args.args[1]["classes"] == ["apple-silicon"]
