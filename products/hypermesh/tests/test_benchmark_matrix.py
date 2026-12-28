@@ -161,3 +161,67 @@ async def test_initial_and_deferred_enrollment_leave_fleet_classes_idle(lab):
         device = SimpleNamespace(class_id=key, lab=lab, required_certification_protocol=None)
         assert enqueue_host_cert_job(None, tenant_id=uuid4(), device=device) is None
         assert await enqueue_host_cert_job_async(None, tenant_id=uuid4(), device=device) is None
+
+
+@pytest.mark.parametrize("algorithm", ["Ed25519", "ES384"])
+def test_verifier_algorithms(algorithm, monkeypatch):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+    from hypermesh_service.benchmark_matrix import Approval, verified
+
+    def keys():
+        if algorithm == "Ed25519":
+            key = Ed25519PrivateKey.generate()
+            return key, key.public_key().public_bytes_raw().hex()
+        key = ec.generate_private_key(ec.SECP384R1())
+        return key, key.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
+
+    key, public = keys()
+    policy = dict(algorithm=algorithm, verifier_public_key=public, runtime_sha256="a"*64,
+                  runner_version="1", task="chat", min_sample_ms=100, min_rate=1)
+    Approval(**policy)
+    job = SimpleNamespace(id=uuid4(), tenant_id=uuid4(), device_id=uuid4(), environment_hash="env",
+                          catalog_id="model", suite_id="thin-v1", runtime="nvidia", image_ref="image",
+                          lab_binding={"class_id": "thor"})
+    sample = Measurement(file_hash="sha256:"+"f"*64, revision_id=str(uuid4()),
+                         runner_version="1", runtime_sha256="a"*64, backend="cuda-jetson",
+                         metric="tokens_per_second", rate=2.0, samples=2, passed=True, stub=False)
+    body = dict(sample_ms=100, sustained=True, measurement=sample.model_dump())
+    message = signed_measurement(job, body)
+    assert b'"algorithm"' not in message
+    if algorithm == "Ed25519":
+        signature = key.sign(message)
+    else:
+        r, s = utils.decode_dss_signature(key.sign(message, ec.ECDSA(hashes.SHA384())))
+        signature = r.to_bytes(48, "big") + s.to_bytes(48, "big")
+    body["measurement"]["signature"] = signature.hex()
+    assert verified(job, body, policy)
+    assert not verified(job, body | {"sample_ms": 101}, policy)
+    assert not verified(job, body, policy | {"verifier_public_key": keys()[1]})
+    other = "ES384" if algorithm == "Ed25519" else "Ed25519"
+    for tag in (other, "unknown"):
+        assert not verified(job, body, policy | {"algorithm": tag})
+        with pytest.raises(ValueError):
+            Approval(**(policy | {"algorithm": tag}))
+    for invalid in (None, "", "bad", "0"*128, "1"*192):
+        assert not verified(job, body | {"measurement": body["measurement"] | {"signature": invalid}}, policy)
+    monkeypatch.setenv(f"PLANE_FLEET_{algorithm.upper()}_PUBLIC_KEY", keys()[1])
+    with pytest.raises(ValueError):
+        Approval(**policy)
+
+
+async def test_verifier_checks_machine_digest(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from hypermesh_service import machine_identity, verifier_assignment
+    session = AsyncMock()
+    session.scalar.return_value = None
+    body = SimpleNamespace(tenant_id=uuid4(), machine_digest="a"*64)
+    device = SimpleNamespace(id=uuid4())
+    monkeypatch.setattr(machine_identity, "legacy_snapshot", AsyncMock())
+    allowed = AsyncMock(return_value=False)
+    monkeypatch.setattr(machine_identity, "access_allowed", allowed)
+    with pytest.raises(HTTPException):
+        await verifier_assignment.authenticate_machine(session, body, device)
+    allowed.assert_awaited_once_with(body.tenant_id, device.id, device.id, body.machine_digest)
