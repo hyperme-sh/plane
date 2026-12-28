@@ -1866,6 +1866,8 @@ class IssuedTicket(BaseModel):
 
 
 class GatewayTicketRow(BaseModel):
+    delegated_tenant_id: uuid.UUID | None = None
+    delegated_key_fingerprints: list[str] = Field(default_factory=list)
     digest_meters: list[Literal["token_digest_count", "prompt_digest_count"]] = Field(default_factory=list)
     renter_organization_id: uuid.UUID | None = None
     lease_id: uuid.UUID

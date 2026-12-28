@@ -507,6 +507,12 @@ async def sweep_once(store, payment, contract, *, blocked=lambda: False, now=Non
 
     from hypermesh_service.owner_host_retirement import retire_drained_hosts
 
+    from hypermesh_service import startup_delegation
+    if not blocked():
+        try:
+            await startup_delegation.reconcile(store)
+        except Exception:
+            logger.warning("TEST delegation sweep unavailable")
     for tenant in store.known_tenant_ids():
         if blocked():
             return
@@ -525,6 +531,8 @@ async def sweep_once(store, payment, contract, *, blocked=lambda: False, now=Non
             except Exception:
                 logger.warning("Shared certification capacity remains reserved after owner reconciliation failed")
         for lease in recovery_candidates(store, tenant):
+            if lease.ruleset_version == startup_delegation.RULE:
+                continue
             if blocked():
                 return
             try:
