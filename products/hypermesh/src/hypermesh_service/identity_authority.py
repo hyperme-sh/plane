@@ -84,38 +84,47 @@ def host_authority_transport() -> tuple[str, str, ssl.SSLContext]:
     return url, token, context
 
 
-def _registration_transport(tenant, organization, operation, payload):
-    """Only the declared TEST operator may use the staged Compose ban reader."""
+def _test_ban_transport(tenant, organization, operation, payload):
+    """Select a fixed User route for each declared TEST subject."""
     from hypermesh_service.credential_guard import check_strength, guard_credential
     from hypermesh_service.marketplace_fixture import PRIMARY, TENANT
-    from hypermesh_service.startup_lease import ISSUER
+    from hypermesh_service.startup_lease import ISSUER, OWNER, TENANT as STARTUP_TENANT
 
     if (
         os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test"
         or os.getenv("KEYCLOAK_ISSUER") != ISSUER
         or _host_selected()
-        or str(tenant) != TENANT
-        or str(organization) != PRIMARY
         or operation != "bans"
+    ):
+        raise ValueError("Unexpected TEST ban lookup")
+    if organization is None:
+        if tenant != STARTUP_TENANT or payload != dict(users=[str(OWNER)], groups=[], devices=[]):
+            raise ValueError("Unexpected TEST renter")
+        path = "startup-bans"
+    elif (
+        str(tenant) != TENANT
+        or str(organization) != PRIMARY
         or len(payload["users"]) != 2
         or payload["users"][1] != "b5c6ec59-ffbd-5516-b65d-90fa3c14a7e1"
         or not 1 <= len(payload["groups"]) <= 16
         or payload["devices"]
     ):
         raise ValueError("Unexpected TEST host registration")
+    else:
+        path = "bans"
     token = os.environ["HOST_IDENTITY_OWNER_TOKEN"]
     check_strength(token)
     guard_credential(token, "HOST_IDENTITY_OWNER_TOKEN")
-    return "http://user:8000/api/v1/internal/host-authority/bans", token, True
+    return "http://user:8000/api/v1/internal/host-authority/" + path, token, True
 
 
 async def _host_lookup(tenant, operation, *, registration_org=None, **payload):
     try:
-        staged = (registration_org is not None
+        staged = ((registration_org is not None or (operation == "bans" and not _host_selected()))
                   and os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"
                   and "HOST_IDENTITY_OWNER_TOKEN" in os.environ)
         if staged:
-            url, token, context = _registration_transport(tenant, registration_org, operation, payload)
+            url, token, context = _test_ban_transport(tenant, registration_org, operation, payload)
         else:
             origin, token, context = host_authority_transport()
             url = origin + "/api/v1/internal/host-authority"
