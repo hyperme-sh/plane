@@ -32,3 +32,8 @@ POST `/api/v1/hypermesh/internal/user/operator/users` requires
 Plane checks current network authority and returns nondeleted tenant users
 with their active user bans in one snapshot. Search matches email or either
 name, ordered by email then ID. Pages include total even beyond the last row.
+
+POST `/api/v1/hypermesh/internal/user/operator/organizations` uses the same
+operator directory credential and signed session as operator user search.
+Plane checks current authority and bans in the transaction that reads the
+tenant organization page. The ordinary organization search remains separate.

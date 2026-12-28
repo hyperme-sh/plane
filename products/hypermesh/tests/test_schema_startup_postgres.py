@@ -2732,3 +2732,51 @@ def test_operator_user_search(operator_tenant, monkeypatch):
         with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         search(403)
+
+
+def test_operator_organization_search(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_directory as api
+    from hypermesh_service.data_credentials import USER_ORG_DIRECTORY
+
+    engine, ids = operator_tenant
+    tenant = str(ids["tenant"])
+    org = uuid.uuid4()
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO organizations(id,tenant_id,legal_name)
+            VALUES (:org,:tenant,'North Lab'), (:second,:tenant,'South Lab'), (:foreign,:other,'North Lab')
+        """), dict(ids, org=org, second=uuid.uuid4(), foreign=uuid.uuid4()))
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, ordinary = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_OPERATOR_DIRECTORY, token)
+    monkeypatch.setenv(USER_ORG_DIRECTORY, ordinary)
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt",
+                        {"valid": dict(sub="operator", tenant_id=tenant),
+                         "foreign": dict(sub="operator", tenant_id=str(ids["other"]))}.get)
+    with TestClient(app) as client:
+        def search(status=200, *, credential=token, session="valid", q=" NORTH "):
+            response = client.post("/hypermesh/internal/user/operator/organizations",
+                                   json=dict(tenant_id=tenant, q=q, limit=100, offset=0),
+                                   headers={"Authorization": "Bearer " + credential, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                return response.json()
+
+        search(403, credential=ordinary)
+        search(403, session="foreign")
+        search(403, session="invalid")
+        search(422, q="x" * 257)
+        assert search() == dict(tenant_id=tenant, q=" NORTH ", limit=100, offset=0, total=1,
+                                items=[dict(tenant_id=tenant, id=str(org), legal_name="North Lab")])
+        assert search(q=None)["total"] == 2
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        search(403)
