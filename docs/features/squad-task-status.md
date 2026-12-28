@@ -36,3 +36,20 @@ correlation ID. The original signed delegation must still have `forum:read`.
 
 The committed unit fixtures in `products/hypermesh/tests/test_bot_forum.py`
 exercise repeated reads, invalid scope, revocation, expiry and control rejection.
+
+## Journal selection
+
+Task intake, controls, status, publication and worker checks pass the forum
+to the same [delegation gate](../../products/hypermesh/docs/squad-forum-delegation.md).
+For a minted forum, decode the 192 lowercase hex digits after `forum_p_` as
+two 48-byte coordinates. Encode each in unpadded base64url and join with
+a dot to recover the SEA owner. The ACL scope is `squad_`, the lowercase
+SHA-256 hex of that ASCII principal, an underscore and the forum's final
+32 hex digits. This matches the static client's signed roster journal.
+
+Plane requires the grant signer to match the encoded owner. The signed
+enrollment nonce still binds the full forum. The configured ACL tenant and
+service identity must have snapshot access to that journal. Browser creation
+alone does not establish service access. No caller supplies an ACL path.
+Older named forums without embedded coordinates can use SQUAD_ACL_SCOPE.
+That setting cannot point to a minted Squad journal.

@@ -72,7 +72,7 @@ async def require_squad_forum_admission(
     device_id: str | None = None,
     recheck_expiry: bool = False,
 ) -> str:
-    delegation = await load_delegation(delegation_id)
+    delegation = await load_delegation(delegation_id, forum_id=forum_id)
     owner_sea = delegation.record['principal']
     from hypermesh_service.squad_sociacl import enrollment_nonce_prefix
     if not delegation.record['nonce'].startswith(enrollment_nonce_prefix(forum_id)):
