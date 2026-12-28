@@ -194,3 +194,15 @@ async def test_other_lookups_cannot_use_startup_bans(staged, monkeypatch, case):
         )
     assert exc.value.status_code == 503
     assert staged.seen == []
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+async def test_lab_slot_ban_scope(staged, blocked):
+    staged.path = "lab-bans"
+    staged.override["banned"] = blocked
+    device = uuid4()
+    result = await identity_authority.subject_banned(
+        None, UUID(TENANT), registration_org=UUID(PRIMARY), users=[UUID(SUBJECT)], devices=[device])
+    assert result is blocked
+    assert staged.seen[0]["devices"] == [str(device)]
+    assert staged.seen[0]["users"] == [SUBJECT]

@@ -271,3 +271,9 @@ retry remains available if a successful response was lost.
 Only the synthetic variant returns 200 with the matching
 `synthetic_terms_version`. Host must verify that receipt before recording
 synthetic enrollment. Standard managed enrollment still returns 204.
+
+The controller resolves the declared owner through the same membership,
+group and staged User ban decision as registration. Grant issuance and
+synthetic enrollment additionally require the staged User
+`/api/v1/internal/host-authority/lab-bans` decision for that exact subject
+and one device. Missing authority blocks enrollment.

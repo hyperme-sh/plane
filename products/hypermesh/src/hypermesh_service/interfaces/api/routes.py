@@ -984,13 +984,10 @@ async def controller_request(request: Request, body: lab_controller.LabRequest):
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse
     from fastapi.encoders import jsonable_encoder
-    from hypermesh_service.startup_capacity import HOST_SUBJECT
 
     tenant = require_enroll_tenant(request)
     lab_controller.authorize(body, tenant, time.time())
-    await _refuse_banned_user(tenant, uuid.UUID(HOST_SUBJECT))
-    if body.device_id:
-        await _refuse_banned_device(tenant, body.device_id)
+    await lab_controller.check_authority(tenant, body.device_id)
     result = await run_in_threadpool(lab_controller.handle, _store(request)._persist, body)
     return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
 
@@ -1826,7 +1823,10 @@ async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: Scop
     session_factory = getattr(store._persist, "session_factory", None)
     if session_factory is None:
         raise HTTPException(503, "Managed fleet enrollment requires persistent storage")
-    await _refuse_banned_device(tenant_id, device_id)
+    if body.synthetic_terms_version is not None:
+        await lab_controller.check_authority(tenant_id, device_id)
+    else:
+        await _refuse_banned_device(tenant_id, device_id)
     if await run_in_threadpool(enroll_scoped, session_factory, tenant_id, device_id, body):
         note_enrollment(store, tenant_id)
     if body.synthetic_terms_version:
