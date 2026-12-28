@@ -1313,3 +1313,13 @@ Only the Payment outcome reader also accepts a file, via
 Missing or reused credentials disable the affected operations. Keep deployment
 credentials out of runtime clients. A service token authenticates the caller.
 The operation must still enforce its tenant and resource scope.
+
+### AIuditor native lease contracts
+
+Set `AIUDITOR_CONTRACT_BACKEND=internal` for AIuditor native checkout with
+`AIUDITOR_SERVICE_URL` and `AIUDITOR_INTERNAL_TOKEN`. Plane accepts signed
+contracts only with internal accounting and no provider rail in this mode.
+Leave the backend unset for existing rail-specific clients. A paid token or
+an explicit rail cannot be combined with internal mode.
+
+See [native lease contracts](../../docs/features/aiuditor-contracts.md) for the response binding and failure behavior.

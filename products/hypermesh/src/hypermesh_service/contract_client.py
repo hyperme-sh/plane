@@ -108,6 +108,9 @@ class HttpContractClient:
     def validate_payload(self, payload):
         pass
 
+    def matches_accounting(self, body):
+        return body.get("rail") == self.rail
+
     def validate_record(self, body):
         pass
 
@@ -124,7 +127,7 @@ class HttpContractClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.rail = expected_rail or self.rail
-        if not self.rail:
+        if not self.rail and not isinstance(self, InternalCheckoutClient):
             raise ValueError("An explicit contract authority rail is required")
         self._base = base_url.rstrip("/")
         self._token = internal_token
@@ -224,7 +227,7 @@ class HttpContractClient:
             if (uuid.UUID(body["tenant_id"]) != tenant_id
                     or uuid.UUID(body["lease_id"]) != lease_id
                     or (contract_id is not None and resolved != contract_id)
-                    or body["status"] != "signed" or body["rail"] != self.rail
+                    or body["status"] != "signed" or not self.matches_accounting(body)
                     or not body.get("signed_by") or not body.get("signed_at")
                     or signed_at.tzinfo is None or signed_at > datetime.now(UTC) + timedelta(minutes=5)
                     or signed_at >= until
@@ -319,6 +322,14 @@ def misconfigured_contract_code(client: object) -> str | None:
     return None
 
 
+class InternalCheckoutClient(HttpContractClient):
+    """AIuditor native accounting, without a payment provider."""
+    rail = None
+
+    def matches_accounting(self, body):
+        return body.get("accounting_backend") == "internal" and body.get("rail") is None
+
+
 class PaidCheckoutClient(HttpContractClient):
     fulfill_path = "/api/v1/aiuditor/contracts/paid/fulfill"
 
@@ -328,6 +339,9 @@ def resolve_contract_client(override: ContractClient | None = None) -> ContractC
         return override
     base = (os.environ.get("AIUDITOR_SERVICE_URL") or "").strip()
     rail = (os.environ.get("AIUDITOR_CONTRACT_RAIL") or "").strip()
+    backend = os.environ.get("AIUDITOR_CONTRACT_BACKEND", "").strip()
+    if backend and (backend != "internal" or rail or "AIUDITOR_PAID_CHECKOUT_TOKEN" in os.environ):
+        return TokenUnsetContractClient()
     if rail == "usdc" or "AIUDITOR_PAID_CHECKOUT_TOKEN" in os.environ:
         token = (os.environ.get("AIUDITOR_PAID_CHECKOUT_TOKEN") or "").strip()
         if not rail or not base or len(token) < 32:
@@ -340,7 +354,8 @@ def resolve_contract_client(override: ContractClient | None = None) -> ContractC
     if not token:
         logger.error(_TOKEN_UNSET_LOG)
         return TokenUnsetContractClient()
-    rail = (os.environ.get("AIUDITOR_CONTRACT_RAIL") or "").strip()
+    if backend == "internal":
+        return InternalCheckoutClient(base, internal_token=token)
     if not rail:
         logger.error("AIUDITOR_CONTRACT_RAIL is empty; owner contract resolution is disabled")
         return TokenUnsetContractClient()
