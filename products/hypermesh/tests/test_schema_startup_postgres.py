@@ -1881,7 +1881,7 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
     ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
     with engine.begin() as db:
         db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
-        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0074.sql").read_text())
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0076.sql").read_text())
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
         for _ in range(2):
             fixture.prepare_usage(db, fixture.USAGE_COMMITMENT)
