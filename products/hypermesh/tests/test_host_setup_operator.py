@@ -69,5 +69,10 @@ def test_marketplace_reconciles_only_declared_owner(command, monkeypatch):
     with pytest.raises(ValueError, match="host owner"):
         marketplace_fixture.ensure(engine)
     monkeypatch.setenv("PLANE_TEST_HOST_OWNER", operator.HOST_SUBJECT)
+    marketplace_fixture.reconcile.side_effect = ValueError("marketplace unavailable")
+    with pytest.raises(ValueError, match="marketplace unavailable"):
+        marketplace_fixture.ensure(engine)
+    prepare.assert_not_called()
+    marketplace_fixture.reconcile.side_effect = None
     marketplace_fixture.ensure(engine)
     prepare.assert_called_once_with(engine)
