@@ -1534,6 +1534,13 @@ def test_gateway_control_member_revocation(owner_schema, monkeypatch):
     fixture.reconcile(engine, control=True)
     with engine.begin() as db:
         assert fixture.current_control(db)
+        assert db.execute(text(
+            "SELECT u.id, u.keycloak_sub, m.can_purchase FROM users u "
+            "JOIN identity_org_memberships m ON m.user_id=u.id AND m.tenant_id=u.tenant_id "
+            "WHERE u.tenant_id=:tenant"
+        ), {"tenant": uuid.UUID(fixture.CONTROL)}).one() == (
+            uuid.UUID(fixture.CONTROL_SUBJECT), fixture.CONTROL_SUBJECT, False
+        )
         db.execute(text("INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at) "
                         "VALUES (:ban,:tenant,'user',:uid,'test','operator',now())"),
                    dict(ban=uuid.uuid4(), tenant=fixture.CONTROL, uid=fixture.CONTROL_SUBJECT))

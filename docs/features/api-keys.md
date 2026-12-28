@@ -51,3 +51,7 @@ PLANE_TEST_GATEWAY_CONTROL_SUBJECT opts in to a separate non-purchasing
 member. The private User scope lookup checks the current membership, bans
 and account state on each request. Reconciliation never restores a revoked
 membership. This grants no startup lease, key, ticket or purchasing rights.
+
+The TEST control insert binds the user and tenant as UUIDs and the broker
+subject as text. PostgreSQL can then reuse the subject in the retirement
+checks and the user insert without conflicting parameter types.

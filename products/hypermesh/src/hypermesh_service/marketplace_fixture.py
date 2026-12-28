@@ -152,7 +152,8 @@ def prepare_control(db):
     values = control_values()
     created = db.scalar(text("""
         INSERT INTO users(id, tenant_id, keycloak_sub, first_name, last_name, email, gender, is_active)
-        SELECT CAST(:subject_id AS uuid), :tenant, :subject, 'Gateway', 'Control', :email, 'unknown', true
+        SELECT CAST(:subject_id AS uuid), CAST(:tenant AS uuid), CAST(:subject AS text),
+               'Gateway', 'Control', :email, 'unknown', true
         WHERE NOT EXISTS (SELECT 1 FROM identity_retirements WHERE subject=:subject)
           AND NOT EXISTS (SELECT 1 FROM account_lifecycles WHERE subject=:subject)
         ON CONFLICT DO NOTHING RETURNING id
