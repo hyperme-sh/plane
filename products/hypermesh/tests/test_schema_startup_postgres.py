@@ -2544,15 +2544,9 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
         page(403)
 
 
-def test_refund_journal_postgres(owner_schema, monkeypatch):
+@pytest.fixture
+def journal_record(owner_schema):
     import json
-    from secrets import token_hex
-    from types import SimpleNamespace
-
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from hypermesh_service import refund_journal as api
-    from hypermesh_service.data_credentials import BANK_JOURNAL
 
     engine, _ = owner_schema
     tenant, billing = str(uuid.uuid4()), str(uuid.uuid4())
@@ -2570,6 +2564,19 @@ def test_refund_journal_postgres(owner_schema, monkeypatch):
             """), dict(billing=billing, tenant=tenant, scope=scope,
                        meta=json.dumps(dict(journal, unrelated="omit"))))
 
+    return engine, tenant, billing, seed
+
+
+def test_refund_journal_postgres(journal_record, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import refund_journal as api
+    from hypermesh_service.data_credentials import BANK_JOURNAL
+
+    engine, tenant, billing, seed = journal_record
     app = FastAPI()
     app.state.hm_persist = SimpleNamespace(engine=engine)
     app.include_router(api.router)
@@ -2605,8 +2612,7 @@ def test_refund_journal_postgres(owner_schema, monkeypatch):
             assert client.post(path, json=body).status_code == 409
 
 
-def test_bank_journal_postgres(owner_schema, monkeypatch):
-    import json
+def test_bank_journal_postgres(journal_record, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
 
@@ -2615,21 +2621,10 @@ def test_bank_journal_postgres(owner_schema, monkeypatch):
     from hypermesh_service import bank_journal as api
     from hypermesh_service.data_credentials import HISTORY
 
-    engine, _ = owner_schema
-    tenant, billing = str(uuid.uuid4()), str(uuid.uuid4())
-    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
-    with engine.begin() as db:
-        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+    engine, tenant, billing, insert = journal_record
 
     def seed(journal, scope="lease"):
-        with engine.begin() as db:
-            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
-            db.execute(text("""
-                INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
-                VALUES (:billing,:tenant,:scope,'user','fiat_usd','usd','succeeded',CAST(:meta AS jsonb))
-                ON CONFLICT (id) DO UPDATE SET metadata=EXCLUDED.metadata, scope=EXCLUDED.scope
-            """), dict(billing=billing, tenant=tenant, scope=scope,
-                       meta=json.dumps(dict(stripe_bank_payout=journal, unrelated="omit"))))
+        insert(dict(stripe_bank_payout=journal), scope)
 
     app = FastAPI()
     app.state.hm_persist = SimpleNamespace(engine=engine)
