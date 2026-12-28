@@ -12,6 +12,7 @@
     "account_lifecycles": "other_owner_or_payload",
     "accounting_scope_state": "other_owner_or_payload",
     "ai_accounting_requests": "other_owner_or_payload",
+    "aiuditor_host_state": "other_owner_or_payload",
     "acl_authority_checkpoint": "other_owner_or_payload",
     "acl_casbin_rules": "other_owner_or_payload",
     "acl_ciphertext_heads": "other_owner_or_payload",
