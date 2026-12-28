@@ -46,4 +46,5 @@ async def browser_owner(request, token, tenant):
         member = await _active_member(session, tid, subject)
     request.state.squad_subject = subject
     request.state.squad_principal = claims['principal']
+    request.state.squad_signer = claims['currentKey']
     return dict(tenant_id=tenant, owner_id=str(member.id))

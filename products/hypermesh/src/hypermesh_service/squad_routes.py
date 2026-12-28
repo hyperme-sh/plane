@@ -63,6 +63,7 @@ async def account_link_submit(body: LinkSubmit, request: Request, response: Resp
                 session, tenant_id=auth['tenant_id'],
                 owner_sub=await _owner_sub(request), owner_id=auth['owner_id'],
                 challenge_token=body.challenge, sea_pubkey=body.sea_pubkey, signature=body.signature,
+                signer=getattr(getattr(request, 'state', None), 'squad_signer', None),
             )
 
 
@@ -103,6 +104,7 @@ async def bot_binding(body: BotBinding, request: Request, response: Response):
                 owner_sea=body.owner_sea_pubkey,
                 forum_id=body.forum_id, bot_id=str(body.bot_id), agent_pubkey=body.agent_pubkey,
                 issued_at=body.issued_at, signature=body.sig,
+                signer=getattr(getattr(request, 'state', None), 'squad_signer', None),
             )
 
 

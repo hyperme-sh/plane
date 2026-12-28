@@ -145,7 +145,7 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             url=SimpleNamespace(path='/api/v1/hypermesh/squad/account-link/challenge'))
         key = fixture(1, 'a'*32)[0]
         claims = dict(azp='s3rch-web', typ='Bearer', aud=['s3rch-web'], scope='openid',
-                      exp=int(time.time())+60, sub=subject, principal=key, currentKey=key)
+                      exp=int(time.time())+60, sub=subject, principal=key, currentKey=fixture(2, 'b'*32)[0])
         self.enterContext(patch.dict(os.environ, SQUAD_ACL_TENANT=tenant))
         validator = self.enterContext(patch('controlplane_identity.security.keycloak_jwt.get_keycloak_jwt_validator'))
         validator.return_value.validate = AsyncMock(return_value=claims)
@@ -154,6 +154,8 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
         result = await browser_owner(request, 'bearer', tenant)
         self.assertEqual(result, dict(tenant_id=tenant, owner_id=member))
         self.assertEqual(request.state.squad_principal, key)
+        self.assertEqual(request.state.squad_signer, claims['currentKey'])
+        self.assertNotEqual(request.state.squad_signer, key)
         for change in [dict(tenant_id=str(uuid4())), dict(azp='other'), dict(scope=''), dict(currentKey='')]:
             validator.return_value.validate.return_value = claims | change
             with self.assertRaises(HTTPException):
