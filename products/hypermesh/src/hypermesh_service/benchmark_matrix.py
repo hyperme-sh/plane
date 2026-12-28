@@ -201,6 +201,12 @@ def qualifies(job, evidence):
             and (policy["task"] != "chat" or data["rate"] == evidence["decode_tok_s"]))
 
 
+async def lock_catalog(session, tenant, key):
+    from sqlalchemy import text
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                          {"key": f"benchmark-catalog:{tenant}:{key}"})
+
+
 async def draft(session, tenant, model):
     """Reserve a single class-scoped ID. A fleet revision cannot replace an upload."""
     from sqlalchemy import select
@@ -212,9 +218,7 @@ async def draft(session, tenant, model):
     if model.classes == ["darwin-arm64-lab"]:
         raise HTTPException(409, "Use a production hardware class for catalog publication")
     key = model.model_id
-    from sqlalchemy import text
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                          {"key": f"benchmark-catalog:{tenant}:{key}"})
+    await lock_catalog(session, tenant, key)
     row = await session.scalar(select(Catalog).where(
         Catalog.tenant_id == tenant, Catalog.catalog_id == key).with_for_update())
     if key == HALO_VULKAN_CATALOG or (row and (

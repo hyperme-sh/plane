@@ -303,10 +303,11 @@ async def put_model(request: Request, body: ModelRevision):
             await draft(session, scope.tenant, body)
             row = new_plan(session, scope, body.revision_id, "model", terms, datetime.now(UTC))
             if body.automatic_bundle:
-                action = Benchmark(kind="benchmark", revision_id=row.id, bundle=body.automatic_bundle)
-                new_plan(session, scope, uuid4(), "benchmark", {
-                    "automatic_class": body.classes[0], "action": action.model_dump(mode="json"),
-                }, row.created_at)
+                from hypermesh_service.fleet_reconciliation import ensure_plan
+                await ensure_plan(session, row, body)
+        elif body.automatic_bundle:
+            from hypermesh_service.fleet_reconciliation import recover
+            await recover(session, row)
         return plan_view(row)
 
 
@@ -624,8 +625,27 @@ async def automatic_status(request: Request, class_id: str):
             HypermeshDevice.class_id == class_id, HypermeshDevice.enrolled.is_(True),
             HypermeshDevice.archived_at.is_(None),
         ).limit(1))
+        from hypermesh_service.models import HypermeshCatalogEntry as Catalog
+        from hypermesh_service.fleet_reconciliation import approved_model, automatic_for
+        entries = (await session.scalars(select(Catalog).where(
+            Catalog.tenant_id == scope.tenant, Catalog.class_id == class_id, Catalog.origin == "seed",
+        ).order_by(Catalog.catalog_id))).all()
+        gaps = []
+        for entry in entries:
+            model = await session.get(FleetPlan, (scope.tenant, scope.network, entry.benchmark_revision)) if entry.benchmark_revision else None
+            if not model or model.owner_id is not None or model.kind != "model":
+                gap = "missing-approved-revision"
+            elif not model.terms.get("automatic_bundle"):
+                gap = "no-automatic-opt-in"
+            elif not approved_model(model):
+                gap = "invalid-approval-or-runtime"
+            elif not any(p.terms["action"]["revision_id"] == str(model.id) for p in plans):
+                gap = "cancelled" if await session.scalar(automatic_for(model).limit(1)) else "missing-plan"
+            else:
+                continue
+            gaps.append({"model_id": entry.catalog_id, "reason": gap})
         reason = None if plans else "no-approved-automatic-revision"
-        return {"reason": reason if host else "no-matching-host",
+        return {"reason": reason if host else "no-matching-host", "gaps": gaps,
                 "plans": [{"request_id": p.id, "revision_id": p.terms["action"]["revision_id"]}
                           for p in plans]}
 

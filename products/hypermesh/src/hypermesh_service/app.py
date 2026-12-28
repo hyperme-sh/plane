@@ -235,6 +235,9 @@ def create_app(
             maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
             configure_session_maker(maker)
             app.state.async_engine = engine
+            if not background_blocked():
+                from hypermesh_service.fleet_reconciliation import restore_test_plans
+                await restore_test_plans()
             if billing:
                 from hypermesh_service.billing_api import configure_billing_engine
 
