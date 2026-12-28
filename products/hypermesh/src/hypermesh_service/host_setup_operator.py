@@ -37,7 +37,7 @@ def reconcile_owner(engine):
         db.execute(text("SELECT set_config('app.current_tenant_id', :scope, true)"), args)
         db.execute(text("""
             INSERT INTO users(id,tenant_id,keycloak_sub,email,first_name,last_name,gender,is_active)
-            SELECT :person,:tenant,:subject,:email,'TEST','Owner','unknown',true
+            SELECT :person,:tenant,CAST(:subject AS text),CAST(:email AS text),'TEST','Owner','unknown',true
             WHERE NOT EXISTS (
                 SELECT 1 FROM users WHERE tenant_id=:tenant
                 AND (keycloak_sub=:subject OR lower(email)=:email)
