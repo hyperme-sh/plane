@@ -2512,3 +2512,71 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         post("membership", 403, group_name=group_name, op="remove")
         page(403)
+
+
+def test_obligation_read_postgres(owner_schema, monkeypatch):
+    import json
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import obligation_read as api
+
+    engine, _ = owner_schema
+    tenant, lease, host, billing = (str(uuid.uuid4()) for _ in range(4))
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.exec_driver_sql(ddl[ddl.index("CREATE TABLE payment_obligation_handoffs"):
+                               ddl.index("CREATE TABLE payment_settlement_intents")])
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        params = dict(tenant=tenant, lease=lease, host=host, billing=billing, event=uuid.uuid4())
+        transfer = dict(transfer_id="private", amount_cents=90, reversed_cents=5)
+        db.execute(text("""
+            INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
+            VALUES (:billing,:tenant,'lease','user','fiat_usd','usd','succeeded',CAST(:meta AS jsonb))
+        """), dict(params, meta=json.dumps({"stripe_connect_transfer": transfer})))
+        db.execute(text("""
+            INSERT INTO payment_allocations VALUES
+            (:tenant,:lease,:billing,:host,'wallet','p1_hardware',100,0,10,1000,90,900000,false)
+        """), params)
+        db.execute(text("""
+            INSERT INTO payment_obligations VALUES
+            (:tenant,:lease,:billing,:host,'wallet','p1_hardware',100,1000,90,900000,:event,now())
+        """), params)
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token = token_hex(32)
+    monkeypatch.setenv(api.OBLIGATIONS_READ, token)
+    path = f"/hypermesh/internal/payments/{tenant}/obligations"
+    with TestClient(app) as client:
+        assert client.post(path, json={}).status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        foreign = str(uuid.uuid4())
+        assert client.post(path.replace(tenant, foreign), json={}).json() == dict(tenant_id=foreign, items=[])
+        reply = client.post(path, json={})
+        assert reply.headers["cache-control"] == "no-store"
+        assert reply.json() == dict(tenant_id=tenant, items=[dict(
+            tenant_id=tenant, lease_id=lease, host_org_id=host, kind="p1_hardware", host_pubkey="wallet",
+            gross_cents=100, processing_fee_cents=0, platform_take_cents=10, take_bps=1000,
+            net_cents=90, net_usdc_atoms=900000, refunded=False, host_paid=True)])
+        other = str(uuid.uuid4())
+        for conflict in ({"lease_id": other}, {"usdc_create_request_id": other},
+                         {"stripe_deposit": {"lease_id": other}}):
+            with engine.begin() as db:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+                db.execute(text("UPDATE billing_records SET metadata=CAST(:meta AS jsonb)"),
+                           {"meta": json.dumps(conflict)})
+            assert client.post(path, json={}).status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE billing_records SET metadata='{}'::jsonb"))
+            db.execute(text("UPDATE payment_obligations SET gross_cents=101"))
+        assert client.post(path, json={}).status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_obligations SET gross_cents=100"))
+            db.execute(text("UPDATE payment_allocations SET host_org_id=:other"), {"other": uuid.uuid4()})
+        assert client.post(path, json={}).status_code == 409
