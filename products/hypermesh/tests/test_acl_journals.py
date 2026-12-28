@@ -75,3 +75,16 @@ def test_initial_owner_chain_binds_owner_object_time_and_floor():
             acl.StatementInit(**(body | changes)).initial_document()
     with pytest.raises(ValidationError):
         acl.StatementInit(**(body | {"rotation": body["rotation"] | {"seq": 2}}))
+
+
+def test_delegation_read_only_selects_a_minted_partition():
+    from hypermesh_service.acl_journal_store import squad_partition
+    from hypermesh_service.credential_source import principal_source
+
+    root = "00000000-0000-4000-8000-000000000001"
+    scope = "squad_" + sha256(b"owner").hexdigest() + "_" + "a" * 32
+    data = dict(tenant=root, source=root, evaluatedAt=100, scope=scope)
+    assert squad_partition(acl.SquadJournalRead(**data)) == principal_source(root, "owner")
+    for extra in ({"scope": "legacy"}, {"reader": "user"}, {"grantTarget": "peer"}, {"document": "write"}):
+        with pytest.raises(ValidationError):
+            acl.SquadJournalRead(**(data | extra))

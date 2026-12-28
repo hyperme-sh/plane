@@ -50,8 +50,8 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             parsed = await acl.load_delegation(wanted, forum_id=forum, at=101)
             self.assertEqual(parsed.record['principal'], owner)
             self.post.assert_awaited_once_with(
-                f'https://acl.example/api/v1/acl/sociacl/delegations/{scope}/snapshot',
-                json={'evaluatedAt': 101},
+                f'https://acl.example/api/v1/acl/sociacl/agent-authority/{scope}/snapshot',
+                json={'forum': forum, 'delegationId': wanted},
                 headers={'X-Tenant-ID': os.environ['SQUAD_ACL_TENANT'], 'X-Api-Key': 'fixture',
                          'Content-Type': 'application/json'})
             self.post.reset_mock()
@@ -95,3 +95,30 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as error:
             await acl.load_delegation(wanted, forum_id=forum, at=101)
         self.assertEqual(error.exception.detail['code'], 'squad_delegation_revoked')
+
+    async def test_minted_refusal_is_denial_and_conflict_is_unavailable(self):
+        owner, forum, _ = fixture(1, 'b' * 32)
+        wanted = self.grant(owner, forum)
+        self.post.return_value.status_code = 403
+        with self.assertRaises(HTTPException) as error:
+            await acl.load_delegation(wanted, forum_id=forum, at=101)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(error.exception.detail['code'], 'squad_delegation_missing')
+        self.post.return_value.status_code = 409
+        with self.assertRaises(acl.SquadAclMisconfigured):
+            await acl.load_delegation(wanted, forum_id=forum, at=101)
+
+    async def test_only_minted_journals_accept_adjacent_seconds(self):
+        owner, forum, _ = fixture(1, 'b' * 32)
+        wanted = self.grant(owner, forum)
+        for through in (100, 102):
+            self.snapshot['completeThrough'] = through
+            parsed = await acl.load_delegation(wanted, forum_id=forum, at=101)
+            self.assertEqual(parsed.delegation_id, wanted)
+        os.environ['SQUAD_ACL_SCOPE'] = 'agents'
+        with self.assertRaises(acl.SquadAclMisconfigured):
+            await acl.load_delegation(wanted, forum_id='forum-fixture', at=101)
+        for through in (99, 103, None, '101', 101.0):
+            self.snapshot['completeThrough'] = through
+            with self.assertRaises(acl.SquadAclMisconfigured):
+                await acl.load_delegation(wanted, forum_id=forum, at=101)

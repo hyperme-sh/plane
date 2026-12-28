@@ -53,3 +53,15 @@ service identity must have snapshot access to that journal. Browser creation
 alone does not establish service access. No caller supplies an ACL path.
 Older named forums without embedded coordinates can use SQUAD_ACL_SCOPE.
 That setting cannot point to a minted Squad journal.
+
+For minted forums Plane asks ACL for one signed grant by forum and delegation ID
+at `/api/v1/acl/sociacl/agent-authority/{scope}/snapshot`. Named journals retain
+their configured snapshot route. ACL loads the checkpointed journal and its
+recorded signers through the private `statements/delegation-read` operation using
+its existing journal credential. This read accepts no actor, grant or mutation.
+Both contracts are needed for TEST. Missing authority fails closed.
+
+A minted lookup that ACL refuses returns a delegation denial (403). A changed
+journal or unavailable dependency still reports 503. ACL evaluates on its own
+clock, so Plane accepts an adjacent second and checks expiration at the later
+time. Named journals still have to echo the exact requested second.
