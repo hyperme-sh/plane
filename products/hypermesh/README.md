@@ -1321,3 +1321,5 @@ Set `AIUDITOR_CONTRACT_BACKEND=internal` for AIuditor native checkout with
 contracts only with internal accounting and no provider rail in this mode.
 Leave the backend unset for existing rail-specific clients. A paid token or
 an explicit rail cannot be combined with internal mode.
+
+See [native lease contracts](../../docs/features/aiuditor-contracts.md) for the response binding and failure behavior.
