@@ -2433,6 +2433,40 @@ def test_organization_links(directory_membership, monkeypatch):
         post("create", create, 403, legal_name="Inactive")
 
 
+def _check_operator_soft_delete(engine, ids, post, read_token):
+    path = "soft-delete"
+    post(path, 403, credential=read_token)
+    post(path, 403, session="foreign")
+    post(path, 404, user_id=str(uuid.uuid4()))
+    post(path, 422, reason=" ")
+    for lifted in (False, True):
+        target = dict(ids, id=uuid.uuid4(), ban=uuid.uuid4(), lifted=lifted)
+        user = str(target["id"])
+        with engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+                VALUES (:id,:tenant,:subject,'A','B',:email,'unknown',true)
+            """), dict(target, subject=user, email=user + "@example.org"))
+            db.execute(text("""
+                INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at,lifted_at)
+                VALUES (:ban,:tenant,'user',:id,'fixture','fixture',now(),CASE WHEN :lifted THEN now() END)
+            """), target)
+        post(path, 503, user_id=user, reason="reject")
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT is_active AND deleted_at IS NULL FROM users WHERE id=:id"), target)
+        reply = post(path, 200, user_id=user)
+        post(path, 404, user_id=user)
+        with engine.begin() as db:
+            stamp = db.scalar(text("SELECT deleted_at FROM users WHERE id=:id AND NOT is_active"), target)
+            assert reply == dict(tenant_id=str(ids["tenant"]), user_id=user,
+                                 banned=not lifted, deleted_at=stamp.isoformat())
+            assert db.scalar(text("SELECT lifted_at IS NOT NULL FROM operator_bans WHERE id=:ban"), target) is lifted
+            assert db.scalar(text("""
+                SELECT count(*) FROM operator_audit WHERE tenant_id=:tenant AND actor='operator'
+                AND action='soft_delete' AND target_id=:subject AND reason='support request'
+            """), dict(target, subject=user)) == 1
+
+
 def test_operator_directory_edits(directory_membership, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
@@ -2562,9 +2596,11 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
                 SELECT count(*) FROM operator_audit WHERE tenant_id=:tenant AND actor='operator'
                 AND action='clear_model_preference' AND target_id=:target AND reason='support request'
             """), dict(ids, target=user)) == 2
+        _check_operator_soft_delete(engine, ids, post, read_token)
         with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         post(clear, 403)
+        post("soft-delete", 403)
         post("membership", 403, group_name=group_name, op="remove")
         page(403)
 

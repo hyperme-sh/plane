@@ -53,3 +53,8 @@ POST `model-preference/clear` removes only the target user's top-level
 `model_name` preference. Plane records `clear_model_preference` in the same
 transaction, even when the preference was already absent. The response
 contains the tenant ID, user ID and a null `model_name`.
+
+POST `soft-delete` deactivates a tenant user and records the deletion
+timestamp and operator audit together. The response includes the stored
+timestamp and whether an active user ban exists. The operation never
+changes bans. A missing or previously deleted target returns 404.

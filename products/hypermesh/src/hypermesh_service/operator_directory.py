@@ -104,6 +104,23 @@ def role(body: Role, request: Request):
     return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), **detail)
 
 
+@router.post("/soft-delete")
+def soft_delete(body: Edit, request: Request):
+    with edit(request, body, "soft_delete", {}) as (db, params):
+        deleted_at = db.execute(text("""
+            UPDATE users SET deleted_at=now(), updated_at=now(), is_active=false
+            WHERE tenant_id=:tenant_id AND id=:user_id AND deleted_at IS NULL
+            RETURNING deleted_at
+        """), params).scalar_one()
+        banned = db.scalar(text("""
+            SELECT EXISTS (SELECT FROM operator_bans
+                WHERE tenant_id=:tenant_id AND subject_kind='user'
+                  AND subject_id=:user_id AND lifted_at IS NULL)
+        """), params)
+    return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id),
+                  deleted_at=deleted_at.isoformat(), banned=banned)
+
+
 @router.post("/model-preference/clear")
 def clear_model_preference(body: Edit, request: Request):
     with edit(request, body, "clear_model_preference", {}) as (db, params):
