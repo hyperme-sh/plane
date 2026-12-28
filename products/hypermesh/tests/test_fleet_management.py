@@ -339,7 +339,8 @@ async def test_automatic_late_lab_and_cancellation(endpoint):
     tenant = first["tenant_id"]
     authorized.add((tenant, first["subject"], "hyperme.sh"))
     admin = admin_headers(first)
-    item = model() | {"automatic_bundle": "thin-v1"}
+    from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
+    item = model() | {"automatic_bundle": "thin-v1", "runtime_image": SEEDED_LLAMA_RUNTIME}
     url = f"{BASE}/admin/models"
     assert (await client.put(url, headers=admin, json=item)).status_code == 422
     item["approval"] = dict(verifier_public_key="a" * 64, runner_version="bench-1",
