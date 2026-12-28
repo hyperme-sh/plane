@@ -339,7 +339,8 @@ async def test_automatic_late_lab_and_cancellation(endpoint):
     tenant = first["tenant_id"]
     authorized.add((tenant, first["subject"], "hyperme.sh"))
     admin = admin_headers(first)
-    item = model() | {"automatic_bundle": "thin-v1"}
+    from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
+    item = model() | {"automatic_bundle": "thin-v1", "runtime_image": SEEDED_LLAMA_RUNTIME}
     url = f"{BASE}/admin/models"
     assert (await client.put(url, headers=admin, json=item)).status_code == 422
     item["approval"] = dict(verifier_public_key="a" * 64, runner_version="bench-1",
@@ -347,6 +348,17 @@ async def test_automatic_late_lab_and_cancellation(endpoint):
     for _ in range(2):
         response = await client.put(url, headers=admin, json=item)
         assert response.status_code == 200, response.text
+    from sqlalchemy import delete
+    from hypermesh_service.fleet_reconciliation import restore_test_plans
+    from hypermesh_service import fleet_reconciliation
+    async with maker() as session, session.begin():
+        await session.execute(delete(fleet.FleetPlan).where(
+            fleet.FleetPlan.tenant_id == tenant, fleet.FleetPlan.kind == "benchmark"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fleet_reconciliation, "MARKETPLACE_TENANT_ID", tenant)
+        patch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+        await restore_test_plans()
+        await restore_test_plans()
     device = await device_for(maker, first)
     assert await execution.claim_next(device) is None
     async with maker() as session, session.begin():
@@ -362,6 +374,30 @@ async def test_automatic_late_lab_and_cancellation(endpoint):
     cancel = f"{BASE}/admin/actions/{plans[0]['request_id']}/cancel"
     assert (await client.put(cancel, headers=admin)).status_code == 200
     assert not await execution.dispatchable(device, job)
+    assert (await client.put(url, headers=admin, json=item)).status_code == 200
+    status = (await client.get(f"{BASE}/admin/automatic/agx-large", headers=admin)).json()
+    assert not status["plans"]
+    assert {"model_id": item["model_id"], "reason": "cancelled"} in status["gaps"]
+
+
+def test_recovery_requires_explicit_valid_admin_approval(monkeypatch):
+    from types import SimpleNamespace
+    from hypermesh_service.fleet_reconciliation import approved_model
+    monkeypatch.setenv("HYPERMESH_RUNTIME_IMAGE_REPOSITORIES", '["ghcr.io/hyperme-sh/fleet-test-runtime"]')
+    terms = model()
+    row = SimpleNamespace(terms=terms, id=UUID(terms["revision_id"]), subject="operator",
+                          owner_id=None, kind="model", cancelled_at=None)
+    assert approved_model(row) is None
+    terms["approval"] = dict(verifier_public_key="a"*64, runner_version="bench-1",
+                             runtime_sha256="c"*64, min_sample_ms=1000, min_rate=1, task="chat")
+    assert approved_model(row) is None
+    terms["automatic_bundle"] = "thin-v1"
+    assert approved_model(row)
+    row.owner_id = uuid4()
+    assert approved_model(row) is None
+    row.owner_id = None
+    monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "b"*64)
+    assert approved_model(row) is None
 
 
 def test_verifier_assignment_contract(monkeypatch):

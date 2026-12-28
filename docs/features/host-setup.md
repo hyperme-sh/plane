@@ -157,3 +157,19 @@ holds private keys. Leave approvals and publication pending until the verifier
 is live. Oracles sends the SHA-256 hex digest of the Host machine bearer in
 machine_digest with the private lookup. Only a response with machine_verified
 true confirms current machine authority for that assignment.
+
+### Rebuilding TEST benchmark plans
+
+Plane uses the immutable model records written by a current human network
+administrator at PUT /api/v1/hypermesh/fleet/admin/models. These supply the
+approved artifact, class, runtime, verifier key and explicit automatic_bundle.
+At TEST startup Plane reconciles the marketplace records even before hosts
+poll. An identical authorized registration also repairs missing derived work.
+A cancelled benchmark remains cancelled. A newer catalog pointer supersedes
+the old plan, which becomes ineligible for dispatch and publication.
+
+GET /api/v1/hypermesh/fleet/admin/automatic/{class_id} reports per-model gaps
+independently of host availability. If the rebuild erased the approvals too,
+the network administrator must replay reviewed model registrations with the
+current Oracles public pins. A seeded SKU alone conveys no authorization.
+See the [shared fleet contract](https://github.com/hyperme-sh/docs/pull/23).

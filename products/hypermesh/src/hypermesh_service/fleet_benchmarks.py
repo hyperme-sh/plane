@@ -15,7 +15,7 @@ from hypermesh_service.models import (
     FleetPlan, FleetTarget, HypermeshCatalogEntry, HypermeshDevice, HypermeshJob,
     HypermeshLease, HypermeshModelValidation, HypermeshOnboardingRun,
 )
-from hypermesh_service.benchmark_matrix import BACKEND, checked_image, qualifies
+from hypermesh_service.benchmark_matrix import Approval, BACKEND, checked_image, qualifies
 
 from hypermesh_service.domain.models import placement_blocked
 
@@ -164,6 +164,8 @@ async def assign(session, device, target, plan, model, now):
         return None
     # Only the deployment-approved runtime repositories supply executable images.
     try:
+        if model.get("approval"):
+            Approval.model_validate(model["approval"])
         image = checked_image(model["runtime"], model["runtime_image"], model.get("approval"))
     except (HTTPException, ValueError):
         skip(target, "runtime-no-longer-authorized", now)
@@ -273,6 +275,8 @@ async def dispatchable(device, job):
     if job.until is None or job.until <= now or job.lab_binding["network"] != network:
         return False
     try:
+        if job.lab_binding.get("approval"):
+            Approval.model_validate(job.lab_binding["approval"])
         checked_image(job.runtime, job.image_ref, job.lab_binding.get("approval"))
     except (HTTPException, ValueError):
         return False
