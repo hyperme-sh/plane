@@ -296,3 +296,21 @@ group and staged User ban decision as registration. Grant issuance and
 synthetic enrollment additionally require the staged User
 `/api/v1/internal/host-authority/lab-bans` decision for that exact subject
 and one device. Missing authority blocks enrollment.
+
+## Shared capacity participants
+
+The [startup architecture](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md)
+links the Host assignment flow to this contract. Plane's [participant installer](../../deployment/shared-host-capacity.md)
+uses the migration login to reconcile the complete TEST inventory in one
+transaction. Each declared physical alias has one stable slot shared across
+environments. One enrolled TEST host suffices. Production entries are optional
+and previously installed production assignments survive their omission.
+
+After a TEST rebuild a new device UUID can replace the previous one on an
+idle slot. Omitting a TEST participant removes its idle binding. An existing
+UUID keeps its original slot and owner even across inventory gaps. A lease or certification still holding a
+changed slot prevents reconciliation until release. Replay leaves unrelated
+reservations intact. Both runtime logins can reserve, check ownership, list
+pending work and release leases through functions. Only TEST can invoke
+the corresponding certification functions. Neither runtime writes the
+participant or reservation tables directly.
