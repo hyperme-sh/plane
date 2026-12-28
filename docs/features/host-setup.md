@@ -315,11 +315,19 @@ pending work and release leases through functions. Only TEST can invoke
 the corresponding certification functions. Neither runtime writes the
 participant or reservation tables directly.
 
+Once enrolled, an exact shared TEST slot uses the same fixed marketplace
+owner for the machine identity check as for signed registration. Plane
+checks current membership and the primary organization in the request
+transaction and consults User for owner and device bans. The device still
+authenticates with its own credential. A registration receipt alone does
+not count as a heartbeat.
+
 ### Runtime discovery
 
 With the [login-scoped device source](../../deployment/shared-host-capacity.md#login-scoped-device-discovery)
-Plane starts with an empty set and refreshes its own participant pairs before
-each lease sweep. Successful reads replace the snapshot, including an empty
+Plane reads participants before serving and before each lease sweep.
+Until the first successful read, participant checks return 503 and the
+sweep defers lease changes. Successful reads replace the snapshot, including an empty
 result. A failed read preserves the last snapshot and retries on the next
 sweep. Shared devices without a binding remain unavailable. The reservation
 functions still check the current database mapping for each request.

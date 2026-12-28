@@ -161,9 +161,14 @@ class Journal:
         return Document(revision, nonce, raw, digest)
 
 
+class SquadJournalRead(source.Evaluation):
+    """Internal ACL verifier only. No acting user, proposed grants or updates."""
+    scope: str = Field(pattern=r"^squad_[a-f0-9]{64}_[a-f0-9]{32}$")
+
+
 def squad_partition(body):
     match = re.fullmatch(r"squad_([a-f0-9]{64})_[a-f0-9]{32}", body.scope)
-    require(match and body.readerDigest is not None)
+    require(match and (isinstance(body, SquadJournalRead) or body.readerDigest is not None))
     return source.partition(body.source, match[1])
 
 
@@ -186,7 +191,8 @@ def squad_accounts(db, request, stored, domain, accounts, owner):
     require(len(accounts) == 1)
     creator = next(iter(accounts))
     require(source.principal_source(request.source, creator) == domain["source"])
-    signers = {creator, request.reader}
+    service_read = isinstance(request, SquadJournalRead)
+    signers = {creator} if service_read else {creator, request.reader}
     if owner is not None:
         require(owner == creator == request.reader)
         require(request.ownership.object.endswith("_" + request.scope[-32:]))
@@ -207,7 +213,7 @@ def squad_accounts(db, request, stored, domain, accounts, owner):
     # A proposed contributor is not yet part of the fenced journal. Bind the
     # target separately so adding a grant does not invalidate its input fence.
     grant = {}
-    target = request.grantTarget
+    target = None if service_read else request.grantTarget
     if target is not None:
         require(owner is None and request.reader == creator and target != creator)
         history = accounts.get(target) or participant(db, request.source, domain, target)
@@ -217,8 +223,9 @@ def squad_accounts(db, request, stored, domain, accounts, owner):
         else:
             grant = dict(grantAccount=wire_account(target, history), grantDigest=proof)
     db.execute(text("SELECT set_config('app.acl_source_id',:source,true)"), domain)
-    actor = request.reader
-    require(source.authority_digest({actor: accounts[actor]}).hex() == request.readerDigest)
+    if not service_read:
+        actor = request.reader
+        require(source.authority_digest({actor: accounts[actor]}).hex() == request.readerDigest)
     return dict(sorted(accounts.items())), grant
 
 
@@ -226,7 +233,7 @@ def transaction(request, body, operate, *, include_accounts=True, required_owner
     engine = source.authorize(request, body, JOURNAL_ACCESS_ENV)
     source.current(body)
     public = {"tenant": body.tenant, "source": body.source}
-    scoped = getattr(body, "reader", None) is not None
+    scoped = isinstance(body, SquadJournalRead) or getattr(body, "reader", None) is not None
     domain = dict(public, source=squad_partition(body)) if scoped else public
     stored = body.model_copy(update={"source": domain["source"]}) if scoped else body
     try:

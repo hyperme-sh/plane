@@ -206,3 +206,52 @@ async def test_lab_slot_ban_scope(staged, blocked):
     assert result is blocked
     assert staged.seen[0]["devices"] == [str(device)]
     assert staged.seen[0]["users"] == [SUBJECT]
+
+
+async def test_shared_runtime_uses_declared_owner_and_device_bans(staged, monkeypatch):
+    from hypermesh_service import lab_controller, machine_identity, managed_lab_fixture
+
+    alias = "agx64-1"
+    tenant = UUID(TENANT)
+    device = SimpleNamespace(id=uuid4(), tenant_id=tenant, host_org_id=UUID(PRIMARY),
+                             serial=managed_lab_fixture.SHARED_SERIAL_PREFIX + alias,
+                             host_name=alias, class_id="agx-large", role="host", host_type="model",
+                             enrolled=True, archived_at=None, device_secret_hash=secrets.token_hex(32))
+    session = object()
+    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", '["agx64-1"]')
+    monkeypatch.setenv("PLANE_TEST_LAB_CONTROLLER_SPKI", "configured")
+    for module in (lab_controller, managed_lab_fixture):
+        monkeypatch.setattr(module, "aliases", lambda: [alias])
+    owner = AsyncMock(return_value=UUID(PRIMARY))
+    monkeypatch.setattr(host_registration, "owner", owner)
+    staged.path = "lab-bans"
+
+    async def observe(digest):
+        await machine_identity.legacy_snapshot(session, tenant, device, digest)
+
+    with pytest.raises(HTTPException) as denied:
+        await observe("wrong")
+    assert denied.value.status_code == 401
+    owner.assert_not_awaited()
+    await observe(device.device_secret_hash)
+    assert owner.await_args.args[:2] == (session, tenant)
+    assert owner.await_args.args[2]["sub"] == SUBJECT
+    assert staged.seen[0]["devices"] == [str(device.id)]
+    assert staged.seen[0]["users"] == [SUBJECT]
+    staged.override["banned"] = True
+    with pytest.raises(HTTPException) as banned:
+        await observe(device.device_secret_hash)
+    assert banned.value.status_code == 403
+    owner.return_value = uuid4()
+    with pytest.raises(HTTPException) as foreign:
+        await observe(device.device_secret_hash)
+    assert foreign.value.status_code == 403
+    assert len(staged.seen) == 2
+
+    active = AsyncMock(return_value=False)
+    monkeypatch.setattr(machine_identity, "tenant_is_active", active)
+    device.host_org_id = uuid4()
+    with pytest.raises(HTTPException) as ordinary:
+        await observe(device.device_secret_hash)
+    assert ordinary.value.status_code == 403
+    active.assert_awaited_once_with(session, tenant)
