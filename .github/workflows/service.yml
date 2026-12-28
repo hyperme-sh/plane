@@ -164,6 +164,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_lease_payment_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_invoice_entitlement_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_obligation_read_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_bank_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_credential_domain_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_room_inbox_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_contact_journal_postgres
