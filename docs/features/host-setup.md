@@ -116,6 +116,22 @@ after five minutes. GET /api/v1/hypermesh/fleet/admin/automatic/{class_id}
 lists active request IDs. Inspect admin/actions/{request_id} for per-device
 reasons or PUT admin/actions/{request_id}/cancel to stop future assignment.
 
+### Oracles assignment lookup
+
+Oracles privately posts tenant_id, device_id, job_id, network and environment
+(test or production) as JSON to /api/v1/hypermesh/fleet/verifier/assignment.
+Configure a dedicated per-environment PLANE_ORACLES_ASSIGNMENT_TOKEN (32 random
+bytes encoded as lowercase hex, sent as Bearer), PLANE_ORACLES_ASSIGNMENT_TENANT
+and PLANE_ORACLES_ASSIGNMENT_ENVIRONMENT. Use the configured network. No fallback
+to agent, admin or settlement credentials. This credential conveys no signing power.
+
+The response supplies the canonical job identifiers, environment_hash, class_id,
+catalog_id, suite_id, runtime, image_ref, revision_id, file_hash, artifact,
+backend, approval, purpose and expires_at. Compare these with observed evidence
+on every signing attempt. Do not cache or sign after expiry. Missing authority,
+revocation, supersession, holds or completion invalidate the lookup. Repeating
+a pending lookup does not claim a job or mutate it. Plane rechecks publication.
+
 ## Recovery after maintenance or failed activation
 
 A registered Host with green Path B may probe its existing idle WireGuard peer
