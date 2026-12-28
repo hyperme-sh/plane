@@ -66,6 +66,9 @@ jobs:
         run: >-
           .venv/bin/python -m pytest -q
           products/hypermesh/tests/test_database_budget.py
+          products/hypermesh/tests/test_managed_fleet_contract.py::test_login_scoped_capacity_refreshes_on_sweep
+          products/hypermesh/tests/test_managed_fleet_contract.py::test_unloaded_participants_preserve_delegated_lease_until_retry
+          products/hypermesh/tests/test_managed_fleet_contract.py::test_capacity_configuration_names_setting_without_value
           products/hypermesh/tests/test_payment_budgets.py
           products/hypermesh/tests/test_payment_history.py
           products/hypermesh/tests/test_credential_source.py

@@ -498,6 +498,19 @@ async def reconcile_payment(store, lease, payment, *, now=None):
     return await _start_authorized_lease(store, paid, payment)
 
 
+async def refresh_participants(store):
+    from hypermesh_service.shared_capacity import SharedCapacity
+
+    capacity = getattr(store, "shared_capacity", None)
+    if isinstance(capacity, SharedCapacity) and capacity.database_source:
+        try:
+            await asyncio.to_thread(capacity.refresh_devices)
+        except HTTPException:
+            logger.warning("Shared capacity participant refresh unavailable")
+            return capacity.participants_loaded
+    return True
+
+
 async def sweep_once(store, payment, contract, *, blocked=lambda: False, now=None):
     from hypermesh_service.leases import (
         _enqueue_lease_start,
@@ -508,6 +521,8 @@ async def sweep_once(store, payment, contract, *, blocked=lambda: False, now=Non
     from hypermesh_service.owner_host_retirement import retire_drained_hosts
 
     from hypermesh_service import startup_delegation
+    if not blocked() and not await refresh_participants(store):
+        return
     if not blocked():
         try:
             await startup_delegation.reconcile(store)
