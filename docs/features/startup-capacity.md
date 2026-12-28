@@ -39,3 +39,18 @@ The five fleet diagnostics cover the marketplace, startup renter, aggregate
 Host enrollment and each catalog. An empty marketplace view says nothing
 about enrollment elsewhere. A tenant mismatch never widens the query.
 Fleet reports omit device identifiers, names and owner details.
+
+## TEST delegation eligibility
+
+Plane keeps Hosts in the TEST marketplace. Only the primary marketplace
+organization supplies candidates. The startup renter organization can use
+the AGX Llama target and the independent Gateway control organization can
+use the NX Llama target. Neither scope includes the inactive isolation tenant.
+
+The fleet inventory reports `TEST delegation renter` and `TEST delegation control`.
+An absent or mismatched binding reports `unbound`. An active binding with no
+eligible device reports `unavailable`. A `candidate` must pass normal placement,
+certification, reservation, heartbeat and tunnel checks in the marketplace.
+The result conveys no authority to use a device. Activation still requires
+reservation under lock, a bounded contract and a signed ticket. The historical
+startup lease remains ended.
