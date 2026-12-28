@@ -195,3 +195,37 @@ def test_fleet_request(rows, condition, expected, monkeypatch, capsys):
     assert f"TEST capacity fleet {CATALOG} {expected}" in output
     assert len(output.splitlines()) == 7
     assert "private" not in output and str(host["id"]) not in output
+
+
+def test_delegation_bindings_only_declared_active_organizations():
+    renter, control = capacity.SCOPES.values()
+    env = ENV | {"PLANE_TEST_MARKETPLACE_FIXTURE": f"{TENANT},{capacity.PRIMARY}",
+                 "PLANE_TEST_GATEWAY_CONTROL": f"{control.tenant},{control.organization}"}
+    session = MagicMock()
+    assert not capacity.delegation_bindings(session, env | {"PLANE_TEST_GATEWAY_CONTROL": str(uuid4())})
+    session.execute.assert_not_called()
+    session.scalar.side_effect = [1, None]
+    assert capacity.delegation_bindings(session, env) == {renter}
+    assert [call.args[1] for call in session.scalar.call_args_list] == [
+        {"tenant": scope.tenant, "org": scope.organization} for scope in (renter, control)]
+
+
+@pytest.mark.parametrize("condition", ["ready", "held", "different_org", "inactive", "wrong_catalog"])
+def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
+    from dataclasses import replace
+
+    renter, control = capacity.SCOPES.values()
+    host = rows["devices"]["host"]
+    if condition != "different_org":
+        host["host_org_id"] = capacity.PRIMARY
+    reserved = {host["id"]} if condition == "held" else set()
+    store = capacity.HypermeshStore(capacity.Inventory(rows, reserved))
+    recipients = {control} if condition == "inactive" else {renter, control}
+    if condition == "wrong_catalog":
+        recipients = {replace(control, catalog=renter.catalog, hardware=renter.hardware)}
+    states = dict(marketplace="active", startup="active", recipients=recipients)
+    output = capacity.report(store, states, fleet=True)
+    assert ("TEST delegation renter candidate" in output) == (condition == "ready")
+    assert "TEST delegation control candidate" not in output
+    assert str(host["id"]) not in output and str(renter.tenant) not in output
+    assert "private" not in output

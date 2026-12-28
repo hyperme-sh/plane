@@ -1,5 +1,6 @@
 """Read-only TEST inventory for the startup consumers' two catalog targets."""
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
 import logging
@@ -15,9 +16,10 @@ from hypermesh_service.certified_pairs import certified_catalog_ids_by_device
 from hypermesh_service.domain.models import HardwareClassId, PlaneRole, SellState
 from hypermesh_service.fleet_health import attach_host_health
 from hypermesh_service.leases import list_renter_host_devices
+from hypermesh_service.marketplace_fixture import CONTROL, CONTROL_ORG
 from hypermesh_service.persist import MemoryPersistSession, SqlPersistSession
 from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
-from hypermesh_service.startup_lease import TENANT as STARTUP_TENANT, database
+from hypermesh_service.startup_lease import ORG as STARTUP_ORG, TENANT as STARTUP_TENANT, database
 from hypermesh_service.store import HypermeshStore
 
 # Never expand the inventory to other tenants, even if the service
@@ -29,6 +31,38 @@ HOSTS = ("AGX64-1", "J4012-1", "MACMINI-1")
 CATALOGS = (CATALOG_LLAMA_8B, CATALOG_LLAMA_8B_NX)
 TABLES = ("devices", "device_health", "fleet_health_config", "classes", "catalog",
           "scorecards", "jobs", "leases", "tunnels")
+
+
+@dataclass(frozen=True)
+class CapacityScope:
+    tenant: UUID
+    organization: UUID
+    catalog: str
+    hardware: HardwareClassId
+
+
+# No caller-supplied tenant, organization, catalog or device substitutions.
+SCOPES = {
+    "renter": CapacityScope(STARTUP_TENANT, STARTUP_ORG, CATALOG_LLAMA_8B, HardwareClassId.AGX_LARGE),
+    "control": CapacityScope(UUID(CONTROL), UUID(CONTROL_ORG), CATALOG_LLAMA_8B_NX, HardwareClassId.NX_VOLUME),
+}
+
+
+def delegation_bindings(session, env):
+    if (env.get("PLANE_TEST_MARKETPLACE_FIXTURE") != f"{TENANT},{PRIMARY}"
+            or env.get("PLANE_TEST_GATEWAY_CONTROL") != f"{CONTROL},{CONTROL_ORG}"
+            or MARKETPLACE_TENANT_ID != TENANT):
+        return frozenset()
+    # Only check the two declared recipients. Never load their device stores.
+    bound = set()
+    for scope in SCOPES.values():
+        session.execute(text("SELECT set_config('app.current_tenant_id',:tid,true)"), {"tid": str(scope.tenant)})
+        if session.scalar(text("""
+            SELECT 1 FROM tenants t JOIN organizations o ON o.tenant_id=t.id
+            WHERE t.id=:tenant AND t.is_active AND o.id=:org
+        """), {"tenant": scope.tenant, "org": scope.organization}):
+            bound.add(scope)
+    return frozenset(bound)
 
 
 class Inventory(MemoryPersistSession):
@@ -83,6 +117,8 @@ def snapshot(env, *, fleet=False):
             rows = source.load_rows_snapshot(TABLES, TENANT)
             reserved = source.reserved_lab_devices(TENANT)
             states = bindings(session, fleet=fleet)
+            if fleet:
+                states["recipients"] = delegation_bindings(session, env)
     finally:
         engine.dispose()
     return HypermeshStore(Inventory(rows, reserved)), states
@@ -161,6 +197,32 @@ def catalog_state(entry, expected_class):
     return "certified" if entry.certified else "uncertified"
 
 
+def delegated_candidates(store, scope, recipients, eligible, certified, now):
+    """Read-only marketplace placement for one fixed TEST beneficiary."""
+    if scope not in SCOPES.values() or scope not in recipients or MARKETPLACE_TENANT_ID != TENANT:
+        return
+    entry = store.catalog_for(TENANT).get(scope.catalog)
+    if catalog_state(entry, scope.hardware) != "certified" or entry.tenant_id != TENANT:
+        return
+    for device in store.devices_for(TENANT).values():
+        if (device.tenant_id != TENANT or device.host_org_id != PRIMARY
+                or device.role != PlaneRole.HOST or device.archived_at is not None):
+            continue
+        if assessment(store, [device], scope.catalog, eligible, certified, now) == "candidate":
+            yield device.id
+
+
+def delegation_report(store, marketplace, recipients, eligible, certified, now):
+    for name, scope in SCOPES.items():
+        if marketplace != "active" or scope not in recipients:
+            status = "unbound"
+        elif any(delegated_candidates(store, scope, recipients, eligible[scope.catalog], certified, now)):
+            status = "candidate"
+        else:
+            status = "unavailable"
+        yield f"TEST delegation {name} {status}"
+
+
 def report(store, bindings, *, fleet=False):
     now = datetime.now(UTC)
     eligible = {catalog: {device.id for device in list_renter_host_devices(store, TENANT, catalog)}
@@ -171,6 +233,9 @@ def report(store, bindings, *, fleet=False):
     for catalog, hardware in zip(CATALOGS, (HardwareClassId.AGX_LARGE, HardwareClassId.NX_VOLUME), strict=True):
         states["catalog/" + catalog] = catalog_state(store.catalog_for(TENANT).get(catalog), hardware)
     lines = []
+    recipients = states.pop("recipients", None)
+    if fleet and recipients is not None:
+        lines.extend(delegation_report(store, states["marketplace"], recipients, eligible, certified, now))
     if fleet:
         hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]
         for catalog in CATALOGS:
