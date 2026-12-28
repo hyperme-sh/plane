@@ -54,6 +54,10 @@ def admit_media(request):
     raise HTTPException(403, "Service credential required")
 
 
+def credential_conflict(role, other):
+    return HTTPException(503, f"Service credentials must differ for {role} and {other}")
+
+
 def guard_credential(secret, role):
     if not secret:
         return  # Each existing transport owns its missing-credential response.
@@ -62,7 +66,7 @@ def guard_credential(secret, role):
         from hypermesh_service.key_registry_auth import read_key_registry_token
         path = os.getenv("API_KEYS_FINGERPRINT_TOKEN_FILE")
         if path and read_key_registry_token(path) == secret:
-            raise HTTPException(503, UNAVAILABLE)
+            raise credential_conflict(role, "API_KEYS_FINGERPRINT_TOKEN_FILE")
     for name, value in os.environ.items():
         if role.startswith("HYPERMESH_") and name != MEDIA:
             continue
@@ -70,12 +74,12 @@ def guard_credential(secret, role):
             continue
         if (name == UPLOAD_BROKER or name.endswith(("_TOKEN", "_SERVICE_SECRET", "_API_KEY"))) and (
                 value.strip() == secret.strip()):
-            raise HTTPException(503, UNAVAILABLE)
+            raise credential_conflict(role, name)
         if name.endswith("_TOKEN_FILE") and name != role + "_FILE" and (
                 role == MEDIA or name == "PLANE_PAYMENT_READ_TOKEN_FILE"):
             try:
                 if Path(value).read_text().strip() == secret.strip():
-                    raise HTTPException(503, UNAVAILABLE)
+                    raise credential_conflict(role, name)
             except (OSError, UnicodeError):
                 raise HTTPException(503, UNAVAILABLE) from None
 
@@ -89,7 +93,7 @@ def check_media_configuration(settings):
     guard_credential(secret, MEDIA)
     for name in ("hypermesh_internal_token", "host_binding_internal_token", "payment_internal_token"):
         if secret == (getattr(settings, name, None) or "").strip():
-            raise HTTPException(503, UNAVAILABLE)
+            raise credential_conflict(MEDIA, name.upper())
 
 
 async def isolate_media_token(request: Request):

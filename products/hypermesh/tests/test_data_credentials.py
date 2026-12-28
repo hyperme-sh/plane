@@ -61,3 +61,26 @@ def test_outcome_file_is_checked_against_other_operations(tokens, monkeypatch, t
     with pytest.raises(HTTPException) as error:
         credentials.authorize_data(request(shared), credentials.WEBHOOK)
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize("operation", [credentials.USER_PEER_READ, credentials.USER_PEER_WRITE])
+@pytest.mark.parametrize("configured", [None, "", "   "])
+def test_unavailable_peer_token_names_setting(operation, configured, tokens, monkeypatch):
+    if configured is None:
+        monkeypatch.delenv(operation)
+    else:
+        monkeypatch.setenv(operation, configured)
+    with pytest.raises(HTTPException) as error:
+        credentials.authorize_data(request(tokens[operation]), operation)
+    assert error.value.status_code == 503
+    assert error.value.detail == f"Service credential unavailable for {operation}"
+
+
+def test_duplicate_peer_tokens_name_both_settings(tokens, monkeypatch):
+    read, write = credentials.USER_PEER_READ, credentials.USER_PEER_WRITE
+    monkeypatch.setenv(write, tokens[read])
+    for operation, other in ((read, write), (write, read)):
+        with pytest.raises(HTTPException) as error:
+            credentials.authorize_data(request(tokens[read]), operation)
+        assert error.value.status_code == 503
+        assert error.value.detail == f"Service credentials must differ for {operation} and {other}"

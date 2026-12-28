@@ -86,7 +86,7 @@ def authorize_data(request, operation, *, denied=403):
         raise HTTPException(503, "Operation unavailable")
     expected = outcome_secret() if operation == OUTCOMES else os.getenv(operation, "").strip()
     if not expected:
-        raise HTTPException(503, "Operation unavailable")
+        raise HTTPException(503, f"Service credential unavailable for {operation}")
     guard_credential(expected, operation)
     headers = request.headers.getlist("authorization")
     if len(headers) != 1 or not secrets.compare_digest(
