@@ -82,6 +82,18 @@ manager. Qualification of additional hardware, firmware and accelerator stacks
 must extend those probes and retain exact model/runtime identity. This change
 adds no alternate release channel or binary bundle.
 
+## Unattended TEST registration verification
+
+The TEST fleet inventory emits one `TEST benchmark <class> <status>` line per
+managed hardware class in the marketplace snapshot. It verifies the reviewed
+fixture against the enrolled verifier, current catalog pointer, stored model
+terms and exactly one uncancelled automatic plan for the class and bundle.
+The read runs before switching tenants and works before a Host arrives.
+An invalid review set blocks verification for all declared classes.
+Missing reviews, stale pointers, cancelled requests and missing, duplicate or
+mismatched plans remain visible without replaying requests or disclosing pins.
+A current plan does not establish device enrollment or a passing scorecard.
+
 ## Observe deployed certification
 
 After the migration/API and signed agent are deployed, run this read-only probe
@@ -116,15 +128,3 @@ certificate and matching scorecard; it does not independently attest inventory,
 prove a particular job's result-effect completion, establish firmware protection,
 or prove that restart, expiry and active-lease-drain experiments occurred. Record
 those scenarios and their exact deployment/build identities separately.
-
-### Unattended TEST registration verification
-
-The TEST fleet inventory emits one `TEST benchmark <class> <status>` line per
-managed hardware class in the marketplace snapshot. It verifies the reviewed
-fixture against the enrolled verifier, current catalog pointer, stored model
-terms and exactly one uncancelled automatic plan for the class and bundle.
-The read runs before switching tenants and works before a Host arrives.
-An invalid review set blocks verification for all declared classes.
-Missing reviews, stale pointers, cancelled requests and missing, duplicate or
-mismatched plans remain visible without replaying requests or disclosing pins.
-A current plan does not establish device enrollment or a passing scorecard.
