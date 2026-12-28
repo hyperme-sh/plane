@@ -116,7 +116,14 @@ def snapshot(env, *, fleet=False):
             source = SqlPersistSession(lambda: nullcontext(session))
             rows = source.load_rows_snapshot(TABLES, TENANT)
             reserved = source.reserved_lab_devices(TENANT)
+            # Read before bindings switches the transaction to recipient tenants.
+            benchmarks = {}
+            if fleet and env.get("PLANE_TEST_MANAGED_LABS"):
+                from hypermesh_service.benchmark_inventory import benchmark_inventory
+                benchmarks = benchmark_inventory(session)
             states = bindings(session, fleet=fleet)
+            if benchmarks and states["marketplace"] == "active":
+                states["benchmarks"] = benchmarks
             if fleet:
                 states["recipients"] = delegation_bindings(session, env)
     finally:
@@ -269,6 +276,8 @@ def report(store, bindings, *, fleet=False):
     for catalog, hardware in zip(CATALOGS, (HardwareClassId.AGX_LARGE, HardwareClassId.NX_VOLUME), strict=True):
         states["catalog/" + catalog] = catalog_state(store.catalog_for(TENANT).get(catalog), hardware)
     lines = []
+    for hardware, result in states.pop("benchmarks", {}).items():
+        lines.append(f"TEST benchmark {hardware} {result}")
     recipients = states.pop("recipients", None)
     if fleet and recipients is not None:
         lines.extend(delegation_report(store, states["marketplace"], recipients, eligible, certified, now))
