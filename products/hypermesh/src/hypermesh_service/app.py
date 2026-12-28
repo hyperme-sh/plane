@@ -240,6 +240,9 @@ def create_app(
             app.state.async_engine = engine
             if not background_blocked():
                 from hypermesh_service.fleet_reconciliation import restore_test_plans
+                from hypermesh_service.benchmark_fixture import reconcile_fixture
+                if isinstance(persist, SqlPersistSession):
+                    await reconcile_fixture(persist, settings.database_url)
                 await restore_test_plans()
             if billing:
                 from hypermesh_service.billing_api import configure_billing_engine
