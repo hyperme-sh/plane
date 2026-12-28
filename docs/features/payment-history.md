@@ -69,3 +69,11 @@ with PLANE_PAYMENT_BANK_JOURNAL_TOKEN. Plane returns only the tenant and billing
 UUIDs and the retained stripe_bank_payout object. A foreign, missing or non-lease
 record returns a null journal. A present plan must match both IDs and explicitly
 declare livemode false. Conflicts return 409. This read never calls a provider.
+
+## Private refund journal
+
+Payment posts billing_id to /api/v1/hypermesh/internal/payments/{tenant}/refund-journal
+with PLANE_PAYMENT_REFUND_JOURNAL_TOKEN. A single read returns status, pending
+refund, late correction and transfer evidence. Missing, foreign or non-lease
+records and absent refund journals yield a scoped null. Inconsistent tenant or
+billing bindings return 409. The operation does not issue refunds.

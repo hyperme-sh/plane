@@ -2544,6 +2544,67 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
         page(403)
 
 
+def test_refund_journal_postgres(owner_schema, monkeypatch):
+    import json
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import refund_journal as api
+    from hypermesh_service.data_credentials import BANK_JOURNAL
+
+    engine, _ = owner_schema
+    tenant, billing = str(uuid.uuid4()), str(uuid.uuid4())
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+
+    def seed(journal, scope="lease"):
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
+                VALUES (:billing,:tenant,:scope,'user','fiat_usd','usd','succeeded',CAST(:meta AS jsonb))
+                ON CONFLICT (id) DO UPDATE SET metadata=EXCLUDED.metadata, scope=EXCLUDED.scope
+            """), dict(billing=billing, tenant=tenant, scope=scope,
+                       meta=json.dumps(dict(journal, unrelated="omit"))))
+
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token, reader = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.REFUND_JOURNAL, token)
+    monkeypatch.setenv(BANK_JOURNAL, reader)
+    path = f"/hypermesh/internal/payments/{tenant}/refund-journal"
+    body = {"billing_id": billing}
+    scope = dict(tenant_id=tenant, billing_record_id=billing)
+    refund = dict(owner_dispatch=dict(scope=scope), refund_cents=42)
+    late = dict(scope=scope, status="posting")
+    journal = dict(pending_refund=refund, stripe_late_refund=late, stripe_connect_transfer=scope)
+    seed(journal)
+    with TestClient(app) as client:
+        assert client.post(path, json=body).status_code == 403
+        client.headers["Authorization"] = "Bearer " + reader
+        assert client.post(path, json=body).status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        reply = client.post(path, json=body)
+        assert reply.headers["cache-control"] == "no-store"
+        assert reply.json() == dict(tenant_id=tenant, billing_id=billing, journal=dict(
+            status="succeeded", refund=refund, late_refund=late, transfer=scope))
+        foreign = str(uuid.uuid4())
+        miss = client.post(path.replace(tenant, foreign), json=body)
+        assert miss.json() == dict(tenant_id=foreign, billing_id=billing, journal=None)
+        seed(journal, "commitment")
+        assert client.post(path, json=body).json()["journal"] is None
+        seed({})
+        assert client.post(path, json=body).json()["journal"] is None
+        for change in (dict(stripe_connect_transfer={}), dict(stripe_late_refund=dict(tenant_id=foreign)),
+                       dict(pending_refund=dict(owner_dispatch=dict(scope=dict(scope, billing_record_id=foreign))))):
+            seed(journal | change)
+            assert client.post(path, json=body).status_code == 409
+
+
 def test_bank_journal_postgres(owner_schema, monkeypatch):
     import json
     from secrets import token_hex

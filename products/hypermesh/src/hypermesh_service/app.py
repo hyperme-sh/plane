@@ -557,11 +557,13 @@ def create_app(
     from hypermesh_service.payment_invoice import router as invoice_router
     from hypermesh_service.obligation_read import router as obligation_read_router
     from hypermesh_service.bank_journal import router as bank_journal_router
+    from hypermesh_service.refund_journal import router as refund_journal_router
     app.include_router(usage_router, prefix="/api/v1")
     app.include_router(lease_payment_router, prefix="/api/v1")
     app.include_router(invoice_router, prefix="/api/v1")
     app.include_router(obligation_read_router, prefix="/api/v1")
     app.include_router(bank_journal_router, prefix="/api/v1")
+    app.include_router(refund_journal_router, prefix="/api/v1")
     app.include_router(history_router, prefix="/api/v1")
     from hypermesh_service.payment_budgets import router as payment_budgets_router
     from hypermesh_service.payment_budgets import readiness_router as budget_readiness_router
