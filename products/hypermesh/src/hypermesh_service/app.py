@@ -111,6 +111,9 @@ def create_app(
         from hypermesh_service.peer_inventory import configured as configure_peers
         app.state.peer_inventory = configure_peers(persist)
         store = new_seeded_store(persist)
+        if isinstance(persist, SqlPersistSession):
+            from hypermesh_service.managed_lab_fixture import provision
+            provision(store, persist)
         store.accounting=neutral
         from hypermesh_service.accounting import accounting_database_url
         from hypermesh_service.quota_grants import QuotaGrants

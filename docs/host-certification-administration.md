@@ -107,3 +107,15 @@ builds, deadline, and overdue status. The existing build-drift alert tells
 leasers to check the updater or repair the installation. An unavailable source
 retains the last channel snapshot observed by the process. Missing build or
 channel telemetry does not establish an overdue update.
+
+### Shared TEST lab fixtures
+
+The [managed fixture](features/host-setup.md#managed-test-lab-fixture) can follow
+a fresh managed device UUID. It is separate from explicit UUID declarations,
+which take precedence. The locked transaction checks the shared serial, owner,
+class and consumed grant. A prior lab decision wins. Fresh uncertified Jetsons
+must support sustained-decode-v2. Apple silicon and Strix hosts need fresh
+health, accepted intake and an observed hardware shape before first qualification.
+Admission preserves the unadvertised posture. A human pause defers admission.
+Shared fleet dispatch also requires the physical capacity authority to reserve
+the active benchmark lease. An uncertain stop requires owner reconciliation.

@@ -187,6 +187,22 @@ def _capacity_released(store, tenant, device, lease):
         & HypermeshLease.activated_at.is_(None)
         & ~start.exists() & ~ticket.exists() & ~tunnel.exists()
     )
+    # Fleet self-use leases do not run lease_start/stop. Only a bound,
+    # completed result can release them. Expiry alone cannot prove a stop.
+    finished_benchmark = (
+        HypermeshLease.self_use.is_(True) & (HypermeshLease.status == "ended")
+        & HypermeshLease.ended_at.is_not(None)
+        & ~start.exists() & ~ticket.exists() & ~tunnel.exists()
+        & select(HypermeshJob.id).where(
+            HypermeshJob.tenant_id == tenant, HypermeshJob.device_id == device,
+            HypermeshJob.kind == "compact_cert",
+            HypermeshJob.lab_binding["benchmark_lease_id"].as_string() == str(lease),
+            HypermeshJob.lab_binding["fleet_plan_id"].as_string()
+            == HypermeshLease.creation_intent["fleet_benchmark"]["plan_id"].as_string(),
+            HypermeshJob.status == "passed", HypermeshJob.completed_at.is_not(None),
+            HypermeshJob.result_effects_completed_at.is_not(None),
+        ).exists()
+    )
     stopped = closing_capacity_sql(tenant, device, include_failed=True) & ~start.where(
         HypermeshJob.status == 'pending').exists()
     refund_closed = (
@@ -199,7 +215,7 @@ def _capacity_released(store, tenant, device, lease):
         return session.scalar(select(HypermeshLease.id).where(
             HypermeshLease.tenant_id == tenant, HypermeshLease.device_id == device, HypermeshLease.id == lease,
             HypermeshLease.status.in_(['failed', 'refunded', 'ended', 'suspended']),
-            refund_closed, local_close | stopped,
+            refund_closed, local_close | stopped | finished_benchmark,
         )) is not None
 
 
