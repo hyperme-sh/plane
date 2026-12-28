@@ -124,3 +124,36 @@ async def test_phone_group_scope_includes_non_host_memberships(monkeypatch):
     host = await authority.load_host_member(session, tenant, keycloak_sub='owner')
     assert host.group_ids == () and not host.host_group
     session.scalars.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["tenants", "users"])
+async def test_leaser_reads_only_declared_test_owner_schema(monkeypatch, name):
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from hypermesh_service import identity_authority as authority
+    from hypermesh_service.startup_capacity import HOST_SUBJECT, PRIMARY, TENANT
+    from hypermesh_service.startup_lease import ISSUER
+
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://plane_runtime@postgres:5432/plane")
+    monkeypatch.setenv("KEYCLOAK_ISSUER", ISSUER)
+    monkeypatch.setenv("PLANE_TEST_HOST_OWNER", HOST_SUBJECT)
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", f"{TENANT},{PRIMARY}")
+    legacy = AsyncMock(return_value=False)
+    monkeypatch.setattr(authority, "_has_relation", legacy)
+    session = AsyncMock()
+    session.scalar.return_value = True
+    check = authority._host_relation
+    assert await check(session, name, TENANT, HOST_SUBJECT)
+    assert session.scalar.await_args.args[1] == {"qualified": "plane_owner." + name, "name": name}
+    session.scalar.return_value = False
+    with pytest.raises(HTTPException) as error:
+        await check(session, name, TENANT, HOST_SUBJECT)
+    assert error.value.status_code == 503
+    legacy.assert_not_awaited()
+    assert not await check(session, name, uuid.uuid4(), HOST_SUBJECT)
+    assert not await check(session, name, TENANT, "other")
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    assert not await check(session, name, TENANT, HOST_SUBJECT)
+    assert session.scalar.await_count == 2
