@@ -356,3 +356,9 @@ the existing primary pool for its own read-only transaction and sets the
 tenant there. It needs no outer async database checkout. The database
 guard, dedicated service credential, tenant checks and failure responses
 still apply. An unavailable ban decision never grants access.
+
+Machine authority discovery uses a separate limit of three concurrent
+AIuditor calls per Plane worker. Only GET on the configuration route
+uses this path. It keeps tenant validation and the database durability
+guard, but needs no SQL transaction while it waits for AIuditor. Enrollment
+and credential changes continue through normal database admission.
