@@ -122,7 +122,8 @@ def test_shared_inventory_installer():
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="isolated PostgreSQL fixture required")
-def test_participant_permissions_and_replay():
+@pytest.mark.parametrize("existing", [0, 1, 2, 3, 4])
+def test_participant_permissions_and_replay(existing):
     import psycopg
     from sqlalchemy.engine import make_url
 
@@ -134,12 +135,16 @@ def test_participant_permissions_and_replay():
     rows = {(role, uuid4(), uuid4(), slot) for role in ROLES.values()}
     with psycopg.connect(url.render_as_string(hide_password=False), autocommit=True) as conn:
         try:
-            for filename in ("shared-host-capacity.sql", "shared-host-capacity-certification.sql",
-                             "shared-host-capacity-assignments.sql"):
-                conn.execute((root / filename).read_text())
             for role in ROLES.values():
                 conn.execute(psycopg.sql.SQL("CREATE ROLE {} NOLOGIN").format(psycopg.sql.Identifier(role)))
-            conn.execute((root / "shared-host-capacity-devices.sql").read_text())
+            for suffix in ("", "-certification", "-assignments", "-devices")[:existing]:
+                conn.execute((root / f"shared-host-capacity{suffix}.sql").read_text())
+            if existing == 0:
+                conn.execute("DROP ROLE plane_capacity_production")
+                with pytest.raises(psycopg.errors.UndefinedObject):
+                    install(conn, rows)
+                conn.execute("CREATE ROLE plane_capacity_production NOLOGIN")
+                assert conn.execute("SELECT to_regnamespace('host_capacity')").fetchone() == (None,)
             install(conn, rows)
             install(conn, rows)
             with pytest.raises(ValueError):

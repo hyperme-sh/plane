@@ -1,5 +1,6 @@
 """Install Infra's verified shared inventory as the Plane capacity schema owner."""
 import json
+from pathlib import Path
 import sys
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -113,12 +114,41 @@ def reconcile(conn, rows):
                      "VALUES (%s,%s,%s,%s)", row)
 
 
+def prepare_schema(conn):
+    """Run missing owner migrations inside the inventory transaction."""
+    conn.execute("SELECT pg_advisory_xact_lock(945, 2)")
+    owner = conn.execute("""
+        SELECT pg_get_userbyid(nspowner) = current_user
+        FROM pg_namespace WHERE nspname = 'host_capacity'
+    """).fetchone()
+    if owner == (False,):
+        raise ValueError("Unexpected host_capacity schema owner")
+    migrations = (
+        ("", "to_regnamespace('host_capacity')"),
+        ("-certification", "to_regprocedure('host_capacity.reserve_certification(uuid,uuid,uuid)')"),
+        ("-assignments", "to_regclass('host_capacity.device_assignment')"),
+        ("-devices", "to_regprocedure('host_capacity.my_devices()')"),
+    )
+    for suffix, marker in migrations:
+        if conn.execute(sql.SQL("SELECT {} IS NOT NULL").format(sql.SQL(marker))).fetchone()[0]:
+            continue
+        path = Path(__file__).with_name(f"shared-host-capacity{suffix}.sql")
+        # Standalone scripts wrap themselves. Keep a single commit for this installation.
+        _, begin, body = path.read_text().partition("BEGIN;")
+        body, commit, rest = body.rpartition("COMMIT;")
+        if not begin or not commit or rest.strip():
+            raise ValueError(f"Invalid transaction wrapper in {path.name}")
+        conn.execute(body)
+
+
 def install(conn, rows):
     with conn.transaction():
+        prepare_schema(conn)
         reconcile(conn, rows)
         for env, name in ROLES.items():
             role = sql.Identifier(name)
             conn.execute(sql.SQL("GRANT USAGE ON SCHEMA host_capacity TO {}").format(role))
+            conn.execute(sql.SQL("GRANT EXECUTE ON FUNCTION host_capacity.my_devices() TO {}").format(role))
             for suffix in ("", "_certification"):
                 for operation in LEASE:
                     args = "uuid" if operation == "pending" else "uuid,uuid,uuid"

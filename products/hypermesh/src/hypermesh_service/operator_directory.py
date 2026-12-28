@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import USER_OPERATOR_AUDIT, USER_OPERATOR_DIRECTORY, USER_OPERATOR_EDIT
+from hypermesh_service.directory_reads import DirectoryQuery
 from hypermesh_service.operator_ban_api import operator_session_actor
 from hypermesh_service.operator_bans import authorize_operator
 from hypermesh_service.private_data import database, result
@@ -144,7 +145,7 @@ def _directory_snapshot(request, tenant):
         with engine.begin() as db:
             db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
             authorize_operator(db, tenant, actor)
-            yield db
+            yield db, actor
     except PermissionError:
         raise HTTPException(403, "Current network administrator required") from None
     except SQLAlchemyError:
@@ -155,7 +156,7 @@ def _directory_snapshot(request, tenant):
 def search_users(body: DirectorySearch, request: Request):
     term = (body.q or "").strip()
     params = dict(body.model_dump(), term=f"%{term}%" if term else None)
-    with _directory_snapshot(request, body.tenant_id) as db:
+    with _directory_snapshot(request, body.tenant_id) as (db, _):
         rows = db.execute(text("""
             WITH matches AS (
                 SELECT id, tenant_id, email, first_name, last_name, gender, is_active,
@@ -185,5 +186,12 @@ def search_users(body: DirectorySearch, request: Request):
 def search_organizations(body: DirectorySearch, request: Request):
     from hypermesh_service.organization_directory import organization_page
 
-    with _directory_snapshot(request, body.tenant_id) as db:
+    with _directory_snapshot(request, body.tenant_id) as (db, _):
         return organization_page(db, body)
+
+
+@router.post("/authority")
+def console_authority(body: DirectoryQuery, request: Request):
+    """Confirm the current operator for console metadata, without granting a reusable capability."""
+    with _directory_snapshot(request, body.tenant_id) as (_, actor):
+        return result(tenant_id=str(body.tenant_id), subject=actor)
