@@ -78,3 +78,31 @@ def matches(device):
 
 def request_id(device):
     return uuid5(device.id, ACTOR)
+
+
+def save_published_scorecard(session, job):
+    """Persist the pair in the verified catalog update transaction, never on sample receipt."""
+    from hypermesh_service.models import HypermeshScorecard as Card
+
+    device = session.scalar(select(Device).where(
+        Device.tenant_id == job.tenant_id, Device.id == job.device_id,
+        Device.role == "host", Device.host_type == "model", Device.lab.is_(True),
+        Device.observed_environment_hash == job.environment_hash,
+        Device.hardware_shape_signature == job.lab_binding["hardware_shape_signature"],
+    ))
+    if not device or not matches(device):
+        return
+    evidence = job.certification_evidence
+    values = dict(
+        class_id=device.class_id, serial=device.serial, environment_hash=job.environment_hash,
+        certification_job_id=job.id, image_hash=job.file_hash, runtime=job.runtime,
+        prompt_pack=job.suite_id, image_ref=job.image_ref, sample_ms=evidence["sample_ms"],
+        decode_tok_s=evidence["decode_tok_s"], sustained=evidence["sustained"],
+        thermal_c=evidence.get("thermal_c"), recorded_at=datetime.fromisoformat(evidence["measured_at"]),
+        host_version=None, source_repo=None, source_commit=None, source_path=None, content_sha256=None,
+    )
+    statement = insert(Card).values(
+        id=job.id, tenant_id=job.tenant_id, device_id=job.device_id, catalog_id=job.catalog_id, **values)
+    session.execute(statement.on_conflict_do_update(
+        constraint="uq_hm_scorecard_device_catalog", set_=values,
+        where=Card.recorded_at < statement.excluded.recorded_at))

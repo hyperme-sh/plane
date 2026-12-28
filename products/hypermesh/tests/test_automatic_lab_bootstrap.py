@@ -233,3 +233,75 @@ async def test_managed_lab_admission(monkeypatch, alias):
     assert host.lab and host.sell_state == "n/a" and host.path_b_state == "uncertified"
     assert session.add.call_args.args[0].id == fixture.request_id(host)
     assert bool(host.required_certification_protocol) == (host.class_id in {"agx-large", "nx-volume"})
+
+
+@pytest.mark.parametrize("alias", ["agx64-1", "j4012-1"])
+def test_verified_automatic_result_publishes_current_test_pair(monkeypatch, alias):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from sqlalchemy.dialects.postgresql import dialect
+    from hypermesh_service import benchmark_matrix as matrix, managed_lab_fixture as fixture
+    from hypermesh_service.certified_pairs import certified_device_catalog_pairs
+    from hypermesh_service.domain.models import JobKind, JobStatus, PathBState, ScorecardRecord
+    from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
+
+    tenant, owner = uuid.UUID(fixture.TENANT), uuid.UUID(fixture.PRIMARY)
+    monkeypatch.setenv("HYPERMESH_NETWORK_ID", "hyperme.sh")
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", f"{tenant},{owner}")
+    monkeypatch.setenv("HYPERMESH_MANAGED_FLEET_BINDING", json.dumps(dict(
+        tenant_id=str(tenant), host_org_id=str(owner), aliases=[alias], shared_aliases=[alias])))
+    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", json.dumps([alias]))
+    now = datetime.now(UTC)
+    env = "sha256:" + "a" * 64
+    device = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant, host_org_id=owner, class_id=fixture.CLASSES[alias],
+        serial="managed-fleet:shared:" + alias, host_name=alias, lab=True, enrolled=True, archived_at=None,
+        observed_environment_hash=env, certified_environment_hash=env, path_b_state=PathBState.GREEN,
+        last_path_b_at=now)
+    entry = SimpleNamespace(id="sample", class_id=device.class_id, runtime="nvidia",
+        file_hash="sha256:" + "d"*64, certified=True, benchmark_revision=uuid.uuid4())
+    signer = Ed25519PrivateKey.generate()
+    approval = dict(verifier_public_key=signer.public_key().public_bytes_raw().hex(),
+                    runtime_sha256="b"*64, runner_version="2", task="chat", min_sample_ms=60000, min_rate=10)
+    binding = dict(class_id=device.class_id, owner_id=str(owner), hardware_shape_signature="shape",
+                   model_revision=str(entry.benchmark_revision), backend=matrix.BACKEND[entry.runtime],
+                   approval=approval, fleet_plan_id=str(uuid.uuid4()), automatic=True)
+    sample = matrix.Measurement(revision_id=binding["model_revision"], file_hash=entry.file_hash,
+        runtime_sha256="b"*64, runner_version="2", backend=matrix.BACKEND[entry.runtime], metric="tokens_per_second",
+        rate=12, samples=3, passed=True, stub=False)
+    evidence = dict(measurement=sample.model_dump(), sample_ms=60000, sustained=True, decode_tok_s=12,
+                    image_hash=entry.file_hash, measured_at=now.isoformat())
+    job = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant, device_id=device.id, environment_hash=env,
+        catalog_id=entry.id, suite_id="pack-v1", runtime=entry.runtime, file_hash=entry.file_hash,
+        image_hash=entry.file_hash, image_ref=SEEDED_LLAMA_RUNTIME, source_ref="sample", size_bytes=42,
+        lab_binding=binding, status=JobStatus.PASSED, created_at=now, completed_at=now,
+        certification_evidence=evidence, kind=JobKind.COMPACT_CERT, dispatch_skip_reason=None)
+    evidence["measurement"]["signature"] = signer.sign(matrix.signed_measurement(job, evidence)).hex()
+    authority = SimpleNamespace(lab=True, created_at=now)
+    session = Mock()
+    for tier, updated, alias_value, writes in (
+        ("production", 1, alias, 1), ("test", 0, alias, 1),
+        ("test", 1, "different", 1), ("test", 1, alias, 2),
+    ):
+        monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", tier)
+        device.host_name = alias_value
+        session.reset_mock()
+        session.scalar.side_effect = [authority, device]
+        session.execute.return_value.rowcount = updated
+        matrix.publish(session, job)
+        assert session.execute.call_count == writes
+    written = session.execute.call_args.args[0].compile(dialect=dialect())
+    assert "ON CONFLICT ON CONSTRAINT uq_hm_scorecard_device_catalog" in str(written)
+    assert "recorded_at < excluded.recorded_at" in str(written)
+    fields = {name: written.params[name] for name in ScorecardRecord.model_fields if name in written.params}
+    card = ScorecardRecord(**fields)
+    assert card.certification_job_id == job.id and card.decode_tok_s == 12 and card.sustained
+    store = Mock()
+    store.devices_for.return_value = {device.id: device}
+    store.catalog_for.return_value = {entry.id: entry}
+    store.jobs_for.return_value = {job.id: job}
+    store.scorecards_for.return_value = {card.id: card}
+    assert certified_device_catalog_pairs(store, tenant) == [(device, entry)]
+    device.path_b_state = PathBState.UNCERTIFIED
+    assert not certified_device_catalog_pairs(store, tenant)
+    device.path_b_state = PathBState.GREEN
+    entry.benchmark_revision = uuid.uuid4()
+    assert not certified_device_catalog_pairs(store, tenant)
