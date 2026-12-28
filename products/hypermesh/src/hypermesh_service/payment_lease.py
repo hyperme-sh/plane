@@ -25,12 +25,12 @@ def evidence(db, tenant, lease):
         FROM billing_records b LEFT JOIN payment_allocations a
           ON a.tenant_id=b.tenant_id AND a.billing_record_id=b.id
         WHERE b.tenant_id=:tenant AND b.scope='lease'
-          AND (a.lease_id=CAST(:lease AS uuid)
+          AND (a.lease_id=:lease_uuid
                OR b.metadata->>'lease_id'=:lease
                OR b.metadata->>'usdc_create_request_id'=:lease
                OR b.metadata->'stripe_deposit'->>'lease_id'=:lease)
         LIMIT 2
-    """), {"tenant": tenant, "lease": str(lease)}).mappings().all()
+    """), {"tenant": tenant, "lease": str(lease), "lease_uuid": lease}).mappings().all()
     if not rows:
         return None
     row = rows[0]
@@ -40,7 +40,7 @@ def evidence(db, tenant, lease):
     deposit = meta.get("stripe_deposit")
     if deposit is not None and not isinstance(deposit, dict):
         raise HTTPException(409, "Lease payment conflict")
-    bindings = (row["allocated"], meta.get("lease_id"), (deposit or {}).get("lease_id"))
+    bindings = (row["allocated"], meta.get("lease_id"), meta.get("usdc_create_request_id"), (deposit or {}).get("lease_id"))
     if len(rows) != 1 or any(v is not None and str(v) != str(lease) for v in bindings):
         raise HTTPException(409, "Lease payment conflict")
     failures = []

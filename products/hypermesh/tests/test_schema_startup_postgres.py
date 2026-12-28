@@ -2217,14 +2217,17 @@ def test_lease_payment_postgres(owner_schema, monkeypatch):
         body = {"lease_id": lease}
         assert client.post(path, json=body).status_code == 403
         client.headers["Authorization"] = "Bearer " + token
-        assert client.post(path.replace(tenant, str(uuid.uuid4())), json=body).json()["payment"] is None
+        foreign = str(uuid.uuid4())
+        miss = client.post(path.replace(tenant, foreign), json=body)
+        assert miss.json() == dict(tenant_id=foreign, lease_id=lease, payment=None)
         response = client.post(path, json=body)
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == dict(tenant_id=tenant, lease_id=lease, payment=dict(
             billing_record_id=billing, actor_sub="payer", amount_cents=42, currency="usd", status="failed",
             provider_failures=["funding_failed", "tax_failed"], paid_at=None, test_credit_available=False))
-        with engine.begin() as db:
-            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
-            db.execute(text("UPDATE billing_records SET metadata=CAST(:meta AS jsonb) WHERE id=:id"),
-                       dict(meta=json.dumps({"lease_id": str(uuid.uuid4())}), id=billing))
-        assert client.post(path, json=body).status_code == 409
+        for key in ("lease_id", "usdc_create_request_id"):
+            with engine.begin() as db:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+                db.execute(text("UPDATE billing_records SET metadata=CAST(:meta AS jsonb) WHERE id=:id"),
+                           dict(meta=json.dumps({key: str(uuid.uuid4())}), id=billing))
+            assert client.post(path, json=body).status_code == 409
