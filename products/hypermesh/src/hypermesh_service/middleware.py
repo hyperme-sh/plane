@@ -19,6 +19,7 @@ from controlplane_tenancy.db_session import (
 )
 from controlplane_tenancy.tenant_guc import set_current_tenant_id_guc
 
+from hypermesh_service.data_credentials import BANS, authorize_data
 from hypermesh_service.seed import MARKETPLACE_TENANT_ID
 from hypermesh_service.tenant import rls_tenant_id
 from hypermesh_service.pricing_transparency import PUBLIC_PRICING_PATH
@@ -119,6 +120,13 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
         # Its callback uses only the primary engine and sets its own tenant GUC.
         callback = request.method == "POST" and request.scope["path"] == "/api/v1/hypermesh/internal/user/active-ban"
         if callback:
+            try:
+                await asyncio.to_thread(authorize_data, request, BANS)
+                request.state.tenant_id = rls_tenant_id(request)
+            except HTTPException as exc:
+                return stamp_revision(JSONResponse(
+                    status_code=exc.status_code, content={"detail": exc.detail},
+                ))
             admission = self._ban_admission
         if admission is None:
             return await self._dispatch_transaction(request, call_next)
@@ -131,12 +139,6 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
             ))
         try:
             if callback:
-                try:
-                    request.state.tenant_id = rls_tenant_id(request)
-                except HTTPException as exc:
-                    return stamp_revision(JSONResponse(
-                        status_code=exc.status_code, content={"error": exc.detail},
-                    ))
                 return stamp_revision(await call_next(request))
             return await self._dispatch_transaction(request, call_next)
         finally:
