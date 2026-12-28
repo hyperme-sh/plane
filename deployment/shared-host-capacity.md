@@ -1,12 +1,13 @@
 # Plane capacity participants
 
 The Plane capacity migration login owns the host_capacity schema in the separate
-host_capacity database. On an empty database, install shared-host-capacity.sql
-and then shared-host-capacity-certification.sql as plane_capacity_migration.
-Next apply shared-host-capacity-assignments.sql once. It records existing
-participants and reservation history so a device returning after an absence
-keeps its original assignment. All three scripts are initialization migrations. Do not replay them over existing
-reservations. Infrastructure owns database creation and login provisioning.
+host_capacity database. Infrastructure provisions the database
+and logins. Run `python3 deployment/capacity_participants.py` with the
+verified mapping on stdin. The installer initializes the base schema,
+certification functions, assignment history and login-scoped discovery
+in order as needed. It uses the same transaction for migrations, bindings
+and grants. Failure rolls back new changes. A retry preserves reservations
+and skips completed migrations. Keep the four SQL files beside the installer.
 
 The participant installer reads the private JSON output of the Infra fleet
 generator with --capacity-bindings on stdin. Use the migration login's private
@@ -27,8 +28,7 @@ does not enroll hosts, qualify models or enable deployments.
 
 ## Login-scoped device discovery
 
-After the roles and participant table exist, apply
-`shared-host-capacity-devices.sql` as the schema owner. It installs
+The installer runs `shared-host-capacity-devices.sql` to create
 `host_capacity.my_devices()` with execute rights for both runtime roles.
 The function derives the caller from session_user. Each role sees only its
 own tenant and device UUIDs. Neither needs SELECT on participant.
