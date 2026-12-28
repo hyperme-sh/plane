@@ -8,54 +8,103 @@ from psycopg import sql
 
 ROLES = {"test": "plane_capacity_test", "production": "plane_capacity_production"}
 LEASE = ("reserve", "owns", "pending", "release")
-ALIASES = {"agx64-1", "j4012-1", "macmini-1", "halo395-1", "halo495-1"}
+
+
+def required(obj, key, kind):
+    if not isinstance(obj, dict) or not isinstance(obj.get(key), kind) or not obj[key]:
+        raise ValueError(f"Missing, empty or invalid {key}")
+    return obj[key]
+
+
+def pair(item):
+    values = []
+    for field in ("tenant_id", "device_id"):
+        raw = required(item, field, str)
+        try:
+            value = UUID(raw)
+        except ValueError:
+            raise ValueError(f"Invalid {field}") from None
+        if not value.int:
+            raise ValueError(f"Empty {field}")
+        values.append(value)
+    return tuple(values)
 
 
 def bindings(document):
-    slots = document["slots"]
-    if len(slots) != len(ALIASES) or {key.casefold() for key in slots} != ALIASES:
-        raise ValueError("Expected the shared lab inventory")
+    slots = required(document, "slots", dict)
+    devices = required(document, "plane_devices", dict)
     rows = set()
-    devices = set()
-    tenants = {env: set() for env in ROLES}
+    seen = set()
+    aliases = set()
     for alias, entry in slots.items():
+        if not alias.strip() or alias.casefold() in aliases:
+            raise ValueError("Empty or duplicate slot alias")
+        aliases.add(alias.casefold())
         slot = uuid5(NAMESPACE_URL, "https://hyperme.sh/fleet/fyberlabs/" + alias.casefold())
-        if str(slot) != entry["slot_id"] or entry["participants"].keys() != ROLES.keys():
-            raise ValueError("Unexpected slot or participants")
-        for env, role in ROLES.items():
-            item = entry["participants"][env]
-            tenant, device = UUID(item["tenant_id"]), UUID(item["device_id"])
-            if not tenant.int or not device.int or device in devices:
-                raise ValueError("Invalid shared device")
-            devices.add(device)
-            tenants[env].add(tenant)
-            rows.add((role, tenant, device, slot))
+        if str(slot) != required(entry, "slot_id", str):
+            raise ValueError("slot_id does not match alias")
+        for env, item in required(entry, "participants", dict).items():
+            if env not in ROLES:
+                raise ValueError("Unknown participant environment")
+            tenant, device = pair(item)
+            if device in seen:
+                raise ValueError("Duplicate device_id")
+            seen.add(device)
+            rows.add((ROLES[env], tenant, device, slot))
+    if devices.keys() - ROLES.keys():
+        raise ValueError("Unknown plane_devices environment")
+    required(devices, "test", list)
     for env, role in ROLES.items():
-        pairs = document["plane_devices"][env]
-        if len(tenants[env]) != 1 or len(pairs) != len(slots) or {
-            (UUID(item["tenant_id"]), UUID(item["device_id"])) for item in pairs
-        } != {(t, d) for r, t, d, _ in rows if r == role}:
-            raise ValueError("Plane device list disagrees with participants")
+        pairs = devices.get(env, [])
+        expected = {(t, d) for r, t, d, _ in rows if r == role}
+        if len({t for t, _ in expected}) > 1:
+            raise ValueError(f"Multiple tenant_id values for {env}")
+        if (not isinstance(pairs, list) or len(pairs) != len(expected)
+                or {pair(item) for item in pairs} != expected):
+            raise ValueError(f"plane_devices disagrees with {env} participants")
     return rows
+
+
+def reconcile(conn, rows):
+    # Reserve and release read the mapping before locking a slot. Wait for those
+    # transactions to finish and exclude new readers through commit.
+    conn.execute("LOCK TABLE host_capacity.participant IN ACCESS EXCLUSIVE MODE")
+    current = set(conn.execute(
+        "SELECT login_role::text, tenant_id, device_id, slot_id FROM host_capacity.participant"
+    ).fetchall())
+    active = set(conn.execute(
+        "SELECT login_role::text, tenant_id, device_id, slot_id FROM host_capacity.reservation "
+        "WHERE released_at IS NULL"
+    ).fetchall())
+    if active - current:
+        raise ValueError("Active reservation missing its participant")
+    target = {(role, slot) for role, _, _, slot in rows}
+    stale = set()
+    for row in current - rows:
+        role, _, _, slot = row
+        if role == ROLES["production"]:
+            if (role, slot) in target:
+                raise ValueError("Production participant reassignment requires owner reconciliation")
+            continue
+        stale.add(row)
+    changes = stale | (rows - current)
+    if {row[3] for row in changes} & {row[3] for row in active}:
+        raise ValueError("Cannot change a slot with an active reservation")
+    retained = current - stale
+    if {row[2] for row in retained} & {row[2] for row in rows - current}:
+        raise ValueError("Device already assigned to another participant")
+    for row in stale:
+        conn.execute("DELETE FROM host_capacity.participant WHERE login_role=%s AND tenant_id=%s "
+                     "AND device_id=%s AND slot_id=%s", row)
+    for row in rows - current:
+        conn.execute("INSERT INTO host_capacity.slot VALUES (%s) ON CONFLICT DO NOTHING", (row[3],))
+        conn.execute("INSERT INTO host_capacity.participant (login_role,tenant_id,device_id,slot_id) "
+                     "VALUES (%s,%s,%s,%s)", row)
 
 
 def install(conn, rows):
     with conn.transaction():
-        conn.execute("LOCK TABLE host_capacity.participant IN SHARE ROW EXCLUSIVE MODE")
-        current = set(conn.execute(
-            "SELECT login_role::text, tenant_id, device_id, slot_id FROM host_capacity.participant"
-        ).fetchall())
-        if current and current != rows:
-            raise ValueError("Reconcile existing participants before changing the shared inventory")
-        if not current:
-            if conn.execute("SELECT EXISTS (SELECT FROM host_capacity.reservation)").fetchone()[0]:
-                raise ValueError("Reservations without participants require reconciliation")
-            for slot in {row[3] for row in rows}:
-                conn.execute("INSERT INTO host_capacity.slot VALUES (%s) ON CONFLICT DO NOTHING", (slot,))
-            with conn.cursor() as cursor:
-                cursor.executemany(
-                    "INSERT INTO host_capacity.participant (login_role,tenant_id,device_id,slot_id) "
-                    "VALUES (%s,%s,%s,%s)", sorted(rows))
+        reconcile(conn, rows)
         for env, name in ROLES.items():
             role = sql.Identifier(name)
             conn.execute(sql.SQL("GRANT USAGE ON SCHEMA host_capacity TO {}").format(role))
@@ -78,8 +127,19 @@ def main():
         install(conn, rows)
 
 
-if __name__ == "__main__":
+def run():
     try:
         main()
-    except (psycopg.Error, KeyError, ValueError, TypeError, AttributeError):
-        sys.exit("Shared inventory installation failed")
+    except psycopg.Error as exc:
+        detail = f"{type(exc).__name__}, SQLSTATE {exc.sqlstate or 'unavailable'}"
+        if isinstance(exc, psycopg.OperationalError) and not exc.sqlstate:
+            detail += ", check connectivity, TLS and migration login password file"
+        sys.exit(f"Shared inventory installation failed ({detail})")
+    except json.JSONDecodeError as exc:
+        sys.exit(f"Invalid inventory JSON at line {exc.lineno}, column {exc.colno}")
+    except ValueError as exc:
+        sys.exit(f"Shared inventory installation failed ({exc})")
+
+
+if __name__ == "__main__":
+    run()

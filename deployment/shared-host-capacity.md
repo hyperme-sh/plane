@@ -8,11 +8,16 @@ reservations. Infrastructure owns database creation and login provisioning.
 
 The participant installer reads the private JSON output of the Infra fleet
 generator with --capacity-bindings on stdin. Use the migration login's private
-libpq password file. The installer uses verified TLS. It installs the five
+libpq password file. The installer uses verified TLS. It installs the declared
 physical slots in one transaction and grants each Plane only its participant
 functions. Native certification is available to the TEST participant.
-Replaying the identical mapping preserves all reservations. Changed mappings
-need reconciliation with the owning Planes before any reassignment.
+Replaying the identical mapping preserves all reservations. Supply the full current TEST set,
+starting with one enrolled host. Production participants are optional.
+A rebuilt TEST can replace idle device IDs and remove omitted TEST bindings.
+Omitted production bindings remain intact. A changed slot with a live lease
+or certification aborts the transaction. Retry after release. Unchanged
+active slots keep their reservations. Validation identifies the field or
+conflict, and database errors report type and SQLSTATE without credentials.
 
 Each runtime uses only its own plane_devices array and login. Never send the
 combined inventory or migration login to a runtime. Installing the inventory

@@ -93,11 +93,11 @@ def test_exclusive_capacity_and_fenced_replay(mixed):
 def test_shared_inventory_installer():
     from uuid import NAMESPACE_URL, uuid5
 
-    from deployment.capacity_participants import ALIASES, ROLES, bindings
+    from deployment.capacity_participants import ROLES, bindings
 
     document = {"slots": {}, "plane_devices": {"test": [], "production": []}}
     tenants = {env: str(uuid4()) for env in ROLES}
-    for alias in ALIASES:
+    for alias in ("one", "two"):
         participants = {}
         for env in ROLES:
             item = {"tenant_id": tenants[env], "device_id": str(uuid4())}
@@ -107,7 +107,15 @@ def test_shared_inventory_installer():
             "slot_id": str(uuid5(NAMESPACE_URL, "https://hyperme.sh/fleet/fyberlabs/" + alias)),
             "participants": participants,
         }
-    assert len(bindings(document)) == 10
+    assert len(bindings(document)) == 4
+    first = document["slots"]["one"]
+    del first["participants"]["production"]
+    document = {"slots": {"one": first}, "plane_devices": {"test": [document["plane_devices"]["test"][0]]}}
+    assert len(bindings(document)) == 1
+    with pytest.raises(ValueError, match="test"):
+        bindings(dict(document, plane_devices={"test": []}))
+    with pytest.raises(ValueError, match="device_id"):
+        bindings(dict(document, plane_devices={"test": [{"tenant_id": tenants["test"]}]}))
     document["plane_devices"]["test"][0]["device_id"] = str(uuid4())
     with pytest.raises(ValueError):
         bindings(document)
@@ -134,14 +142,52 @@ def test_participant_permissions_and_replay():
             install(conn, rows)
             with pytest.raises(ValueError):
                 install(conn, {(role, tenant, device, uuid4()) for role, tenant, device, _ in rows})
+            active = next(row for row in rows if row[0] == ROLES["test"])
+            conn.execute("INSERT INTO host_capacity.reservation "
+                         "(login_role,tenant_id,device_id,slot_id,lease_id) VALUES (%s,%s,%s,%s,%s)",
+                         (*active, uuid4()))
+            install(conn, rows)
+            extra = (active[0], active[1], uuid4(), uuid4())
+            install(conn, rows | {extra})
+            replacement = (active[0], active[1], uuid4(), slot)
+            with pytest.raises(ValueError, match="active reservation"):
+                install(conn, {replacement})
+            assert conn.execute("SELECT device_id FROM host_capacity.reservation "
+                                "WHERE released_at IS NULL").fetchone() == (active[2],)
+            conn.execute("UPDATE host_capacity.reservation SET released_at=now()")
+            install(conn, {replacement})
+            install(conn, {replacement})
+            assert set(conn.execute("SELECT device_id FROM host_capacity.participant").fetchall()) == {
+                (replacement[2],), *((row[2],) for row in rows if row[0] == ROLES["production"])
+            }
             for env, role in ROLES.items():
-                result = conn.execute("""
-                    SELECT has_function_privilege(%s, 'host_capacity.reserve(uuid,uuid,uuid)', 'EXECUTE'),
-                           has_function_privilege(%s, 'host_capacity.reserve_certification(uuid,uuid,uuid)', 'EXECUTE'),
-                           has_table_privilege(%s, 'host_capacity.reservation', 'UPDATE')
-                """, (role, role, role)).fetchone()
-                assert result == (True, env == "test", False)
+                for suffix in ("", "_certification"):
+                    for operation in ("reserve", "release", "owns", "pending"):
+                        args = "uuid" if operation == "pending" else "uuid,uuid,uuid"
+                        signature = f"host_capacity.{operation}{suffix}({args})"
+                        result = conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')",
+                                              (role, signature)).fetchone()
+                        assert result == (env == "test" or not suffix,)
+                assert conn.execute("SELECT has_table_privilege(%s, 'host_capacity.reservation', 'UPDATE')",
+                                    (role,)).fetchone() == (False,)
         finally:
             conn.execute("DROP SCHEMA IF EXISTS host_capacity CASCADE")
             for role in ROLES.values():
                 conn.execute(psycopg.sql.SQL("DROP ROLE IF EXISTS {}").format(psycopg.sql.Identifier(role)))
+
+def test_inventory_diagnostics(monkeypatch):
+    import io
+    from deployment import capacity_participants as installer
+
+    for payload, message in (("", "Invalid inventory JSON"), ("{}", "slots")):
+        monkeypatch.setattr(installer.sys, "stdin", io.StringIO(payload))
+        with pytest.raises(SystemExit, match=message):
+            installer.run()
+
+    def unavailable():
+        raise installer.psycopg.OperationalError("private details")
+
+    monkeypatch.setattr(installer, "main", unavailable)
+    with pytest.raises(SystemExit, match="OperationalError, SQLSTATE") as failure:
+        installer.run()
+    assert "private details" not in str(failure.value)
