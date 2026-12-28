@@ -107,12 +107,14 @@ async def prepare_onboarding_tunnel(request: Request, body: OnboardingCheck, res
                 # replicas, and recheck retirement/holds after the service probe.
                 device, current = await authenticated_snapshot(
                     session, tenant_id, digest, body, lock=True)
+                recovery = device.sell_state in ("draining", "selling") and device.path_b_state == "green"
                 if (not current["class_available"] or current["class_id"] != checked["class_id"]
                         or current["path_a_state"] not in ("pending", "accepted")
-                        or device.sell_state not in ("paused", "n/a") or device.path_b_state not in ("uncertified", "green")
+                        or (not recovery and device.sell_state not in ("paused", "n/a"))
+                        or device.path_b_state not in ("uncertified", "green")
                         or device.loaded_instance_state != "none" or device.loaded_catalog_id
                         or device.lab or placement_blocked(device)):
-                    raise HTTPException(409, "Host must remain inactive, paused and free of holds")
+                    raise HTTPException(409, "Host must be idle, eligible for onboarding or recovery, and free of holds")
                 gateway_query = select(HypermeshGateway).where(
                     HypermeshGateway.tenant_id == tenant_id, HypermeshGateway.role == "gateway",
                 )
@@ -127,6 +129,8 @@ async def prepare_onboarding_tunnel(request: Request, body: OnboardingCheck, res
                 rows = list((await session.scalars(select(HypermeshTunnel).where(
                     HypermeshTunnel.tenant_id == tenant_id,
                 ))).all())
+                if recovery and not any(row.status == "allocated" and row.device_id == device.id for row in rows):
+                    raise HTTPException(409, "Recovery requires the existing idle host peer")
                 peer, created = idle_peer(device, gateways[0], rows)
                 if created:
                     if gateway_id is not None:

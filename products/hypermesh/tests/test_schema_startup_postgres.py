@@ -2182,6 +2182,54 @@ def test_group_directory(directory_membership, monkeypatch):
         assert lookup("group-search", q="VOL")["items"][0]["id"] == group
 
 
+def test_organization_directory(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import organization_directory as api, group_directory
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.include_router(group_directory.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, group = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_ORG_DIRECTORY, token)
+    monkeypatch.setenv(group_directory.USER_GROUP_DIRECTORY, group)
+    tenant, other = str(ids["tenant"]), str(ids["other"])
+    org = str(uuid.uuid4())
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        db.execute(text("""
+            INSERT INTO organizations(id,tenant_id,legal_name)
+            VALUES (:first,:tenant,'Alpha Ltd'),(:second,:tenant,'Beta Ltd')
+        """), dict(first=org, second=uuid.uuid4(), tenant=tenant))
+    with TestClient(app) as client:
+        def read(path, status=200, *, scope=tenant, header=tenant, key=token, **fields):
+            response = client.post("/hypermesh/internal/user/" + path, json=dict(tenant_id=scope, **fields),
+                                   headers={"Authorization": "Bearer " + key, "X-Tenant-ID": header})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+            return response.json()
+
+        read("group-search", 403)
+        read("organization-search", 403, key=group)
+        read("organization-search", 403, header=other)
+        read("organization-search", 422, limit=501)
+        read("organization-search", 422, q="x" * 257)
+        read("organization-detail", 404, scope=other, header=other, organization_id=org)
+        assert read("organization-search", scope=other, header=other)["total"] == 0
+        detail = read("organization-detail", organization_id=org)
+        assert detail == dict(id=org, tenant_id=tenant, legal_name="Alpha Ltd")
+        assert read("organization-search", q=" ALp ") == dict(
+            tenant_id=tenant, q=" ALp ", limit=50, offset=0, total=1, items=[detail])
+        assert read("organization-search", offset=1, limit=1)["items"][0]["legal_name"] == "Beta Ltd"
+        assert read("organization-search", offset=2) == dict(
+            tenant_id=tenant, q=None, limit=50, offset=2, total=2, items=[])
+
+
 def test_lease_payment_postgres(owner_schema, monkeypatch):
     import json
     from secrets import token_hex

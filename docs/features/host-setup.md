@@ -22,6 +22,14 @@ Reject missing or mismatched credentials and tenant scope, malformed input,
 database errors and mismatched replies. User checks again at session issuance.
 The lookup never provisions accounts, bindings, roles or devices.
 
+## Recovery after maintenance or failed activation
+
+A registered Host with green Path B may probe its existing idle WireGuard peer
+while draining after maintenance or reporting selling after a failed start.
+Plane rechecks identity, class, holds and loaded work under the allocation lock.
+Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
+refresh liveness or change the reported posture.
+
 ## Operator assignment in TEST
 
 Only an authorized operator with an interactive terminal in the TEST Plane
