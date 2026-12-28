@@ -34,3 +34,22 @@ The Plane membership relay uses `HYPERMESH_EVENTS_INGEST_URL` and the User
 producer credential `USER_EVENTS_PRODUCER_TOKEN`. Configure both before
 switching writes. Without them events remain pending. The relay sends only
 User membership facts and retries failed deliveries with the original event ID.
+
+## Group directory
+
+User verifies caller access before using either private HTTPS POST under
+`/api/v1/hypermesh/internal/user`. Both require a dedicated
+`PLANE_USER_GROUP_DIRECTORY_TOKEN`, one `X-Tenant-ID` matching the body
+`tenant_id`, and an active tenant. Neither membership check nor write tokens
+authorize directory reads. Each response echoes tenant and target IDs and
+uses `Cache-Control: no-store`.
+
+* `/group-members` accepts `group_id`, `limit` (1–500, default 50) and
+  `offset` (default 0). It returns the requested page in email and user ID
+  order with the total from the same snapshot. Deleted users are excluded.
+  Inactive users remain visible with their status for administration.
+* `/user-groups` accepts `user_id` and returns all assigned groups in name
+  and ID order for the existing unpaginated User API.
+
+An absent target returns 404. A target with no memberships returns empty
+`items`. Treat a storage error as unavailable and never as an empty directory.

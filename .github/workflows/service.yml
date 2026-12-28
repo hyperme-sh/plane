@@ -143,6 +143,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_user_group_membership
           products/hypermesh/tests/test_schema_startup_postgres.py::test_current_tenant_switch
           products/hypermesh/tests/test_schema_startup_postgres.py::test_group_changes_and_outbox
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_group_directory
           products/hypermesh/tests/test_schema_startup_postgres.py::test_acl_user_created_atomic_delivery
           products/hypermesh/tests/test_public_network_health_postgres.py
           products/hypermesh/tests/test_reboot_hold_contract.py
