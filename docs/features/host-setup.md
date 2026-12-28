@@ -220,3 +220,26 @@ Use the browser admin session under `/api/v1/hypermesh/fleet`.
 
 All classes still require administrator-selected thresholds, verifier and
 bundle policy. Signing or catalog seeding alone cannot authorize dispatch.
+
+### Managed TEST lab fixture
+
+PLANE_TEST_MANAGED_LABS lists the explicitly opted-in shared aliases for the
+primary TEST marketplace organization. The deployment must also bind those
+aliases in HYPERMESH_MANAGED_FLEET_BINDING. At startup Plane prepares pending
+slots for AGX64-1, J4012-1, MACMINI-1, HALO395-1 and HALO495-1 when declared.
+An existing serial or same-name registration, including an archived one,
+prevents automatic recreation. The fixture creates no credentials or scorecards.
+
+An authorized host owner obtains a fresh grant through the existing device
+enroll-token route. Use the [Host handoff](https://github.com/hyperme-sh/host/issues/389)
+for a replacement UUID. Reconcile shared physical capacity with the current
+device IDs on both Planes before dispatch. A successful heartbeat with accepted
+intake can trigger audited admission. The fixture never changes a selling choice
+or replays a superseded lab role. A pending slot is not a registered host.
+
+PLANE_TEST_REVIEWED_REVISIONS carries a JSON list of at most 20 exact ModelRevision
+inputs. Supply only administrator-reviewed public inputs without session headers.
+The initial TEST admin GET returns these under reviewed_revisions after validation
+against the enrolled pins. An empty list leaves both Jetson drafts available.
+Listing cannot activate a plan. The network administrator must still preview
+and PUT each accepted entry as documented above.

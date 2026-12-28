@@ -70,11 +70,24 @@ async def reconcile(store, device, *, now) -> bool | None:
     declaration = None
     try:
         declaration = declared_host(device)
-        if declaration is None or device.lab:
+        if device.lab:
             return None
+        managed = declaration is None
+        if managed:
+            from hypermesh_service import managed_lab_fixture as fixture
+            if not fixture.matches(device):
+                return None
+            declaration = fixture.request_id(device)
         # Clear expired certification work before the locked owner transaction
         # checks for pending work, and before this heartbeat can offer new work.
         prepare_device_cert_convergence(store, device, now=now)
+        if managed:
+            body = lab_hosts.LabDesignation(request_id=declaration, expected_lab=False, lab=True,
+                reason="Declared TEST managed lab fixture")
+            async with lab_hosts.transaction(device.tenant_id) as session:
+                await lab_hosts.change(session, device.tenant_id, device.id, body, fixture.ACTOR,
+                    managed_fixture=True, expected_class_id=device.class_id)
+            return True
         body = lab_hosts.LabDesignation(request_id=declaration.request_id,
             expected_lab=False, lab=True, reason='Declared TEST sustained lab bootstrap')
         async with lab_hosts.transaction(device.tenant_id) as session:

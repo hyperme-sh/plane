@@ -182,3 +182,54 @@ async def test_heartbeat_renews_certification_when_lab_admission_is_deferred(
         assert not store.devices_for(device.tenant_id)[device.id].lab
     else:
         assert renewed == [(True, "sustained-decode-v2")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ["agx64-1", "j4012-1", "macmini-1", "halo395-1", "halo495-1"])
+async def test_managed_lab_admission(monkeypatch, alias):
+    from hypermesh_service import managed_lab_fixture as fixture
+    from hypermesh_service import lab_hosts
+
+    tenant, org = uuid.UUID(fixture.TENANT), uuid.UUID(fixture.PRIMARY)
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", f"{tenant},{org}")
+    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", json.dumps([alias]))
+    monkeypatch.setenv("HYPERMESH_MANAGED_FLEET_BINDING", json.dumps(dict(
+        tenant_id=str(tenant), host_org_id=str(org), aliases=[alias], shared_aliases=[alias])))
+    monkeypatch.setenv("HYPERMESH_NETWORK_ID", "hyperme.sh")
+    host = SimpleNamespace(
+        tenant_id=tenant, host_org_id=org, id=uuid.uuid4(), class_id=fixture.CLASSES[alias],
+        host_name=alias, serial="managed-fleet:shared:" + alias, enrolled=True, archived_at=None,
+        device_secret_hash="a"*64, enroll_token_used_hash="b"*64, wg_public_key="fixture",
+        lab=False, sell_state="n/a", role="host", host_type="model", loaded_instance_state="none",
+        loaded_catalog_id=None, path_a={"intake_result": "accepted"}, path_b_state="uncertified",
+        observed_environment_hash="c"*64, hardware_shape_signature="d"*64,
+        admin_selling_hold=False, leaser_selling_hold=False, reboot_required=False,
+        required_certification_protocol=None)
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    assert not fixture.matches(host)
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    for field, value in (("host_name", "wrong"), ("serial", "installation:" + alias),
+                         ("host_org_id", uuid.uuid4()), ("class_id", "other"), ("enrolled", False)):
+        assert not fixture.matches(SimpleNamespace(**(vars(host) | {field: value})))
+    health = SimpleNamespace(received_at=datetime.now(UTC), certification_protocols=["sustained-decode-v2"])
+    session = SimpleNamespace(add=Mock(), flush=AsyncMock())
+
+    @asynccontextmanager
+    async def transaction(_tenant):
+        yield session
+
+    monkeypatch.setattr(lab_hosts, "transaction", transaction)
+    monkeypatch.setattr(bootstrap, "prepare_device_cert_convergence", Mock())
+    session.scalar = AsyncMock(side_effect=[host, uuid.uuid4()])
+    assert await bootstrap.reconcile(object(), host, now=datetime.now(UTC)) is None
+    session.add.assert_not_called()
+    host.sell_state = "paused"
+    session.scalar = AsyncMock(side_effect=[host, None, None, health])
+    assert await bootstrap.reconcile(object(), host, now=datetime.now(UTC)) is False
+    session.add.assert_not_called()
+    host.sell_state = "n/a"
+    session.scalar = AsyncMock(side_effect=[host, None, None, health, None, None, None, None])
+    assert await bootstrap.reconcile(object(), host, now=datetime.now(UTC))
+    assert host.lab and host.sell_state == "n/a" and host.path_b_state == "uncertified"
+    assert session.add.call_args.args[0].id == fixture.request_id(host)
+    assert bool(host.required_certification_protocol) == (host.class_id in {"agx-large", "nx-volume"})

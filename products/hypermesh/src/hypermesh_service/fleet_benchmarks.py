@@ -220,7 +220,7 @@ def locked_device_query(tenant, device):
     ).with_for_update()
 
 
-async def claim_next(device, *, now=None):
+async def claim_next(device, *, now=None, capacity=None):
     """The host dequeue and the lease allocator share the device row lock."""
     if device.class_id not in SUPPORTED_CLASSES:
         return None
@@ -248,6 +248,11 @@ async def claim_next(device, *, now=None):
             if plan.cancelled_at is not None:
                 skip(target, "cancelled", now)
                 continue
+            from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
+            if locked.serial.startswith(SHARED_SERIAL_PREFIX) and (
+                    capacity is None or (tenant, locked.id) not in capacity.devices):
+                skip(target, "shared-capacity-unbound", now, delay=RECHECK)
+                continue
             model = await session.scalar(select(FleetPlan).where(
                 FleetPlan.tenant_id == tenant, FleetPlan.network == network, FleetPlan.kind == "model",
                 FleetPlan.id == UUID(plan.terms["action"]["revision_id"]),
@@ -267,7 +272,7 @@ def job_snapshot(row):
     return CertJob.model_validate(row, from_attributes=True)
 
 
-async def dispatchable(device, job):
+async def dispatchable(device, job, *, capacity=None):
     """Recheck current holds and blocks before redelivering an assignment."""
     if not fleet_job(job):
         return True
@@ -300,7 +305,29 @@ async def dispatchable(device, job):
             ))
             if str(active) != job.lab_binding["model_revision"]:
                 return False
-        return not await model_blocked(session, device.tenant_id, network, row, job.catalog_id)
+        if await model_blocked(session, device.tenant_id, network, row, job.catalog_id):
+            return False
+        from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
+        if not row.serial.startswith(SHARED_SERIAL_PREFIX):
+            return True
+        # Claim only after the local benchmark lease committed. A repeated poll
+        # reserves the same physical slot with the same idempotent lease ID.
+        lease = await session.scalar(select(HypermeshLease).where(
+            HypermeshLease.tenant_id == row.tenant_id, HypermeshLease.device_id == row.id,
+            HypermeshLease.id == UUID(job.lab_binding["benchmark_lease_id"]),
+            HypermeshLease.status == "active", HypermeshLease.self_use.is_(True),
+            HypermeshLease.creation_intent["fleet_benchmark"]["plan_id"].as_string()
+            == job.lab_binding["fleet_plan_id"],
+        ).with_for_update())
+        if lease is None or capacity is None or not capacity.covers(lease):
+            return False
+        try:
+            await capacity.reserve(lease)
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                return False
+            raise
+        return True
 
 def record_result(store, device, job, *, passed, image_hash, environment_hash, now=None, unbenchable_reason=None):
     if job.status != "pending":

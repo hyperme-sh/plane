@@ -468,7 +468,14 @@ async def test_initial_reviewed_revision(endpoint, monkeypatch):
     monkeypatch.delenv("PLANE_FLEET_ED25519_PUBLIC_KEY", raising=False)
     assert (await client.put(url, headers=admin, json=item)).status_code == 422
     monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "a" * 64)
-    receipt = await client.put(url, headers=admin, json=item)
+    import json
+    monkeypatch.setenv("PLANE_TEST_REVIEWED_REVISIONS", json.dumps([item, item]))
+    assert (await client.get(url, headers=admin)).status_code == 409
+    monkeypatch.setenv("PLANE_TEST_REVIEWED_REVISIONS", json.dumps([item]))
+    offered = (await client.get(url, headers=admin)).json()["reviewed_revisions"]
+    assert [model["revision_id"] for model in offered] == [item["revision_id"]]
+    assert (await client.get(f"{BASE}/admin/models", headers=admin)).json() == []
+    receipt = await client.put(url, headers=admin, json=offered[0])
     assert receipt.status_code == 200, receipt.text
     replay = await client.put(url, headers=admin, json=receipt.json()["revision"])
     assert replay.json() == receipt.json()
@@ -476,3 +483,75 @@ async def test_initial_reviewed_revision(endpoint, monkeypatch):
     assert (await client.put(url, headers=admin, json=changed)).status_code == 409
     authorized.clear()
     assert (await client.put(url, headers=admin, json=item)).status_code == 403
+
+
+@pytest.mark.integration
+async def test_managed_fixture_pending_slots(endpoint, monkeypatch):
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from hypermesh_service import managed_lab_fixture as fixture
+    _, maker, _ = endpoint
+    person = await account(maker)
+    monkeypatch.setattr(fixture, "TENANT", str(person["tenant_id"]))
+    monkeypatch.setattr(fixture, "PRIMARY", str(person["org_id"]))
+    classes = {key: SimpleNamespace(id=key, vendor="fixture", sku=key, module=key)
+               for key in fixture.CLASSES.values()}
+    async with maker() as session, session.begin():
+        async def prepare():
+            await session.run_sync(fixture.prepare_slots, classes, list(fixture.CLASSES))
+            return list(await session.scalars(select(HypermeshDevice).where(
+                HypermeshDevice.tenant_id == person["tenant_id"])))
+
+        rows = await prepare()
+        assert len(rows) == 5
+        assert {d.serial for d in rows} == {"managed-fleet:shared:" + alias for alias in fixture.CLASSES}
+        assert all(not d.enrolled and not d.lab and d.sell_state == "n/a" and not d.enroll_token_hash
+                   and not d.device_secret_hash and d.path_a["intake_result"] == "pending" for d in rows)
+        rows[0].archived_at = datetime.now(UTC)
+        rows[1].enroll_token_hash = "a" * 64
+        await session.flush()
+        ids = {row.id for row in rows}
+        session.expire_all()
+        again = await prepare()
+        assert {row.id for row in again} == ids
+        assert any(row.enroll_token_hash == "a" * 64 for row in again)
+
+
+@pytest.mark.integration
+async def test_shared_lab_dispatch_requires_capacity(endpoint, migrated_postgres):
+    from unittest.mock import AsyncMock, Mock
+    from types import SimpleNamespace
+    client, maker, authorized = endpoint
+    person = await account(maker)
+    host = await device_for(maker, person)
+    async with maker() as session, session.begin():
+        row = await session.get(HypermeshDevice, host.id)
+        row.serial = "managed-fleet:shared:agx64-1"
+    admin = admin_headers(person)
+    authorized.add((person["tenant_id"], person["subject"], "hyperme.sh"))
+    item = model()
+    assert (await client.put(f"{BASE}/admin/models", headers=admin, json=item)).status_code == 200
+    await change(client, "admin", admin, {"class_id": "agx-large"}, {
+        "kind": "benchmark", "revision_id": item["revision_id"], "bundle": "pack-v1",
+        "interval_seconds": 3600,
+    })
+    now = datetime.now(UTC)
+    assert await execution.claim_next(host, now=now) is None
+    capacity = SimpleNamespace(devices={(host.tenant_id, host.id)}, covers=Mock(return_value=True),
+                               reserve=AsyncMock(side_effect=HTTPException(409)))
+    now += execution.RECHECK + timedelta(seconds=1)
+    job = await execution.claim_next(host, now=now, capacity=capacity)
+    assert not await execution.dispatchable(host, job)
+    assert not await execution.dispatchable(host, job, capacity=capacity)
+    capacity.reserve.side_effect = None
+    assert await execution.dispatchable(host, job, capacity=capacity)
+    assert str(capacity.reserve.call_args.args[0].id) == job.lab_binding["benchmark_lease_id"]
+
+    from hypermesh_service.shared_capacity import _capacity_released
+    store = HypermeshStore(SqlPersistSession.from_url(migrated_postgres))
+    lease_id = UUID(job.lab_binding["benchmark_lease_id"])
+    assert not _capacity_released(store, host.tenant_id, host.id, lease_id)
+    execution.record_result(store, host, job, passed=False, image_hash=None, environment_hash=ENVIRONMENT,
+                            now=now + timedelta(seconds=1))
+    await execution.claim_next(host, now=now + timedelta(seconds=2), capacity=capacity)
+    assert _capacity_released(store, host.tenant_id, host.id, lease_id)

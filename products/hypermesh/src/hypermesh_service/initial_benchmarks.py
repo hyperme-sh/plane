@@ -1,4 +1,5 @@
 """Human-reviewed TEST bootstrap. No approvals are inferred from catalog data."""
+import json
 import os
 
 from fastapi import HTTPException
@@ -29,6 +30,34 @@ def enrolled_pins():
     return pins
 
 
+def require_inputs(body):
+    approval = body.approval
+    if (not body.automatic_bundle or not approval or "algorithm" not in approval.model_fields_set
+            or enrolled_pins().get(approval.algorithm) != approval.verifier_public_key):
+        raise HTTPException(422, "Select an explicit enrolled verifier and automatic bundle")
+
+
+def reviewed_inputs():
+    """Display only. A current network administrator still submits each PUT."""
+    from hypermesh_service.fleet_management import ModelRevision
+    try:
+        raw = os.getenv("PLANE_TEST_REVIEWED_REVISIONS", "[]")
+        if len(raw) > 65536:
+            raise ValueError
+        items = json.loads(raw)
+        if not isinstance(items, list) or len(items) > 20:
+            raise ValueError
+        models = [ModelRevision.model_validate(item) for item in items]
+        for model in models:
+            require_inputs(model)
+        if (len({m.revision_id for m in models}) != len(models)
+                or len({m.model_id for m in models}) != len(models)):
+            raise ValueError
+        return [model.model_dump(mode="json") for model in models]
+    except (HTTPException, ValueError, TypeError):
+        raise HTTPException(409, "Review TEST revision fixture and current verifier pins") from None
+
+
 def candidates():
     from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
     from hypermesh_service.seed import (
@@ -36,6 +65,7 @@ def candidates():
     )
     return {
         "verifier_pins": enrolled_pins(),
+        "reviewed_revisions": reviewed_inputs(),
         "drafts": [
             dict(model_id=model, title="Llama 3.1 8B Instruct Q4_K_M", classes=[target],
                  source_ref=LLAMA_8B_SOURCE, file_hash=LLAMA_8B_HASH, size_bytes=LLAMA_8B_SIZE_BYTES,
@@ -49,10 +79,7 @@ async def register_initial(session, scope, body):
     from hypermesh_service.fleet_management import lock_request, register_model
     from hypermesh_service.fleet_reconciliation import automatic_for
 
-    approval = body.approval
-    if (not body.automatic_bundle or not approval or "algorithm" not in approval.model_fields_set
-            or enrolled_pins().get(approval.algorithm) != approval.verifier_public_key):
-        raise HTTPException(422, "Select an explicit enrolled verifier and automatic bundle")
+    require_inputs(body)
 
     # Lock in the same order as normal registration. Bootstrap cannot supersede
     # a previous decision even when a rebuild retained only the revision history.

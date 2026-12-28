@@ -78,15 +78,22 @@ def network_admin(request):
     return tenant,claims['sub']
 
 
-def idle_host(device, desired, health=None, *, allow_warm=False):
+def idle_host(device, desired, health=None, *, allow_warm=False, managed_fixture=False):
     cold = device.loaded_instance_state == 'none' and device.loaded_catalog_id is None
     warm = allow_warm and device.loaded_instance_state == 'green' and bool(device.loaded_catalog_id)
-    if (not device.enrolled or device.archived_at is not None or device.sell_state not in ('selling','paused')
+    if (not device.enrolled or device.archived_at is not None or device.sell_state not in (('selling', 'n/a') if managed_fixture else ('selling','paused'))
             or placement_blocked(device) or device.role!='host' or device.host_type!='model'
             or not (cold or warm)):
         raise HTTPException(409,'Lab designation requires an idle enrolled model host')
     if desired and (device.path_b_state!='green' or not certification_current(device)):
-        require_sustained_bootstrap(device, health)
+        if managed_fixture and device.class_id not in ("agx-large", "nx-volume"):
+            from datetime import timedelta
+            if (not health or not timedelta(0) <= datetime.now(UTC) - health.received_at < timedelta(minutes=3)
+                    or not device.observed_environment_hash or not device.hardware_shape_signature
+                    or (device.path_a or {}).get("intake_result") != "accepted"):
+                raise HTTPException(409, "Managed lab requires accepted intake and fresh hardware health")
+        else:
+            require_sustained_bootstrap(device, health)
 
 
 def require_sustained_bootstrap(device, health):
@@ -96,7 +103,7 @@ def require_sustained_bootstrap(device, health):
         raise HTTPException(409,'Fresh certification or accepted sustained-capable host required before lab designation')
 
 
-async def change(session,tenant,device_id,body,subject, *, required_protocol=None, expected_class_id=None):
+async def change(session,tenant,device_id,body,subject, *, required_protocol=None, expected_class_id=None, managed_fixture=False):
     if required_protocol not in (None, "sustained-decode-v2") or (required_protocol and not body.lab):
         raise ValueError("Invalid lab bootstrap protocol")
     # Lease placement, private validation and native onboarding lock this same
@@ -107,6 +114,18 @@ async def change(session,tenant,device_id,body,subject, *, required_protocol=Non
     if device is None:raise HTTPException(404,'Device not found')
     if expected_class_id is not None and device.class_id != expected_class_id:
         raise HTTPException(409, 'Declared lab hardware class differs')
+    if managed_fixture:
+        from hypermesh_service import managed_lab_fixture as fixture
+        if (not fixture.matches(device) or not device.enroll_token_used_hash or not device.device_secret_hash
+                or not device.wg_public_key or not body.lab or subject != fixture.ACTOR
+                or body.request_id != fixture.request_id(device) or device.reboot_required):
+            raise HTTPException(409, "Managed lab scope unavailable")
+        if await session.scalar(select(HypermeshLabHostDesignation.id).where(
+                HypermeshLabHostDesignation.tenant_id == tenant,
+                HypermeshLabHostDesignation.device_id == device_id).limit(1)):
+            raise HTTPException(409, "Lab designation was superseded")
+        if device.class_id in ("agx-large", "nx-volume"):
+            required_protocol = "sustained-decode-v2"
     existing=await session.scalar(select(HypermeshLabHostDesignation).where(
         HypermeshLabHostDesignation.tenant_id==tenant,HypermeshLabHostDesignation.id==body.request_id))
     if existing is not None:
@@ -127,8 +146,8 @@ async def change(session,tenant,device_id,body,subject, *, required_protocol=Non
             HypermeshDeviceHealth.tenant_id == tenant, HypermeshDeviceHealth.device_id == device_id))
     # A healthy preloaded model can be idle. The locked work checks below
     # still have to pass before an automatic TEST declaration may set lab.
-    idle_host(device, body.lab, health, allow_warm=bool(required_protocol and not needs_certification))
-    if required_protocol and (device.admin_selling_hold or device.leaser_selling_hold):
+    idle_host(device, body.lab, health, allow_warm=bool(required_protocol and not needs_certification), managed_fixture=managed_fixture)
+    if (required_protocol or managed_fixture) and (device.admin_selling_hold or device.leaser_selling_hold):
         raise HTTPException(409, "Declared lab bootstrap waits for selling holds")
     queries=(
         select(HypermeshJob.id).where(HypermeshJob.tenant_id==tenant,HypermeshJob.device_id==device_id,HypermeshJob.status=='pending'),
@@ -143,7 +162,7 @@ async def change(session,tenant,device_id,body,subject, *, required_protocol=Non
         if await session.scalar(query.limit(1)) is not None:raise HTTPException(409,'Reconcile host work before changing lab designation')
     session.add(HypermeshLabHostDesignation(id=body.request_id,tenant_id=tenant,device_id=device_id,
         previous_lab=device.lab,lab=body.lab,actor_subject=subject,reason=body.reason,created_at=datetime.now(UTC)))
-    if required_protocol or needs_certification:
+    if required_protocol or (needs_certification and not managed_fixture):
         device.required_certification_protocol = "sustained-decode-v2"
     device.lab=body.lab
     await session.flush()
