@@ -2637,6 +2637,19 @@ def test_transfer_journal_postgres(journal_record, monkeypatch):
             return client.post(f"/hypermesh/internal/payments/{target}/{operation}-journal",
                                json={"billing_id": billing})
 
+        role = bank_journal.TRANSFER_JOURNAL
+        for value in (None, "", "   ", bank):
+            if value is None:
+                monkeypatch.delenv(role)
+            else:
+                monkeypatch.setenv(role, value)
+            unavailable = read()
+            assert unavailable.status_code == 503
+            assert role in unavailable.json()["detail"]
+            if value == bank:
+                assert bank_journal.BANK_JOURNAL in unavailable.json()["detail"]
+            assert bank not in unavailable.text and token not in unavailable.text
+        monkeypatch.setenv(role, token)
         assert read().status_code == 403
         client.headers["Authorization"] = "Bearer " + bank
         assert read().status_code == 403
