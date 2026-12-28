@@ -18,10 +18,21 @@ class DirectoryQuery(BaseModel):
     tenant_id: UUID
 
 
-class Members(DirectoryQuery):
-    group_id: UUID
+class Page(DirectoryQuery):
     limit: int = Field(default=50, strict=True, ge=1, le=500)
     offset: int = Field(default=0, strict=True, ge=0, le=2**63 - 1)
+
+
+class Members(Page):
+    group_id: UUID
+
+
+class Search(Page):
+    q: str | None = Field(default=None, max_length=256)
+
+
+class Detail(DirectoryQuery):
+    group_id: UUID
 
 
 class Groups(DirectoryQuery):
@@ -86,3 +97,34 @@ def user_groups(body: Groups, request: Request):
         """), params).mappings()
         items = [dict(row) for row in rows]
     return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), items=items)
+
+
+@router.post("/group-detail")
+def group_detail(body: Detail, request: Request):
+    with snapshot(request, body.tenant_id) as db:
+        row = db.execute(text("""
+            SELECT id::text, tenant_id::text, name, description, role_id::text
+            FROM groups WHERE tenant_id=:tenant_id AND id=:group_id
+        """), body.model_dump()).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, "Group not found")
+        return result(**dict(row))
+
+
+MATCHING_GROUPS = """
+    FROM groups WHERE tenant_id=:tenant_id
+      AND (name ILIKE :pattern OR description ILIKE :pattern)
+"""
+
+
+@router.post("/group-search")
+def group_search(body: Search, request: Request):
+    params = dict(body.model_dump(), pattern="%" + (body.q or "").strip() + "%")
+    with snapshot(request, body.tenant_id) as db:
+        total = db.scalar(text("SELECT count(*) " + MATCHING_GROUPS), params)
+        rows = db.execute(text("""
+            SELECT id::text, tenant_id::text, name, description, role_id::text
+        """ + MATCHING_GROUPS + " ORDER BY name,id LIMIT :limit OFFSET :offset"), params).mappings()
+        items = [dict(row) for row in rows]
+    return result(tenant_id=str(body.tenant_id), q=body.q, items=items, total=total,
+                  limit=body.limit, offset=body.offset)

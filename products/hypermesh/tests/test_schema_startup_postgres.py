@@ -1955,7 +1955,9 @@ def test_group_directory(directory_membership, monkeypatch):
     with TestClient(app) as client:
         def lookup(path, status=200, *, scope=tenant, header=tenant, token=directory, **fields):
             headers = {"Authorization": "Bearer " + token, "X-Tenant-ID": header}
-            query = {"group_id": group} if path == "group-members" else {"user_id": user}
+            query = {"user_id": user} if path == "user-groups" else {"group_id": group}
+            if path == "group-search":
+                query = {}
             response = client.post("/hypermesh/internal/user/" + path, headers=headers,
                                    json=dict(query, tenant_id=scope, **fields))
             assert response.status_code == status, response.text
@@ -1963,7 +1965,7 @@ def test_group_directory(directory_membership, monkeypatch):
                 assert response.headers["cache-control"] == "no-store"
             return response.json()
 
-        for path in ("group-members", "user-groups"):
+        for path in ("group-members", "user-groups", "group-detail"):
             lookup(path, 403, token=read)
             lookup(path, 403, token=write)
             lookup(path, 403, header=other)
@@ -1984,3 +1986,19 @@ def test_group_directory(directory_membership, monkeypatch):
             db.execute(text("UPDATE users SET deleted_at=now() WHERE id=:person"), ids)
         lookup("user-groups", 404)
         assert lookup("group-members")["total"] == 0
+        lookup("group-search", 403, token=read)
+        lookup("group-search", 403, token=write)
+        lookup("group-search", 403, header=other)
+        lookup("group-search", 422, limit=501)
+        lookup("group-search", 422, q="x" * 257)
+        assert lookup("group-search", scope=other, header=other)["total"] == 0
+        detail = lookup("group-detail")
+        assert detail == dict(id=group, tenant_id=tenant, role_id=str(ids["role"]), name="team", description=None)
+        assert lookup("group-search", q=" EaM ", limit=1) == dict(
+            tenant_id=tenant, q=" EaM ", items=[detail], total=1, limit=1, offset=0)
+        assert lookup("group-search", offset=1) == dict(
+            tenant_id=tenant, q=None, items=[], total=1, limit=50, offset=1)
+        assert lookup("group-search", q="missing")["total"] == 0
+        with engine.begin() as db:
+            db.execute(text("UPDATE groups SET description='Volunteer' WHERE id=:group_id"), ids)
+        assert lookup("group-search", q="VOL")["items"][0]["id"] == group

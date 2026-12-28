@@ -53,3 +53,13 @@ uses `Cache-Control: no-store`.
 
 An absent target returns 404. A target with no memberships returns empty
 `items`. Treat a storage error as unavailable and never as an empty directory.
+
+The same private directory credential and tenant checks cover group metadata.
+
+* `/group-detail` takes `tenant_id` and `group_id`. It returns the group ID,
+  tenant ID, name, description and role ID. A missing or foreign group returns 404.
+* `/group-search` takes `tenant_id`, optional `q` (up to 256 characters),
+  `limit` (1–500, default 50) and `offset` (default 0). It trims the search
+  term for PostgreSQL ILIKE matching on name or description, preserving wildcard
+  behavior. It echoes the original query and page parameters with the tenant ID,
+  total and group records ordered by name then ID from one read-only snapshot.
