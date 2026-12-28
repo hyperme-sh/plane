@@ -8,6 +8,8 @@ from hypermesh_service.startup_lease import database
 
 TENANT = "8f8e8d8c-7b6a-4a59-8c3d-2e1f0a9b8c7d"
 CONTROL = "dc0c18ce-4f02-5cf7-9a0b-240d465d1ce9"
+CONTROL_SUBJECT = "b24cd3a7-1c56-5504-8f67-6aa93f6f21e4"
+CONTROL_EMAIL = "brokered-startup-nightly-gateway-control@startup-nightly.invalid"
 CONTROL_ORG = "d7413821-719a-56e3-a95c-cd7abf4ee8be"
 PAYER = "305c5037-e850-5069-a782-b65ff6320d80"
 USAGE_COMMITMENT = "eac34891-0f81-4c04-9247-ebd5b9ad1c60"
@@ -40,6 +42,9 @@ def _prepare_marketplace(engine, fixture):
     control = os.environ.get("PLANE_TEST_GATEWAY_CONTROL")
     if control is not None and control != CONTROL + "," + CONTROL_ORG:
         raise ValueError("Unexpected TEST Gateway control")
+    subject = os.environ.get("PLANE_TEST_GATEWAY_CONTROL_SUBJECT")
+    if subject is not None and (not control or subject != CONTROL_SUBJECT):
+        raise ValueError("Unexpected TEST Gateway control subject")
     payer = os.environ.get("PLANE_TEST_PRIMARY_PAYER")
     if payer is not None and payer != PAYER:
         raise ValueError("Unexpected TEST primary payer")
@@ -58,6 +63,8 @@ def reconcile(engine, *, payer=None, commitment=None, control=False):
         if control:
             ensure_organization(db, dict(tenant=CONTROL, name="Gateway control TEST", org=CONTROL_ORG,
                                          legal="Gateway control TEST organization"))
+            if os.getenv("PLANE_TEST_GATEWAY_CONTROL_SUBJECT") == CONTROL_SUBJECT:
+                prepare_control(db)
         # Restore marketplace scope before any payer or usage work.
         ensure_organization(db, params)
         if payer is not None:
@@ -129,3 +136,48 @@ def prepare_usage(db, commitment):
           AND metadata=jsonb_build_object('actor_sub', CAST(:payer AS text)) FOR SHARE
     """), params):
         raise ValueError("Conflicting TEST usage commitment")
+
+
+def control_enabled():
+    return (os.getenv("PLANE_TEST_GATEWAY_CONTROL") == CONTROL + "," + CONTROL_ORG
+            and os.getenv("PLANE_TEST_GATEWAY_CONTROL_SUBJECT") == CONTROL_SUBJECT
+            and os.getenv("PLANE_TEST_MARKETPLACE_FIXTURE") == TENANT + "," + PRIMARY)
+
+
+def control_values():
+    return dict(tenant=CONTROL, org=CONTROL_ORG, subject=CONTROL_SUBJECT, email=CONTROL_EMAIL)
+
+
+def prepare_control(db):
+    values = control_values()
+    created = db.scalar(text("""
+        INSERT INTO users(id, tenant_id, keycloak_sub, first_name, last_name, email, gender, is_active)
+        SELECT CAST(:subject_id AS uuid), CAST(:tenant AS uuid), CAST(:subject AS text),
+               'Gateway', 'Control', :email, 'unknown', true
+        WHERE NOT EXISTS (SELECT 1 FROM identity_retirements WHERE subject=:subject)
+          AND NOT EXISTS (SELECT 1 FROM account_lifecycles WHERE subject=:subject)
+        ON CONFLICT DO NOTHING RETURNING id
+    """), dict(values, subject_id=CONTROL_SUBJECT))
+    if created:
+        db.execute(text("""
+            INSERT INTO identity_org_memberships(tenant_id, organization_id, user_id, role, can_purchase, active)
+            VALUES (:tenant, :org, :uid, 'member', false, true)
+        """), dict(values, uid=created))
+
+
+def current_control(db):
+    return bool(db.scalar(text("""
+        SELECT 1 FROM tenants t JOIN users u ON u.tenant_id=t.id
+        JOIN identity_org_memberships m ON m.tenant_id=t.id AND m.user_id=u.id
+        JOIN organizations o ON o.tenant_id=t.id AND o.id=m.organization_id
+        WHERE t.id=:tenant AND t.is_active AND t.name='Gateway control TEST'
+          AND u.id=CAST(:uid AS uuid) AND u.keycloak_sub=:subject AND u.email=:email
+          AND u.is_active AND u.deleted_at IS NULL AND u.role_id IS NULL
+          AND m.active AND m.role='member' AND NOT m.can_purchase
+          AND o.id=:org AND o.legal_name='Gateway control TEST organization'
+          AND NOT EXISTS (SELECT 1 FROM identity_retirements WHERE subject=:subject)
+          AND NOT EXISTS (SELECT 1 FROM account_lifecycles WHERE subject=:subject)
+          AND NOT EXISTS (SELECT 1 FROM user_group_memberships WHERE tenant_id=t.id AND user_id=u.id)
+          AND NOT EXISTS (SELECT 1 FROM operator_bans WHERE tenant_id=t.id AND lifted_at IS NULL
+                          AND subject_kind='user' AND subject_id=u.id)
+    """), dict(control_values(), uid=CONTROL_SUBJECT)))

@@ -111,20 +111,32 @@ def snapshot(env, *, fleet=False):
     })
     try:
         with Session(engine) as session:
-            # Both reads must see the same repeatable-read transaction. The
+            # All reads must see the same repeatable-read transaction. The
             # outer Session owns rollback and closes before any evaluation.
             source = SqlPersistSession(lambda: nullcontext(session))
             rows = source.load_rows_snapshot(TABLES, TENANT)
+            shapes = {}
+            if fleet and env.get("PLANE_TEST_MANAGED_LABS"):
+                shapes = shape_inventory(session, rows["devices"])
             reserved = source.reserved_lab_devices(TENANT)
+            # Read before bindings switches the transaction to recipient tenants.
+            benchmarks = {}
+            if fleet and env.get("PLANE_TEST_MANAGED_LABS"):
+                from hypermesh_service.benchmark_inventory import benchmark_inventory
+                benchmarks = benchmark_inventory(session)
             states = bindings(session, fleet=fleet)
+            if benchmarks and states["marketplace"] == "active":
+                states["benchmarks"] = benchmarks
             if fleet:
                 states["recipients"] = delegation_bindings(session, env)
+                if shapes and states["marketplace"] == "active":
+                    states["shapes"] = shapes
     finally:
         engine.dispose()
     return HypermeshStore(Inventory(rows, reserved)), states
 
 
-def host_state(store, device, now):
+def host_state(store, device, now, *, current=None):
     if not device.enrolled:
         return "not_enrolled"
     if device.last_heartbeat_at is None:
@@ -139,7 +151,8 @@ def host_state(store, device, now):
         return "paused"
     if status.certification_fresh is not True:
         return "uncertified"
-    if store.active_lease_on_device(TENANT, device.id) or device.id in store.reserved_lab_devices(TENANT):
+    live = store.active_lease_on_device(TENANT, device.id)
+    if (live and live.id != current) or device.id in store.reserved_lab_devices(TENANT):
         return "occupied"
     if (status.tunnel_readiness != "ready" or not tunnel or not tunnel.assigned_gateway_id
             or tunnel.revoked_at or (tunnel.expires_at and tunnel.expires_at <= now)):
@@ -199,6 +212,31 @@ def lab_state(devices, alias, hardware):
     if not device.last_heartbeat_at:
         return "heartbeat_missing"
     return "lab" if device.lab else "not_lab"
+
+
+def shape_inventory(session, rows):
+    """Read only the registry status of each declared slot's current shape."""
+    from hypermesh_service.managed_lab_fixture import CLASSES, aliases
+    from hypermesh_service.persist import _device_from_row
+
+    devices = [_device_from_row(row) for row in rows.values()]
+    devices = [device for device in devices if device.tenant_id == TENANT and device.archived_at is None]
+    results = {}
+    for alias in aliases():
+        hardware = CLASSES[alias]
+        results[hardware] = "absent"
+        if lab_state(devices, alias, hardware) not in {"lab", "not_lab", "heartbeat_missing"}:
+            continue
+        device = next(device for device in devices if device.host_name == alias)
+        if not device.hardware_shape_signature:
+            continue
+        approved = session.scalar(text("""
+            SELECT approved_at IS NOT NULL FROM hypermesh_certification_shapes
+            WHERE tenant_id = :tenant AND signature = :signature
+        """), {"tenant": TENANT, "signature": device.hardware_shape_signature})
+        if approved is not None:
+            results[hardware] = "approved" if approved else "observed"
+    return results
 
 
 def lab_report(store, devices, declared):
@@ -268,13 +306,17 @@ def report(store, bindings, *, fleet=False):
     for catalog, hardware in zip(CATALOGS, (HardwareClassId.AGX_LARGE, HardwareClassId.NX_VOLUME), strict=True):
         states["catalog/" + catalog] = catalog_state(store.catalog_for(TENANT).get(catalog), hardware)
     lines = []
+    for hardware, result in states.pop("benchmarks", {}).items():
+        lines.append(f"TEST benchmark {hardware} {result}")
     recipients = states.pop("recipients", None)
     if fleet and recipients is not None:
         lines.extend(delegation_report(store, states["marketplace"], recipients, eligible, certified, now))
+    shapes = states.pop("shapes", {})
     if fleet:
         if os.environ.get("PLANE_TEST_MANAGED_LABS") and states["marketplace"] == "active":
             from hypermesh_service.managed_lab_fixture import aliases
             lines.extend(lab_report(store, devices, aliases()))
+            lines.extend(f"TEST shape {hardware} {status}" for hardware, status in shapes.items())
         hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]
         for catalog in CATALOGS:
             result = "unavailable"

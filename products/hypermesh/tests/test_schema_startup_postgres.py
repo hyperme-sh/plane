@@ -1523,6 +1523,36 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         assert notification["payload"]["rule_preview"] == f"p,{subject},user_profile,read"
 
 
+def test_gateway_control_member_revocation(owner_schema, monkeypatch):
+    from hypermesh_service import marketplace_fixture as fixture
+
+    engine, _ = owner_schema
+    monkeypatch.setenv("PLANE_TEST_GATEWAY_CONTROL_SUBJECT", fixture.CONTROL_SUBJECT)
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+    fixture.reconcile(engine, control=True)
+    fixture.reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert fixture.current_control(db)
+        assert db.execute(text(
+            "SELECT u.id, u.keycloak_sub, m.can_purchase FROM users u "
+            "JOIN identity_org_memberships m ON m.user_id=u.id AND m.tenant_id=u.tenant_id "
+            "WHERE u.tenant_id=:tenant"
+        ), {"tenant": uuid.UUID(fixture.CONTROL)}).one() == (
+            uuid.UUID(fixture.CONTROL_SUBJECT), fixture.CONTROL_SUBJECT, False
+        )
+        db.execute(text("INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at) "
+                        "VALUES (:ban,:tenant,'user',:uid,'test','operator',now())"),
+                   dict(ban=uuid.uuid4(), tenant=fixture.CONTROL, uid=fixture.CONTROL_SUBJECT))
+        assert not fixture.current_control(db)
+        db.exec_driver_sql("DELETE FROM operator_bans")
+        assert fixture.current_control(db)
+        db.exec_driver_sql("UPDATE identity_org_memberships SET active=false")
+    fixture.reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert not fixture.current_control(db)
+
+
 def test_gateway_control_replay_and_conflict(owner_schema):
     from hypermesh_service.marketplace_fixture import CONTROL, CONTROL_ORG, reconcile
 
@@ -2514,6 +2544,61 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
         page(403)
 
 
+def test_bank_journal_postgres(owner_schema, monkeypatch):
+    import json
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import bank_journal as api
+    from hypermesh_service.data_credentials import HISTORY
+
+    engine, _ = owner_schema
+    tenant, billing = str(uuid.uuid4()), str(uuid.uuid4())
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+
+    def seed(journal, scope="lease"):
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
+                VALUES (:billing,:tenant,:scope,'user','fiat_usd','usd','succeeded',CAST(:meta AS jsonb))
+                ON CONFLICT (id) DO UPDATE SET metadata=EXCLUDED.metadata, scope=EXCLUDED.scope
+            """), dict(billing=billing, tenant=tenant, scope=scope,
+                       meta=json.dumps(dict(stripe_bank_payout=journal, unrelated="omit"))))
+
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token, reader = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.BANK_JOURNAL, token)
+    monkeypatch.setenv(HISTORY, reader)
+    path = f"/hypermesh/internal/payments/{tenant}/bank-journal"
+    body = {"billing_id": billing}
+    plan = dict(tenant_id=tenant, billing_record_id=billing, livemode=False)
+    journal = dict(plan=plan, attempts=[dict(outcome="posting"), dict(outcome="not_sent")])
+    seed(journal)
+    with TestClient(app) as client:
+        assert client.post(path, json=body).status_code == 403
+        client.headers["Authorization"] = "Bearer " + reader
+        assert client.post(path, json=body).status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        reply = client.post(path, json=body)
+        assert reply.headers["cache-control"] == "no-store"
+        assert reply.json() == dict(tenant_id=tenant, billing_id=billing, journal=journal)
+        foreign = str(uuid.uuid4())
+        miss = client.post(path.replace(tenant, foreign), json=body)
+        assert miss.json() == dict(tenant_id=foreign, billing_id=billing, journal=None)
+        seed(journal, "commitment")
+        assert client.post(path, json=body).json()["journal"] is None
+        for change in (dict(tenant_id=foreign), dict(billing_record_id=foreign), dict(livemode=True)):
+            seed(dict(journal, plan=plan | change))
+            assert client.post(path, json=body).status_code == 409
+
+
 def test_obligation_read_postgres(owner_schema, monkeypatch):
     import json
     from secrets import token_hex
@@ -2580,3 +2665,132 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
             db.execute(text("UPDATE payment_obligations SET gross_cents=100"))
             db.execute(text("UPDATE payment_allocations SET host_org_id=:other"), {"other": uuid.uuid4()})
         assert client.post(path, json={}).status_code == 409
+
+
+@pytest.fixture
+def operator_tenant(directory_membership):
+    engine, ids = directory_membership
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0064.sql").read_text())
+        operator = uuid.uuid4()
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+            VALUES (:id,NULL,'operator','A','B','operator@example.org','unknown',true)
+        """), {"id": operator})
+        db.exec_driver_sql("INSERT INTO authority_networks VALUES ('one',true)")
+        db.execute(text("INSERT INTO authority_tenants VALUES (:tenant,'one')"), ids)
+        db.execute(text("INSERT INTO authority_network_admins VALUES ('one',:id,true)"), {"id": operator})
+    return engine, ids
+
+
+def test_operator_history(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_ban_api as api
+
+    engine, ids = operator_tenant
+    tenant = str(ids["tenant"])
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at,lifted_at)
+            VALUES (:id,:tenant,'device',:subject,'history','operator',now(),:lifted)
+        """), [dict(id=uuid.UUID(int=i), tenant=ids["tenant" if i <= 101 else "other"],
+                    subject=uuid.uuid4(), lifted=None) for i in range(1, 103)])
+        db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE id=:id"), {"id": uuid.UUID(int=1)})
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.BAN_HISTORY, token)
+    monkeypatch.setenv(api.BAN_WRITE, write)
+    monkeypatch.setattr(api, "try_decode_tenant_session_jwt",
+                        {"valid": {"sub": "operator", "tenant_id": tenant}}.get)
+    with TestClient(app) as client:
+        def read(status=200, *, key=token, session="valid", **fields):
+            response = client.post("/hypermesh/internal/user/bans/history", json=dict(tenant_id=tenant, **fields),
+                                   headers={"Authorization": "Bearer " + key, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                return response.json()
+
+        read(403, key=write)
+        read(403, session="invalid")
+        first = read()
+        assert first["more"] and len(first["items"]) == 100
+        assert first["items"][0]["lifted_at"]
+        last = first["items"][-1]
+        assert read(subject_kind="user")["items"] == []
+        assert read(subject_id=last["subject_id"])["items"] == [last]
+        cursor = dict(id=last["id"], created_at=last["created_at"])
+        second = read(after=cursor)
+        assert not second["more"]
+        assert [item["id"] for item in second["items"]] == [str(uuid.UUID(int=101))]
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        read(403, after=cursor)
+
+
+def test_operator_user_search(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_directory as api
+
+    engine, ids = operator_tenant
+    tenant = str(ids["tenant"])
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,first_name,last_name,email,gender,is_active,deleted_at)
+            VALUES (:id,:tenant,'Other','Profile',:email,'unknown',false,:deleted)
+        """), [dict(id=uuid.uuid4(), tenant=ids[key], email=email, deleted=None)
+               for key, email in (("tenant", "z@example.org"), ("other", "b@example.org"))])
+        db.execute(text("""
+            INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
+            VALUES (:id,:tenant,:kind,:person,'review','operator',now())
+        """), [dict(id=uuid.uuid4(), tenant=ids[key], kind=kind, person=ids["person"])
+               for key, kind in (("tenant", "user"), ("other", "user"), ("tenant", "group"))])
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    read, edit = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_OPERATOR_DIRECTORY, read)
+    monkeypatch.setenv(api.USER_OPERATOR_EDIT, edit)
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt",
+                        {"valid": {"sub": "operator", "tenant_id": tenant}}.get)
+    with TestClient(app) as client:
+        def search(status=200, *, token=read, session="valid", q=None, offset=0, limit=1):
+            response = client.post("/hypermesh/internal/user/operator/users",
+                                   json=dict(tenant_id=tenant, limit=limit, offset=offset, q=q),
+                                   headers={"Authorization": "Bearer " + token, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                return response.json()
+
+        search(403, token=edit)
+        search(403, session="invalid")
+        search(422, limit=201)
+        first = search()
+        assert first["total"] == 2
+        member, = first["items"]
+        assert member["id"] == str(ids["person"])
+        assert member["active_ban"]["tenant_id"] == tenant
+        assert member["active_ban"]["subject_kind"] == "user"
+        assert "password" not in member and "keycloak_sub" not in member
+        assert search(q=" MEMBER@ ")["items"] == [member]
+        assert search(q="profile")["items"] == search(offset=1)["items"]
+        assert search(offset=2) == dict(items=[], total=2, limit=1, offset=2, q=None, tenant_id=tenant)
+        with engine.begin() as db:
+            db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE tenant_id=:tenant AND subject_kind='user'"), ids)
+            db.execute(text("UPDATE users SET deleted_at=now() WHERE email='z@example.org'"))
+        page = search()
+        assert page["total"] == 1 and page["items"][0]["active_ban"] is None
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        search(403)

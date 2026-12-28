@@ -5,11 +5,12 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.data_credentials import USER_OPERATOR_AUDIT, USER_OPERATOR_EDIT
+from hypermesh_service.data_credentials import USER_OPERATOR_AUDIT, USER_OPERATOR_DIRECTORY, USER_OPERATOR_EDIT
 from hypermesh_service.operator_ban_api import operator_session_actor
 from hypermesh_service.operator_bans import authorize_operator
 from hypermesh_service.private_data import database, result
@@ -102,7 +103,7 @@ def role(body: Role, request: Request):
     return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), **detail)
 
 
-class AuditPage(BaseModel):
+class OperatorPage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tenant_id: UUID
     limit: int = Field(strict=True, ge=1, le=200)
@@ -110,7 +111,7 @@ class AuditPage(BaseModel):
 
 
 @router.post("/audit")
-def list_audit(body: AuditPage, request: Request):
+def list_audit(body: OperatorPage, request: Request):
     engine = database(request, USER_OPERATOR_AUDIT)
     actor = operator_session_actor(request, body.tenant_id)
     try:
@@ -129,3 +130,46 @@ def list_audit(body: AuditPage, request: Request):
     except SQLAlchemyError:
         raise HTTPException(503, "Operator audit unavailable") from None
     return result(**body.model_dump(mode="json"), items=items)
+
+
+class UserSearch(OperatorPage):
+    q: str | None = Field(default=None, max_length=256)
+
+
+@router.post("/users")
+def search_users(body: UserSearch, request: Request):
+    engine = database(request, USER_OPERATOR_DIRECTORY)
+    actor = operator_session_actor(request, body.tenant_id)
+    term = (body.q or "").strip()
+    params = dict(body.model_dump(), term=f"%{term}%" if term else None)
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
+            authorize_operator(db, body.tenant_id, actor)
+            rows = db.execute(text("""
+                WITH matches AS (
+                    SELECT id, tenant_id, email, first_name, last_name, gender, is_active,
+                           deleted_at, sociacl_attributes, role_id
+                    FROM users WHERE tenant_id=:tenant_id AND deleted_at IS NULL
+                      AND (CAST(:term AS text) IS NULL OR email ILIKE :term
+                           OR first_name ILIKE :term OR last_name ILIKE :term)
+                ), page AS (
+                    SELECT * FROM matches ORDER BY email, id LIMIT :limit OFFSET :offset
+                )
+                SELECT counts.total, page.*, CASE WHEN b.id IS NOT NULL THEN jsonb_build_object(
+                    'id', b.id, 'tenant_id', b.tenant_id, 'subject_kind', b.subject_kind,
+                    'subject_id', b.subject_id, 'subject_label', b.subject_label, 'reason', b.reason,
+                    'created_at', b.created_at, 'created_by', b.created_by, 'lifted_at', b.lifted_at,
+                    'lifted_by', b.lifted_by, 'lift_reason', b.lift_reason) END AS active_ban
+                FROM (SELECT count(*) AS total FROM matches) counts
+                LEFT JOIN page ON true
+                LEFT JOIN operator_bans b ON b.tenant_id=page.tenant_id AND b.subject_id=page.id
+                    AND b.subject_kind='user' AND b.lifted_at IS NULL
+                ORDER BY page.email, page.id
+            """), params).mappings().all()
+    except PermissionError:
+        raise HTTPException(403, "Current network administrator required") from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Operator directory unavailable") from None
+    items = [{k: v for k, v in row.items() if k != "total"} for row in rows if row["id"] is not None]
+    return result(**body.model_dump(mode="json"), total=rows[0]["total"], items=jsonable_encoder(items))

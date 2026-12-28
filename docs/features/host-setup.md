@@ -119,6 +119,16 @@ audio seconds per second, vision measures frames per second and embeddings
 measure vectors per second. The public catalog retains its public SKU filter.
 A measured revision does not change pricing or enable a private SKU.
 
+### Automatic TEST lab scorecards
+
+For a declared managed TEST lab, the successful automatic benchmark transaction
+also saves the device and catalog scorecard when it publishes the current
+approved revision. Receipt of an agent sample alone cannot publish a pair.
+A newer scorecard wins, and the pair reader rejects a fleet scorecard for a
+superseded revision. This does not renew the device certificate, change selling
+or supply a reservation. Placement still requires a current device certificate,
+matching environment, class and sustained measurement.
+
 ### Automatic fleet dispatch
 
 When registering an approved immutable revision the network admin may set
@@ -179,31 +189,28 @@ A cancelled benchmark remains cancelled. A newer catalog pointer supersedes
 the old plan, which becomes ineligible for dispatch and publication.
 
 GET /api/v1/hypermesh/fleet/admin/automatic/{class_id} reports per-model gaps
-independently of host availability. If the rebuild erased the approvals too,
-the network administrator must replay reviewed model registrations with the
-current Oracles public pins. A seeded SKU alone conveys no authorization.
-See the [shared fleet contract](https://github.com/hyperme-sh/docs/pull/23).
+independently of host availability. The TEST administrator
+fixture replays reviewed inputs after a rebuild. Catalog entries alone convey
+no approval. See the [shared fleet contract](https://github.com/hyperme-sh/docs/pull/23).
 
-### Initial TEST benchmark review after a rebuild (Plane #136)
+### Initial TEST benchmark registration after a rebuild (Plane #136)
 
-The responsible reviewer is a currently authorized human network administrator
-for the hyperme.sh TEST marketplace. Record their decision and reviewed inputs
-in the network's controlled records. No reviewer or policy is preselected.
-Use the browser admin session under `/api/v1/hypermesh/fleet`.
+Infra supplies PLANE_TEST_BENCHMARK_ADMIN from the enabled network-admin
+fixture. During TEST startup Plane checks the Compose database, issuer,
+assignment scope, managed aliases and marketplace before using the same
+registration service as PUT `/api/v1/hypermesh/fleet/admin/models/test-initial`.
+The unattended path never logs in or relaxes the public route's access checks.
 
-1. GET `/admin/models/test-initial` for the two Jetson draft inputs and enrolled
-   public pins. Compare each pin with the independent TEST Oracles enrollment.
-   The drafts describe seed artifacts only. Confirm the exact signed runtime
-   digest and runner version, source, file hash, size and workload context.
-2. Assign a stable revision UUID per class and model, enabled bundles and
-   automatic_bundle (thin-v1 or pack-v1). Supply approval with algorithm,
-   verifier_public_key, task, runner_version, runtime_sha256 (64 hex digits),
-   min_sample_ms and min_rate. Review POST `/admin/models/preview` and archive
-   the exact proposed JSON without session headers before submission.
-3. PUT one accepted revision at a time to `/admin/models/test-initial`.
-   Retain the returned revision and plan_id. The same reviewer may replay
-   that revision after checking the current pins. Conflicts require review.
-   Never assign another UUID to bypass cancellation or supersession.
+1. The five initial drafts describe seed artifacts. Match the reviewed model
+   source, hash, size, context, target class and runtime. Supply a reviewed
+   approved image for each Vulkan runner and a native policy for Metal.
+2. Use a stable revision UUID per model and class, bundles and an explicit
+   automatic_bundle. Include the approved algorithm, current verifier_public_key,
+   task, runner_version, runtime_sha256, min_sample_ms and min_rate.
+3. Each registration transaction checks the catalog pointer and single active
+   automatic plan before committing. Existing cancellations and superseding
+   revisions block bootstrap. Inspect the per-class missing-review, blocked
+   or registered results in CI. Never rotate UUIDs to override a cancellation.
 4. GET `/admin/automatic/{class_id}` and match the revision and single plan
    even with no matching host. Following [Host registration](https://github.com/hyperme-sh/host/issues/389),
    record normal polling, completed assignment and verified passing scorecard
@@ -214,8 +221,8 @@ Use the browser admin session under `/api/v1/hypermesh/fleet`.
 | agx-large | llama-3.1-8b-q4, signed NVIDIA build and workload context |
 | nx-volume | llama-3.1-8b-q4-nx, NX memory budget and signed NVIDIA build |
 | thor | separate model ID and signed NVIDIA runner |
-| apple-silicon | class-specific model and reviewed native Metal executable digest |
-| amd-ryzen-ai-max-395 and amd-ryzen-ai-max-495 | distinct IDs and signed Vulkan, ROCm or CPU runner per class |
+| apple-silicon | Llama 3.1 8B Q4 and reviewed native Metal executable digest |
+| amd-ryzen-ai-max-395 and amd-ryzen-ai-max-495 | separate Llama 3.1 8B Q4 IDs and signed Vulkan runtime per class |
 | Radxa and Renesas | class-specific CPU runtime or target-specific compiled files, compiler and runtime pins where supported |
 
 All classes still require administrator-selected thresholds, verifier and
@@ -237,12 +244,53 @@ device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
 
+For each declared class the read-only fleet inventory emits
+`TEST shape <class> absent|observed|approved`. Absent means no registry row
+matched a unique enrolled slot's current hardware shape. Observed means the
+registry has a matching row without approval. Approved describes only that
+registry row. It does not establish a current device certificate or prove a
+benchmark passed. A compatible existing sustained reference may allow
+certification without first establishing a new reference.
+
 PLANE_TEST_REVIEWED_REVISIONS carries a JSON list of at most 20 exact ModelRevision
 inputs. Supply only administrator-reviewed public inputs without session headers.
 The initial TEST admin GET returns these under reviewed_revisions after validation
-against the enrolled pins. An empty list leaves both Jetson drafts available.
-Listing cannot activate a plan. The network administrator must still preview
-and PUT each accepted entry as documented above.
+against the enrolled pins. An empty list retains all five drafts and creates
+no work. GET never activates plans. Reconciliation runs on TEST startup.
+
+### TEST controller
+
+POST `/api/v1/hypermesh/agent/test-lab-controller` with marketplace
+`X-Tenant-ID` and JSON fields `alias`, `issued` (Unix seconds), optional
+`device_id` and `signature`. Sign UTF-8
+`plane-lab-v1/{tenant}/{primary_org}/{alias}/{action}/{issued}`
+with the dedicated key (Ed25519 or ECDSA/SHA-384 with a 384-bit or larger curve). Use standard base64 for the signature.
+The action is `observe` without a device or `grant/{device_id}` with the
+current pending UUID. Requests expire in 60 seconds. Each grant advances
+a per-device timestamp under row lock. An observation returns only id,
+host_name, enrolled, lab and last_heartbeat_at. Grant returns enroll_token
+and synthetic_terms_version. Use the native scoped enrollment API.
+
+Only the declared TEST marketplace and primary organization use the
+configured public key. The deployment records a versioned synthetic
+Terms fixture on pending slots. This represents the disposable account
+only. It supplies no human consent, certification, selling choice or
+general organization session. Existing human and service APIs are unchanged.
+
+For a controller grant, Host includes the returned `synthetic_terms_version`
+in scoped enrollment. Plane matches the stored grant hash, version and
+device and limits first use to five minutes. The existing exact credential
+retry remains available if a successful response was lost.
+
+Only the synthetic variant returns 200 with the matching
+`synthetic_terms_version`. Host must verify that receipt before recording
+synthetic enrollment. Standard managed enrollment still returns 204.
+
+The controller resolves the declared owner through the same membership,
+group and staged User ban decision as registration. Grant issuance and
+synthetic enrollment additionally require the staged User
+`/api/v1/internal/host-authority/lab-bans` decision for that exact subject
+and one device. Missing authority blocks enrollment.
 
 ## Shared capacity participants
 

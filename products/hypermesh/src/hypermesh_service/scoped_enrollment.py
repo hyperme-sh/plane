@@ -26,6 +26,7 @@ ALIAS_PATTERN = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 
 
 class ScopedEnrollment(BaseModel):
+    synthetic_terms_version: str | None = Field(default=None, max_length=128)
     host_name: str = Field(max_length=100, pattern=f'^{ALIAS_PATTERN}$')
     wg_public_key: str = Field(min_length=44, max_length=44)
     enroll_token: str = Field(min_length=8, max_length=256)
@@ -117,6 +118,9 @@ def enroll_scoped(session_factory, tenant_id, device_id, body):
                 or not row.serial.startswith(SERIAL_PREFIX) or managed_alias(row.serial) != body.host_name
             ):
                 raise HTTPException(401, 'Invalid scoped enrollment')
+            if body.synthetic_terms_version is not None or row.serial.startswith(SHARED_SERIAL_PREFIX):
+                from hypermesh_service.lab_controller import verify_fixture
+                verify_fixture(session, row, body, presented)
             if row.enrolled:
                 if (
                     hmac.compare_digest(row.enroll_token_used_hash or '', presented)

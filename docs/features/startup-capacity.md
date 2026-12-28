@@ -65,3 +65,27 @@ certification, reservation, heartbeat and tunnel checks in the marketplace.
 The result conveys no authority to use a device. Activation still requires
 reservation under lock, a bounded contract and a signed ticket. The historical
 startup lease remains ended.
+
+## Delegated TEST contracts
+
+PLANE_TEST_GATEWAY_DELEGATION selects test-marketplace-delegation/v1 in the
+TEST Compose database only. The two fixed recipients must have active
+non-purchasing membership. Plane reserves the marketplace device under its
+ordinary device lock and requires the shared physical reservation before
+starting work. Missing physical bindings leave the scope unavailable.
+
+A synthetic zero-cost contract uses the existing funded state (paid) without
+a payment record or checkout. Its ID binds the hourly lease to the device.
+Retries retain the same scope and UTC hour. A new hour requires new placement
+and a new contract. The historical startup lease remains unchanged.
+
+The Host must complete the normal start and acknowledge its tunnel. Plane
+signs the recipient tenant into the ticket and returns delegated_tenant_id
+on that row of the marketplace Gateway pull. The device stays in the
+marketplace. Expiry or loss of eligibility uses normal stop and revocation.
+Physical release still requires stop confirmation. Rebuilds never import
+old tickets or release an uncertain physical reservation.
+
+Each delegated row carries delegated_key_fingerprints for active renter
+keys of its recipient organization only. These do not enter the marketplace
+key registry. Gateway still validates the presented key and its scope.
