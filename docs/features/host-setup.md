@@ -262,3 +262,8 @@ configured public key. The deployment records a versioned synthetic
 Terms fixture on pending slots. This represents the disposable account
 only. It supplies no human consent, certification, selling choice or
 general organization session. Existing human and service APIs are unchanged.
+
+For a controller grant, Host includes the returned `synthetic_terms_version`
+in scoped enrollment. Plane matches the stored grant hash, version and
+device and limits first use to five minutes. The existing exact credential
+retry remains available if a successful response was lost.

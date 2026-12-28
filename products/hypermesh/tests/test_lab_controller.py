@@ -59,3 +59,20 @@ def test_pending_slot_only(signed, monkeypatch):
     with pytest.raises(HTTPException):
         lab.grant(session, row, signed)
     assert session.scalar.call_count == 2
+
+
+def test_fixture_requires_matching_fresh_grant(monkeypatch, signed):
+    session = Mock()
+    row = SimpleNamespace(id=signed.device_id, serial=lab.SHARED_SERIAL_PREFIX + signed.alias, enrolled=False)
+    body = SimpleNamespace(host_name=signed.alias, synthetic_terms_version=lab.TERMS)
+    monkeypatch.setenv("PLANE_TEST_LAB_TERMS", lab.TERMS)
+    session.scalar.return_value = signed.issued
+    lab.verify_fixture(session, row, body, "digest")
+    for issued in (None, signed.issued - 301):
+        session.scalar.return_value = issued
+        with pytest.raises(HTTPException):
+            lab.verify_fixture(session, row, body, "digest")
+    session.scalar.return_value = signed.issued
+    body.synthetic_terms_version = None
+    with pytest.raises(HTTPException):
+        lab.verify_fixture(session, row, body, "digest")

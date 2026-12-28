@@ -90,16 +90,35 @@ def grant(session, row, body):
     if row.id != body.device_id or row.enrolled or not 0 <= time.time() - body.issued < 60:
         raise HTTPException(409, "Expected current pending TEST slot")
     require_experimental_admission(row.class_id)
+    token = new_enroll_token()
+    token_hash = hash_enroll_token(token)
     updated = session.scalar(text("""
-        UPDATE hypermesh_devices SET lab_controller_last_issue=:issued
+        UPDATE hypermesh_devices SET lab_controller_last_issue=:issued, lab_controller_grant=:digest
         WHERE id=:device AND tenant_id=:tenant AND host_org_id=:org
           AND lab_fixture_terms->>'version'=:version AND lab_fixture_terms->>'synthetic'='true'
           AND (lab_controller_last_issue IS NULL OR lab_controller_last_issue < :issued)
         RETURNING id
-    """), dict(device=row.id, tenant=UUID(TENANT), org=UUID(PRIMARY), issued=body.issued, version=TERMS))
+    """), dict(device=row.id, tenant=UUID(TENANT), org=UUID(PRIMARY), issued=body.issued, version=TERMS, digest=token_hash))
     if updated != row.id or os.getenv("PLANE_TEST_LAB_TERMS") != TERMS:
         raise HTTPException(409, "Repeated grant or missing TEST fixture")
-    token = new_enroll_token()
-    row.enroll_token_hash = hash_enroll_token(token)
+    row.enroll_token_hash = token_hash
     row.enroll_token_prefix = token_prefix(token)
     return dict(enroll_token=token, synthetic_terms_version=TERMS)
+
+
+def verify_fixture(session, row, body, presented):
+    """Only an owner-issued TEST grant can select the synthetic account path."""
+    if not row.serial.startswith(SHARED_SERIAL_PREFIX) or body.host_name not in aliases():
+        raise HTTPException(403, "Declared TEST lab required")
+    issued = session.scalar(text("""
+        SELECT lab_controller_last_issue FROM hypermesh_devices
+        WHERE tenant_id=:tenant AND host_org_id=:org AND id=:device
+          AND lab_controller_grant=:digest AND lab_fixture_terms->>'version'=:version
+    """), dict(tenant=UUID(TENANT), org=UUID(PRIMARY), device=row.id, digest=presented, version=TERMS))
+    if issued is None and body.synthetic_terms_version is None:
+        return
+    if (body.synthetic_terms_version != TERMS or issued is None
+            or not os.getenv("PLANE_TEST_LAB_CONTROLLER_SPKI")
+            or os.getenv("PLANE_TEST_LAB_TERMS") != TERMS
+            or (not row.enrolled and not 0 <= time.time() - issued < 300)):
+        raise HTTPException(403, "Current synthetic TEST enrollment required")
