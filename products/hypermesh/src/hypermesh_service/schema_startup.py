@@ -732,6 +732,7 @@ def _domain_schema(connection):
         ("benchmark_revision", base.with_name("0073.sql")),
         ("ai_persistence", base.with_name("0074.sql")),
         ("payment_usage_identifier", base.with_name("0076.sql")),
+        ("lab_controller", base.with_name("0077.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

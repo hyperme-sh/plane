@@ -239,3 +239,37 @@ inputs. Supply only administrator-reviewed public inputs without session headers
 The initial TEST admin GET returns these under reviewed_revisions after validation
 against the enrolled pins. An empty list retains all five drafts and creates
 no work. GET never activates plans. Reconciliation runs on TEST startup.
+
+### TEST controller
+
+POST `/api/v1/hypermesh/agent/test-lab-controller` with marketplace
+`X-Tenant-ID` and JSON fields `alias`, `issued` (Unix seconds), optional
+`device_id` and `signature`. Sign UTF-8
+`plane-lab-v1/{tenant}/{primary_org}/{alias}/{action}/{issued}`
+with the dedicated key (Ed25519 or ECDSA/SHA-384 with a 384-bit or larger curve). Use standard base64 for the signature.
+The action is `observe` without a device or `grant/{device_id}` with the
+current pending UUID. Requests expire in 60 seconds. Each grant advances
+a per-device timestamp under row lock. An observation returns only id,
+host_name, enrolled, lab and last_heartbeat_at. Grant returns enroll_token
+and synthetic_terms_version. Use the native scoped enrollment API.
+
+Only the declared TEST marketplace and primary organization use the
+configured public key. The deployment records a versioned synthetic
+Terms fixture on pending slots. This represents the disposable account
+only. It supplies no human consent, certification, selling choice or
+general organization session. Existing human and service APIs are unchanged.
+
+For a controller grant, Host includes the returned `synthetic_terms_version`
+in scoped enrollment. Plane matches the stored grant hash, version and
+device and limits first use to five minutes. The existing exact credential
+retry remains available if a successful response was lost.
+
+Only the synthetic variant returns 200 with the matching
+`synthetic_terms_version`. Host must verify that receipt before recording
+synthetic enrollment. Standard managed enrollment still returns 204.
+
+The controller resolves the declared owner through the same membership,
+group and staged User ban decision as registration. Grant issuance and
+synthetic enrollment additionally require the staged User
+`/api/v1/internal/host-authority/lab-bans` decision for that exact subject
+and one device. Missing authority blocks enrollment.

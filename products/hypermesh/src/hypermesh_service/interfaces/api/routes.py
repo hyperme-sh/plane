@@ -263,6 +263,7 @@ from hypermesh_service.updates.source import (
     UpdateSourceUnavailable,
 )
 from hypermesh_service.tunnels import registered_peer_public_key, revoke_expired_tunnels
+from hypermesh_service import lab_controller
 from hypermesh_service.enrollment_guard import note_enrollment
 from prometheus_client import Counter
 
@@ -975,6 +976,20 @@ async def bind_device_site(
     if updated is None:
         raise HTTPException(status_code=404, detail="Device not found")
     return updated
+
+
+@router.post("/agent/test-lab-controller")
+async def controller_request(request: Request, body: lab_controller.LabRequest):
+    import time
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+
+    tenant = require_enroll_tenant(request)
+    lab_controller.authorize(body, tenant, time.time())
+    await lab_controller.check_authority(tenant, body.device_id)
+    result = await run_in_threadpool(lab_controller.handle, _store(request)._persist, body)
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/devices/{device_id}/enroll-token", response_model=EnrollTokenResponse)
@@ -1799,7 +1814,7 @@ ENROLLMENT_PERSIST_FAILURES = Counter(
     "Host enrollments refused because the database write did not commit.",
 )
 
-@router.post("/agent/enroll/{device_id}", status_code=204)
+@router.post("/agent/enroll/{device_id}", status_code=204, responses={200: {"description": "Synthetic TEST enrollment"}})
 async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: ScopedEnrollment):
     from starlette.concurrency import run_in_threadpool
 
@@ -1808,9 +1823,16 @@ async def enroll_managed_host(request: Request, device_id: uuid.UUID, body: Scop
     session_factory = getattr(store._persist, "session_factory", None)
     if session_factory is None:
         raise HTTPException(503, "Managed fleet enrollment requires persistent storage")
-    await _refuse_banned_device(tenant_id, device_id)
+    if body.synthetic_terms_version is not None:
+        await lab_controller.check_authority(tenant_id, device_id)
+    else:
+        await _refuse_banned_device(tenant_id, device_id)
     if await run_in_threadpool(enroll_scoped, session_factory, tenant_id, device_id, body):
         note_enrollment(store, tenant_id)
+    if body.synthetic_terms_version:
+        from starlette.responses import JSONResponse
+        return JSONResponse({"synthetic_terms_version": body.synthetic_terms_version},
+                            headers={"Cache-Control": "no-store"})
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
@@ -2817,13 +2839,24 @@ async def gateway_list_tickets(request: Request) -> GatewayTicketPull:
     leases = store.leases_for(record.tenant_id)
     catalog = store.catalog_for(record.tenant_id)
     tickets: list[GatewayTicketRow] = []
+    from hypermesh_service import startup_delegation
     for issued in live:
+        lease = leases.get(issued.lease_id)
+        delegated = None
+        fingerprints = []
+        if lease is not None and lease.ruleset_version == startup_delegation.RULE:
+            if not await startup_delegation.authorized(store, lease, now):
+                continue
+            scope = startup_delegation.beneficiary(lease)
+            fingerprints = startup_delegation.recipient_keys(request, store, scope)
+            if not fingerprints:
+                continue
+            delegated = scope.tenant
         path_b = (
             devices[issued.device_id].path_b_state
             if issued.device_id in devices
             else PathBState.UNCERTIFIED
         )
-        lease = leases.get(issued.lease_id)
         cat_id = (lease.catalog_id or "").strip() or None if lease is not None else None
         entry = catalog.get(cat_id) if cat_id else None
         origin = entry.origin if entry is not None else None
@@ -2838,7 +2871,8 @@ async def gateway_list_tickets(request: Request) -> GatewayTicketPull:
                 activated_at=lease.activated_at if lease is not None else None,
                 renter_organization_id=lease.renter_organization_id if lease is not None else None,
                 digest_meters=digest_meter_selection(lease),
-            )
+            ).model_copy(update={"delegated_tenant_id": delegated,
+                                 "delegated_key_fingerprints": fingerprints})
         )
     from hypermesh_service.api_keys import ticket_registry
     renter_keys, ir_keys, revoked_keys, scoped_keys = ticket_registry(request, store, record.tenant_id)

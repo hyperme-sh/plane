@@ -20,3 +20,9 @@ POST `audit` under the same prefix requires `PLANE_USER_OPERATOR_AUDIT_TOKEN`
 and the signed operator session. Plane checks live authority and bans before
 reading the requested tenant. Pages contain tenant_id, limit (1–200), offset
 and items ordered by descending creation time then descending audit UUID.
+
+POST `/api/v1/hypermesh/internal/user/bans/history` requires the signed
+operator session and `PLANE_USER_BAN_HISTORY_TOKEN`. Each call rechecks live
+authority. Optional subject_kind and subject_id filters include lifted bans.
+Pages return up to 100 records ordered by creation time and UUID ascending.
+When more is true, send the last created_at and id as after on the next call.

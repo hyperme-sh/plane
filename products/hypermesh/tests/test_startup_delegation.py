@@ -1,0 +1,83 @@
+from datetime import UTC, datetime, timedelta
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from hypermesh_service import startup_delegation as delegation, leases
+from hypermesh_service.domain.models import LeaseStatus
+from hypermesh_service.persist import dump_for_persist, _lease_from_row
+from hypermesh_service.startup_lease import ISSUER, LEASE
+
+NOW = datetime(2026, 12, 28, 1, 13, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("name", ["renter", "control"])
+def test_bounded_grant_roundtrip_and_substitution(name):
+    scope = delegation.SCOPES[name]
+    row = delegation.contract(name, uuid4(), NOW)
+    assert row.id != LEASE and row.billing_record_id is None and row.gross_cents == 0
+    assert row.contract_until == NOW.replace(hour=2, minute=0)
+    assert row.id == delegation.contract(name, uuid4(), NOW + timedelta(minutes=12)).id
+    assert row.id != delegation.contract(name, row.device_id, row.contract_until).id
+    assert delegation.beneficiary(_lease_from_row(dump_for_persist(row))) == scope
+    for field in ("id", "tenant_id", "renter_organization_id", "renter_user_id",
+                  "host_org_id", "device_id", "contract_id", "billing_record_id"):
+        assert delegation.beneficiary(row.model_copy(update={field: uuid4()})) is None
+    assert delegation.beneficiary(row.model_copy(update={"catalog_id": "other"})) is None
+
+
+def test_test_only(monkeypatch):
+    monkeypatch.setenv("PLANE_TEST_GATEWAY_DELEGATION", delegation.RULE)
+    monkeypatch.setenv("PLANE_TEST_HOST_OWNER", delegation.HOST_SUBJECT)
+    monkeypatch.setenv("KEYCLOAK_ISSUER", ISSUER)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://plane_runtime@postgres:5432/plane")
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    assert delegation.enabled()
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    assert not delegation.enabled()
+
+
+def test_reserve_before_start_and_stop_on_loss(monkeypatch):
+    store = MagicMock()
+    authority = store.shared_capacity
+    authority.reserve = AsyncMock()
+    authority.require_reservation = AsyncMock(side_effect=HTTPException(409))
+    row = delegation.contract("control", uuid4(), NOW)
+    monkeypatch.setattr(delegation, "still_eligible", lambda *args: True)
+    start = AsyncMock()
+    stop = AsyncMock()
+    monkeypatch.setattr(leases, "_start_authorized_lease", start)
+    monkeypatch.setattr(leases, "fail_lease", stop)
+    authority.reserve.side_effect = HTTPException(409)
+    with pytest.raises(HTTPException):
+        asyncio.run(delegation.maintain(store, row, set(), {}, NOW))
+    start.assert_not_awaited()
+    authority.reserve.side_effect = None
+    asyncio.run(delegation.maintain(store, row, set(), {}, NOW))
+    start.assert_awaited_once_with(store, row, None)
+    active = row.model_copy(update={"status": LeaseStatus.ACTIVE})
+    asyncio.run(delegation.maintain(store, active, set(), {}, NOW))
+    stop.assert_awaited_once_with(store, delegation.TENANT, row.id,
+                                  reason="test_delegation_closed", stop_before_settlement=True)
+
+
+def test_lost_binding_or_expiry_cannot_serve():
+    row = delegation.contract("renter", uuid4(), NOW)
+    assert not delegation.still_eligible(None, row, set(), {}, NOW)
+    assert not delegation.still_eligible(None, row, set(delegation.SCOPES.values()), {}, row.contract_until)
+
+
+def test_recipient_key_projection(monkeypatch):
+    from types import SimpleNamespace
+    from hypermesh_service import api_keys
+
+    scope = delegation.SCOPES["renter"]
+    def key(tenant=scope.tenant, org=scope.organization, kind="renter", fp="a"):
+        return SimpleNamespace(tenant_id=tenant, organization_id=org, kind=kind, fingerprint=fp * 64)
+
+    rows = [key(), key(tenant=uuid4(), fp="b"), key(org=uuid4(), fp="c"), key(kind="ir", fp="d")]
+    monkeypatch.setattr(api_keys, "scoped_discovery", lambda *args: (set(), set(), rows))
+    assert delegation.recipient_keys(None, None, scope) == ["a" * 64]

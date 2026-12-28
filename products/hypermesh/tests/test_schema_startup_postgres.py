@@ -1523,6 +1523,29 @@ def test_acl_user_created_atomic_delivery(owner_schema, monkeypatch):
         assert notification["payload"]["rule_preview"] == f"p,{subject},user_profile,read"
 
 
+def test_gateway_control_member_revocation(owner_schema, monkeypatch):
+    from hypermesh_service import marketplace_fixture as fixture
+
+    engine, _ = owner_schema
+    monkeypatch.setenv("PLANE_TEST_GATEWAY_CONTROL_SUBJECT", fixture.CONTROL_SUBJECT)
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+    fixture.reconcile(engine, control=True)
+    fixture.reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert fixture.current_control(db)
+        db.execute(text("INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at) "
+                        "VALUES (:ban,:tenant,'user',:uid,'test','operator',now())"),
+                   dict(ban=uuid.uuid4(), tenant=fixture.CONTROL, uid=fixture.CONTROL_SUBJECT))
+        assert not fixture.current_control(db)
+        db.exec_driver_sql("DELETE FROM operator_bans")
+        assert fixture.current_control(db)
+        db.exec_driver_sql("UPDATE identity_org_memberships SET active=false")
+    fixture.reconcile(engine, control=True)
+    with engine.begin() as db:
+        assert not fixture.current_control(db)
+
+
 def test_gateway_control_replay_and_conflict(owner_schema):
     from hypermesh_service.marketplace_fixture import CONTROL, CONTROL_ORG, reconcile
 
@@ -2580,3 +2603,63 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
             db.execute(text("UPDATE payment_obligations SET gross_cents=100"))
             db.execute(text("UPDATE payment_allocations SET host_org_id=:other"), {"other": uuid.uuid4()})
         assert client.post(path, json={}).status_code == 409
+
+
+def test_operator_history(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_ban_api as api
+
+    engine, ids = directory_membership
+    tenant = str(ids["tenant"])
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0064.sql").read_text())
+        operator = uuid.uuid4()
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+            VALUES (:id,NULL,'operator','A','B','operator@example.org','unknown',true)
+        """), {"id": operator})
+        db.exec_driver_sql("INSERT INTO authority_networks VALUES ('one',true)")
+        db.execute(text("INSERT INTO authority_tenants VALUES (:tenant,'one')"), ids)
+        db.execute(text("INSERT INTO authority_network_admins VALUES ('one',:id,true)"), {"id": operator})
+        db.execute(text("""
+            INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at,lifted_at)
+            VALUES (:id,:tenant,'device',:subject,'history','operator',now(),:lifted)
+        """), [dict(id=uuid.UUID(int=i), tenant=ids["tenant" if i <= 101 else "other"],
+                    subject=uuid.uuid4(), lifted=None) for i in range(1, 103)])
+        db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE id=:id"), {"id": uuid.UUID(int=1)})
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.BAN_HISTORY, token)
+    monkeypatch.setenv(api.BAN_WRITE, write)
+    monkeypatch.setattr(api, "try_decode_tenant_session_jwt",
+                        {"valid": {"sub": "operator", "tenant_id": tenant}}.get)
+    with TestClient(app) as client:
+        def read(status=200, *, key=token, session="valid", **fields):
+            response = client.post("/hypermesh/internal/user/bans/history", json=dict(tenant_id=tenant, **fields),
+                                   headers={"Authorization": "Bearer " + key, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                return response.json()
+
+        read(403, key=write)
+        read(403, session="invalid")
+        first = read()
+        assert first["more"] and len(first["items"]) == 100
+        assert first["items"][0]["lifted_at"]
+        last = first["items"][-1]
+        assert read(subject_kind="user")["items"] == []
+        assert read(subject_id=last["subject_id"])["items"] == [last]
+        cursor = dict(id=last["id"], created_at=last["created_at"])
+        second = read(after=cursor)
+        assert not second["more"]
+        assert [item["id"] for item in second["items"]] == [str(uuid.UUID(int=101))]
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        read(403, after=cursor)

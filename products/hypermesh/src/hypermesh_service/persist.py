@@ -851,7 +851,9 @@ class MemoryPersistSession:
                 current = self.rows.get("leases", {}).get(str(tenant_id), {}).get(str(key))
                 if current is None or not _is_provisional(current) or _require_dt(current["created_at"]) != expected_created_at:
                     return False
-            if expected_created_at is None and recover_created_at is None and _is_provisional(payload) and str(key) in self.rows.get("leases", {}).get(str(tenant_id), {}):
+            if (expected_created_at is None and recover_created_at is None
+                    and (_is_provisional(payload) or payload.get("ruleset_version") == "test-marketplace-delegation/v1")
+                    and str(key) in self.rows.get("leases", {}).get(str(tenant_id), {})):
                 return False
             target = self.rows["devices"].get(str(tenant_id), {}).get(str(device_id), {})
             if (target.get("admin_selling_hold") or target.get("leaser_selling_hold")
@@ -863,7 +865,7 @@ class MemoryPersistSession:
                     if (str(other.get('device_id'))==str(device_id) and str(other.get('id'))!=str(key)
                         and str(other.get('status')) in {'paid','starting','active','suspended'}):
                         return False
-            if payload.get("self_use") and device_id is not None:
+            if (payload.get("self_use") or payload.get("ruleset_version") == "test-marketplace-delegation/v1") and device_id is not None:
                 device = self.rows.get("devices", {}).get(str(tenant_id), {}).get(str(device_id))
                 if (device is None or not device.get("enrolled")
                         or str(device.get("host_org_id")) != str(payload.get("host_org_id"))):
@@ -2112,7 +2114,7 @@ class SqlPersistSession:
                         HypermeshLease.tenant_id==tenant_id, HypermeshLease.device_id==device_id,
                         HypermeshLease.id!=key, HypermeshLease.status.in_(['paid','starting','active','suspended'])).limit(1)):
                     return False
-                if payload.get("self_use"):
+                if payload.get("self_use") or payload.get("ruleset_version") == "test-marketplace-delegation/v1":
                     device = session.get(HypermeshDevice, device_id)
                     if (device is None or not device.enrolled or str(device.host_org_id) != str(row_data["host_org_id"])
                             or session.scalar(select(HypermeshLease.id).where(
@@ -2190,6 +2192,13 @@ class SqlPersistSession:
                 ).values(**{k: v for k, v in row_data.items() if k not in {"id", "tenant_id"}}).returning(HypermeshLease.id)).scalar_one_or_none() is not None
                 session.commit()
                 return won
+            if payload.get("ruleset_version") == "test-marketplace-delegation/v1":
+                # Never resurrect an expired grant or change devices on a concurrent retry.
+                from sqlalchemy.dialects.postgresql import insert
+                won = session.scalar(insert(HypermeshLease).values(**row_data)
+                                     .on_conflict_do_nothing().returning(HypermeshLease.id))
+                session.commit()
+                return won is not None
             session.merge(HypermeshLease(**row_data))
             session.commit()
             return True

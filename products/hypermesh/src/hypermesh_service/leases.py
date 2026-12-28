@@ -2150,6 +2150,9 @@ def renew_lease(
         raise HTTPException(status_code=409, detail=LEASE_RENEW_NOT_ACTIVE)
     if lease.self_use:
         raise HTTPException(409, "Self-use cannot be extended; request a new one-hour lease")
+    from hypermesh_service.startup_delegation import RULE
+    if lease.ruleset_version == RULE:
+        raise HTTPException(409, "A delegated TEST contract cannot be extended")
     if lease_is_paid(lease):
         # The USDC payment covers only the hours priced at create. Extending
         # the window would add unpaid hours and dilute the close prorate.
@@ -2230,6 +2233,13 @@ def _prepare_active_ticket(
         return None
     purpose = normalize_ticket_purpose(cited.purpose)
     from hypermesh_service.ticket_signing import sign_ticket
+    from hypermesh_service.startup_delegation import RULE, beneficiary, enabled
+    recipient = cited.tenant_id
+    if cited.ruleset_version == RULE:
+        scope = beneficiary(cited)
+        if scope is None or not enabled() or tunnel.assigned_gateway_id != gateway.id:
+            return None
+        recipient = scope.tenant
     token = sign_ticket(
         TicketClaims(
             lease_id=cited.id,
@@ -2239,7 +2249,7 @@ def _prepare_active_ticket(
             status=TICKET_STATUS_ACTIVE,
             exp=exp,
             purpose=purpose,
-            tenant_id=cited.tenant_id,
+            tenant_id=recipient,
             contract_id=cited.contract_id,
         )
     )
@@ -2341,6 +2351,10 @@ async def maybe_activate_lease(store: HypermeshStore, tenant_id: uuid.UUID, leas
     # Signing can fail because runtime configuration is unavailable. Prepare the
     # ticket before claiming ACTIVE so a later host acknowledgement can retry.
     clock = datetime.now(UTC)
+    from hypermesh_service import startup_delegation
+    if lease.ruleset_version == startup_delegation.RULE:
+        if not await startup_delegation.authorized(store, lease, clock):
+            return await _fail_activation_authority(store, lease, payment)
     issued = _prepare_active_ticket(store, lease, tunnel, now=clock)
     if issued is None:
         return await _fail_activation_authority(store, lease, payment)
