@@ -263,6 +263,7 @@ from hypermesh_service.updates.source import (
     UpdateSourceUnavailable,
 )
 from hypermesh_service.tunnels import registered_peer_public_key, revoke_expired_tunnels
+from hypermesh_service import lab_controller
 from hypermesh_service.enrollment_guard import note_enrollment
 from prometheus_client import Counter
 
@@ -975,6 +976,23 @@ async def bind_device_site(
     if updated is None:
         raise HTTPException(status_code=404, detail="Device not found")
     return updated
+
+
+@router.post("/agent/test-lab-controller")
+async def controller_request(request: Request, body: lab_controller.LabRequest):
+    import time
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+    from hypermesh_service.startup_capacity import HOST_SUBJECT
+
+    tenant = require_enroll_tenant(request)
+    lab_controller.authorize(body, tenant, time.time())
+    await _refuse_banned_user(tenant, uuid.UUID(HOST_SUBJECT))
+    if body.device_id:
+        await _refuse_banned_device(tenant, body.device_id)
+    result = await run_in_threadpool(lab_controller.handle, _store(request)._persist, body)
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/devices/{device_id}/enroll-token", response_model=EnrollTokenResponse)

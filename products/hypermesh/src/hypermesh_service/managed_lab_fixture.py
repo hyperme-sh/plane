@@ -45,6 +45,8 @@ def provision(store, persist):
     with persist.session_factory() as session, session.begin():
         session.execute(text(OWNER_TENANT_SQL), {"tid": TENANT})
         prepare_slots(session, store.classes_for(MARKETPLACE_TENANT_ID), names)
+        from hypermesh_service.lab_controller import prepare_terms
+        prepare_terms(session, names)
 
 
 def prepare_slots(session, classes, names):

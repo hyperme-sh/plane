@@ -243,3 +243,22 @@ The initial TEST admin GET returns these under reviewed_revisions after validati
 against the enrolled pins. An empty list leaves both Jetson drafts available.
 Listing cannot activate a plan. The network administrator must still preview
 and PUT each accepted entry as documented above.
+
+### TEST controller
+
+POST `/api/v1/hypermesh/agent/test-lab-controller` with marketplace
+`X-Tenant-ID` and JSON fields `alias`, `issued` (Unix seconds), optional
+`device_id` and `signature`. Sign UTF-8
+`plane-lab-v1/{tenant}/{primary_org}/{alias}/{action}/{issued}`
+with the dedicated Ed25519 key. Use standard base64 for the signature.
+The action is `observe` without a device or `grant/{device_id}` with the
+current pending UUID. Requests expire in 60 seconds. Each grant advances
+a per-device timestamp under row lock. An observation returns only id,
+host_name, enrolled, lab and last_heartbeat_at. Grant returns enroll_token
+and synthetic_terms_version. Use the native scoped enrollment API.
+
+Only the declared TEST marketplace and primary organization use the
+configured public key. The deployment records a versioned synthetic
+Terms fixture on pending slots. This represents the disposable account
+only. It supplies no human consent, certification, selling choice or
+general organization session. Existing human and service APIs are unchanged.
