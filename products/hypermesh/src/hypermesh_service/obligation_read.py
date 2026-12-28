@@ -1,0 +1,63 @@
+"""Read scoped ledger evidence for Payment without exposing transfer identifiers."""
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from hypermesh_service.data_credentials import OBLIGATIONS_READ
+from hypermesh_service.private_data import database, result
+
+router = APIRouter()
+
+
+class Lookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def projection(row):
+    if not row.pop("matched"):
+        raise HTTPException(409, "Obligation binding conflict")
+    transfer = row.pop("transfer")
+    if transfer is None:
+        transfer = {}
+    if not isinstance(transfer, dict):
+        raise HTTPException(503, "Invalid transfer evidence")
+    identifier = transfer.get("transfer_id")
+    amount = transfer.get("amount_cents", 0)
+    reversed_cents = transfer.get("reversed_cents", 0)
+    if ((identifier is not None and not isinstance(identifier, str))
+            or type(amount) is not int or type(reversed_cents) is not int
+            or not 0 <= reversed_cents <= amount):
+        raise HTTPException(503, "Invalid transfer evidence")
+    return dict(row, host_paid=bool(identifier) and reversed_cents < amount)
+
+
+@router.post("/hypermesh/internal/payments/{tenant}/obligations")
+def obligations(tenant: UUID, body: Lookup, request: Request):
+    engine = database(request, OBLIGATIONS_READ)
+    if not tenant.int:
+        raise HTTPException(422, "Tenant required")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("SET LOCAL statement_timeout='3000ms'"))
+            db.execute(text("SELECT set_config('app.current_tenant_id',:tenant,true)"), {"tenant": str(tenant)})
+            rows = db.execute(text("""
+                SELECT o.tenant_id::text, o.lease_id::text, o.host_org_id::text, o.kind,
+                       o.host_wallet AS host_pubkey, o.gross_cents, o.take_bps, o.net_cents,
+                       o.net_usdc_atoms, a.processing_fee_cents, a.platform_take_cents, a.refunded,
+                       (a.billing_record_id=o.billing_record_id AND a.host_org_id=o.host_org_id
+                        AND a.kind=o.kind AND a.host_wallet IS NOT DISTINCT FROM o.host_wallet
+                        AND b.scope='lease') AS matched,
+                       b.metadata->'stripe_connect_transfer' AS transfer
+                FROM payment_obligations o JOIN payment_allocations a
+                  ON a.tenant_id=o.tenant_id AND a.lease_id=o.lease_id
+                LEFT JOIN billing_records b ON b.tenant_id=o.tenant_id AND b.id=o.billing_record_id
+                WHERE o.tenant_id=:tenant ORDER BY o.observed_at,o.lease_id
+            """), {"tenant": tenant}).mappings()
+            items = [projection(dict(row)) for row in rows]
+    except SQLAlchemyError:
+        raise HTTPException(503, "Obligation read unavailable") from None
+    return result(tenant_id=str(tenant), items=items)
