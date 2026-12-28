@@ -1954,6 +1954,7 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
     ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
     with engine.begin() as db:
         db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0076.sql").read_text())
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
         for _ in range(2):
             fixture.prepare_usage(db, fixture.USAGE_COMMITMENT)
@@ -2000,6 +2001,25 @@ def test_customer_usage_postgres(owner_schema, monkeypatch):
             page = client.post(root + "/history", json=dict(subject=subject), headers=history).json()
             assert page["total"] == expected
             assert (billing in {row["id"] for row in page["items"]}) == bool(expected)
+        unkeyed = [post(dict(body, identifier=None)) for _ in range(2)]
+        assert [r.status_code for r in unkeyed] == [200, 200]
+        assert len({r.json()["billing_record_id"] for r in unkeyed}) == 2
+        # Different parents do not share the parent row lock.
+        second = uuid.uuid4()
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
+            db.execute(text("""
+                INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status, metadata)
+                SELECT :second, tenant_id, scope, actor, payment_type, currency, status, metadata
+                FROM billing_records WHERE id=:parent
+            """), dict(second=second, parent=fixture.USAGE_COMMITMENT))
+        first = dict(body, identifier="race")
+        other = dict(first, commitment_billing_record_id=str(second))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            race = list(pool.map(post, [first, other]))
+        assert sorted(r.status_code for r in race) == [200, 409]
+        for submission, reply in zip([first, other], race, strict=True):
+            assert post(submission).json() == reply.json()
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": fixture.TENANT})
             db.execute(text("UPDATE billing_records SET metadata=metadata || jsonb_build_object('failure_settled', true) "

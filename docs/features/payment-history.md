@@ -29,7 +29,7 @@ billing_record_id and status recorded. The operation never invokes Stripe.
 
 The tenant and customer must own the commitment. A missing or foreign parent
 or a record outside the commitment scope returns 404. A settled or unsuccessful commitment returns 400. Plane locks
-the commitment and serializes each tenant identifier in the same transaction.
+the commitment and uses a unique tenant and usage identifier index in the same transaction. Migration 0076 preserves unkeyed writes and stops on pre-existing duplicate keys without deleting ledger data.
 Identical retries against a valid commitment return the original row. Changed
 inputs conflict (409). Without an identifier, each request creates a row.
 
