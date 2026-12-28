@@ -26,3 +26,9 @@ operator session and `PLANE_USER_BAN_HISTORY_TOKEN`. Each call rechecks live
 authority. Optional subject_kind and subject_id filters include lifted bans.
 Pages return up to 100 records ordered by creation time and UUID ascending.
 When more is true, send the last created_at and id as after on the next call.
+
+POST `/api/v1/hypermesh/internal/user/operator/users` requires
+`PLANE_USER_OPERATOR_DIRECTORY_TOKEN` and a signed tenant session.
+Plane checks current network authority and returns nondeleted tenant users
+with their active user bans in one snapshot. Search matches email or either
+name, ordered by email then ID. Pages include total even beyond the last row.
