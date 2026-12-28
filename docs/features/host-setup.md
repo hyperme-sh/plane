@@ -30,6 +30,16 @@ Plane rechecks identity, class, holds and loaded work under the allocation lock.
 Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
 refresh liveness or change the reported posture.
 
+## TEST marketplace reconciliation
+
+With the fixed TEST marketplace and PLANE_TEST_HOST_OWNER from Infra, schema
+startup creates the missing local leaser record and reconciles Host membership
+and the primary binding in one serializable transaction. An existing matching
+subject and email keep their local ID. Incomplete membership on an established
+binding requires operator review. The interactive command remains separate.
+Plane never creates issuer credentials, approves devices, changes pauses or
+selling, or copies certification. All five shared aliases require real enrollment.
+
 ## Operator assignment in TEST
 
 Only an authorized operator with an interactive terminal in the TEST Plane

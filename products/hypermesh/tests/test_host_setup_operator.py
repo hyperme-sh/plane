@@ -52,3 +52,22 @@ def test_transaction(command, monkeypatch, capsys):
     result = operator.main()
     assert result == 1
     assert capsys.readouterr().err == "TEST Host assignment refused\n"
+
+
+def test_marketplace_reconciles_only_declared_owner(command, monkeypatch):
+    from hypermesh_service import marketplace_fixture
+    from sqlalchemy.engine import make_url
+
+    engine = MagicMock(url=make_url(operator.os.environ["DATABASE_URL"]))
+    monkeypatch.setattr(marketplace_fixture, "reconcile", MagicMock())
+    prepare = MagicMock()
+    monkeypatch.setattr(operator, "reconcile_owner", prepare)
+    monkeypatch.delenv("PLANE_TEST_HOST_OWNER", raising=False)
+    marketplace_fixture.ensure(engine)
+    prepare.assert_not_called()
+    monkeypatch.setenv("PLANE_TEST_HOST_OWNER", "other")
+    with pytest.raises(ValueError, match="host owner"):
+        marketplace_fixture.ensure(engine)
+    monkeypatch.setenv("PLANE_TEST_HOST_OWNER", operator.HOST_SUBJECT)
+    marketplace_fixture.ensure(engine)
+    prepare.assert_called_once_with(engine)

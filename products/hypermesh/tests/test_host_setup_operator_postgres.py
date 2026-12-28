@@ -89,3 +89,23 @@ def test_proposed_group_ban(owner):
         """), params)
     with pytest.raises(ValueError), engine.begin() as db:
         operator._assign(db)
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_fixture_rebuild_preserves_existing_identity_and_revocation(owner, fresh):
+    engine, params = owner
+    if fresh:
+        with engine.begin() as db:
+            db.execute(text("DELETE FROM users"))
+    for _ in range(2):
+        operator.reconcile_owner(engine)
+    with engine.begin() as db:
+        person = operator.UUID(operator.HOST_SUBJECT) if fresh else params["person"]
+        assert db.execute(text("SELECT id FROM users")).scalar_one() == person
+        assert db.execute(text("SELECT user_id FROM user_group_memberships")).scalar_one() == person
+        assert db.execute(text("SELECT can_purchase FROM identity_org_memberships")).scalar_one() is False
+        db.execute(text("DELETE FROM user_group_memberships"))
+    with pytest.raises(ValueError, match="Incomplete"):
+        operator.reconcile_owner(engine)
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM user_group_memberships")) == 0
