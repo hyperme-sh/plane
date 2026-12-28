@@ -41,7 +41,7 @@ def scope(tenant, device):
     return {"tenant": tenant, "device": device}
 
 
-@router.get("/{device}")
+@router.get("")
 def read(request: Request, tenant: UUID, device: UUID):
     args = scope(tenant, device)
     with transaction(request, tenant) as db:
@@ -55,7 +55,7 @@ def read(request: Request, tenant: UUID, device: UUID):
                   revoked=row.revoked, state=row.state)
 
 
-@router.put("/{device}")
+@router.put("")
 def commit(request: Request, tenant: UUID, device: UUID, body: Change):
     args = dict(scope(tenant, device), registration=body.registration_id,
                 revision=body.revision, state=body.state.model_dump_json(exclude_none=True))
@@ -74,7 +74,7 @@ def commit(request: Request, tenant: UUID, device: UUID, body: Change):
     return result(revision=revision)
 
 
-@router.post("/{device}/revoke")
+@router.post("/revoke")
 def revoke(request: Request, tenant: UUID, device: UUID, registration: UUID | None = None):
     args = scope(tenant, device)
     with transaction(request, tenant) as db:

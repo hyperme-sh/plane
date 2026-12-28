@@ -327,7 +327,7 @@ not count as a heartbeat.
 For one local operator and one local Plane, configure
 `PLANE_AIUDITOR_MACHINE_TENANT` and a dedicated `PLANE_AIUDITOR_MACHINE_TOKEN`.
 AIuditor sends that bearer and the matching X-Tenant-ID to
-`/api/v1/hypermesh/internal/aiuditor/{tenant}/machines/{device}`.
+`/api/v1/hypermesh/internal/aiuditor/{tenant}/machines` with the device UUID in the `device` query parameter.
 GET returns revision zero for absence. PUT commits a registration ID and
 bounded state against the observed revision. A 409 requires re-reading and
 revalidating the proof before retry. POST to the device's `/revoke` suffix
