@@ -89,3 +89,16 @@ old tickets or release an uncertain physical reservation.
 Each delegated row carries delegated_key_fingerprints for active renter
 keys of its recipient organization only. These do not enter the marketplace
 key registry. Gateway still validates the presented key and its scope.
+
+### Sustained TEST heartbeat evidence
+
+The unattended TEST observer can run
+`python -m hypermesh_service.lab_heartbeat_windows` inside the deployed Plane.
+It binds the five declared lab identities in memory and takes two further
+read-only snapshots, each just beyond the configured freshness interval
+(up to 180 seconds). Each slot must have a current heartbeat accepted after
+the preceding observation. A stale baseline can recover. Replacement, loss
+of lab membership, clock inconsistencies or a failed read invalidate the run.
+No connection stays open between snapshots. Output contains only fixed
+statuses and declared aliases. This samples renewal across two windows and
+does not establish continuous availability or benchmark certification.

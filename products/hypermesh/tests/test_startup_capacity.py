@@ -302,3 +302,58 @@ def test_lab_heartbeat_freshness(rows, age, expected):
     duplicate = list(capacity.lab_report(store, devices * 2, ["agx64-1"], now=now))
     assert "TEST heartbeat agx-large unavailable" in duplicate
     assert str(host["id"]) not in " ".join(lines)
+
+
+@pytest.mark.parametrize("failure", [None, "stale", "replaced", "future", "undeclared", "unavailable"])
+def test_sustained_lab_heartbeats(rows, monkeypatch, capsys, failure):
+    from hypermesh_service import lab_heartbeat_windows as windows
+
+    now = datetime.now(UTC)
+    clock = SimpleNamespace(now=lambda tz: now)
+    waits = []
+
+    def advance(seconds):
+        nonlocal now
+        waits.append(seconds)
+        now += timedelta(seconds=seconds)
+
+    template = rows["devices"].pop("host")
+    for alias, hardware in windows.CLASSES.items():
+        rows["devices"][alias] = dict(template, id=uuid4(), class_id=hardware, lab=True,
+                                     host_name=alias, host_org_id=capacity.PRIMARY,
+                                     serial="managed-fleet:shared:" + alias)
+
+    def read(env):
+        if failure == "unavailable":
+            raise RuntimeError("private failure")
+        for host in rows["devices"].values():
+            host["last_heartbeat_at"] = now - timedelta(seconds=5)
+        if len(waits) == 2:
+            mac = rows["devices"]["macmini-1"]
+            if failure == "replaced":
+                mac["id"] = uuid4()
+            if failure == "stale":
+                mac["last_heartbeat_at"] = now - timedelta(seconds=181)
+            if failure == "future":
+                mac["last_heartbeat_at"] = now + timedelta(seconds=10)
+        return capacity.HypermeshStore(capacity.Inventory(rows, set())), STATES
+
+    monkeypatch.setattr(windows, "datetime", clock)
+    monkeypatch.setattr(windows, "time", SimpleNamespace(sleep=advance))
+    monkeypatch.setattr(windows, "aliases", lambda: [] if failure == "undeclared" else windows.CLASSES)
+    monkeypatch.setattr(capacity, "snapshot", read)
+    if failure:
+        with pytest.raises(SystemExit) as error:
+            windows.main()
+        assert "private" not in str(error.value)
+    else:
+        windows.main()
+    output = capsys.readouterr().out
+    if failure in ("unavailable", "undeclared"):
+        assert not output and not waits
+    else:
+        assert waits == [181, 181]
+        assert output.count("TEST heartbeat window ") == 10
+        assert f"window 2 macmini-1 {failure or 'current'}" in output
+    assert ("windows complete" in output) == (failure is None)
+    assert all(str(host["id"]) not in output for host in rows["devices"].values())
