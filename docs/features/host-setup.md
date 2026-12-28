@@ -237,6 +237,14 @@ device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
 
+For each declared class the read-only fleet inventory emits
+`TEST shape <class> absent|observed|approved`. Absent means no registry row
+matched a unique enrolled slot's current hardware shape. Observed means the
+registry has a matching row without approval. Approved describes only that
+registry row. It does not establish a current device certificate or prove a
+benchmark passed. A compatible existing sustained reference may allow
+certification without first establishing a new reference.
+
 PLANE_TEST_REVIEWED_REVISIONS carries a JSON list of at most 20 exact ModelRevision
 inputs. Supply only administrator-reviewed public inputs without session headers.
 The initial TEST admin GET returns these under reviewed_revisions after validation
