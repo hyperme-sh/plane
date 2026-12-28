@@ -1,6 +1,8 @@
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 from hypermesh_service.benchmark_fixture import initial_drafts, matching_revision
 
@@ -30,8 +32,14 @@ def test_fixture_requires_matching_approval(monkeypatch):
     with pytest.raises(ValueError):
         matching_revision(draft, [item, item])
     monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "c" * 64)
-    with pytest.raises(ValueError):
+    # Approval.validate_verifier rejects changed pins during schema validation.
+    with pytest.raises(ValidationError, match="Verifier does not match"):
         matching_revision(draft, [item])
+    # A missing enrollment passes the schema but fails require_inputs.
+    monkeypatch.delenv("PLANE_FLEET_ED25519_PUBLIC_KEY")
+    with pytest.raises(HTTPException) as error:
+        matching_revision(draft, [item])
+    assert error.value.status_code == 422
 
 
 def test_halo_runtime_matches_own_policy(monkeypatch):
