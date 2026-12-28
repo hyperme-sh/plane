@@ -441,3 +441,38 @@ def test_verifier_assignment_contract(monkeypatch):
     assert "owner_id" not in verifier.evidence(body, job)
     assert verifier.evidence(body, job)["revision_id"] == str(revision)
     assert "cancelled_at IS NULL" in str(verifier.active_query(body, now))
+
+
+@pytest.mark.integration
+async def test_initial_reviewed_revision(endpoint, monkeypatch):
+    from hypermesh_service import initial_benchmarks as initial
+
+    client, maker, authorized = endpoint
+    person = await account(maker)
+    tenant = person["tenant_id"]
+    admin = admin_headers(person)
+    url = f"{BASE}/admin/models/test-initial"
+    monkeypatch.setattr(initial, "MARKETPLACE_TENANT_ID", tenant)
+    monkeypatch.setenv("PLANE_ORACLES_ASSIGNMENT_TENANT", str(tenant))
+    monkeypatch.setenv("PLANE_ORACLES_ASSIGNMENT_ENVIRONMENT", "test")
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    authorized.add((tenant, person["subject"], "hyperme.sh"))
+    assert (await client.get(url, headers=admin)).status_code == 403
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    drafts = (await client.get(url, headers=admin)).json()["drafts"]
+    assert [d["model_id"] for d in drafts] == ["llama-3.1-8b-q4", "llama-3.1-8b-q4-nx"]
+    item = drafts[0] | dict(revision_id=str(uuid4()), bundles=["thin-v1"], automatic_bundle="thin-v1")
+    assert (await client.put(url, headers=admin, json=item)).status_code == 422
+    item["approval"] = dict(algorithm="Ed25519", verifier_public_key="a" * 64, runner_version="bench-1",
+                            runtime_sha256="c" * 64, min_sample_ms=1000, min_rate=1, task="chat")
+    monkeypatch.delenv("PLANE_FLEET_ED25519_PUBLIC_KEY", raising=False)
+    assert (await client.put(url, headers=admin, json=item)).status_code == 422
+    monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "a" * 64)
+    receipt = await client.put(url, headers=admin, json=item)
+    assert receipt.status_code == 200, receipt.text
+    replay = await client.put(url, headers=admin, json=receipt.json()["revision"])
+    assert replay.json() == receipt.json()
+    changed = item | {"revision_id": str(uuid4())}
+    assert (await client.put(url, headers=admin, json=changed)).status_code == 409
+    authorized.clear()
+    assert (await client.put(url, headers=admin, json=item)).status_code == 403

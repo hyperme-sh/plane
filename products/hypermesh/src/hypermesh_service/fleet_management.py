@@ -291,24 +291,44 @@ async def preview_model(request: Request, body: ModelRevision):
 @router.put("/admin/models")
 async def put_model(request: Request, body: ModelRevision):
     async with scoped(request, "admin") as (session, scope):
-        terms = body.model_dump(mode="json")
-        if body.approval and "algorithm" not in body.approval.model_fields_set:
-            terms["approval"].pop("algorithm", None)
-        if not body.automatic_bundle:
-            terms.pop("automatic_bundle", None)
-        await lock_request(session, scope, body.revision_id)
-        row = await idempotent_plan(session, scope, body.revision_id, "model", terms)
-        if row is None:
-            await model_preview(session, scope, body)
-            await draft(session, scope.tenant, body)
-            row = new_plan(session, scope, body.revision_id, "model", terms, datetime.now(UTC))
-            if body.automatic_bundle:
-                from hypermesh_service.fleet_reconciliation import ensure_plan
-                await ensure_plan(session, row, body)
-        elif body.automatic_bundle:
-            from hypermesh_service.fleet_reconciliation import recover
-            await recover(session, row)
-        return plan_view(row)
+        return plan_view(await register_model(session, scope, body))
+
+
+async def register_model(session, scope, body):
+    terms = body.model_dump(mode="json")
+    if body.approval and "algorithm" not in body.approval.model_fields_set:
+        terms["approval"].pop("algorithm", None)
+    if not body.automatic_bundle:
+        terms.pop("automatic_bundle", None)
+    await lock_request(session, scope, body.revision_id)
+    row = await idempotent_plan(session, scope, body.revision_id, "model", terms)
+    if row is None:
+        await model_preview(session, scope, body)
+        await draft(session, scope.tenant, body)
+        row = new_plan(session, scope, body.revision_id, "model", terms, datetime.now(UTC))
+        if body.automatic_bundle:
+            from hypermesh_service.fleet_reconciliation import ensure_plan
+            await ensure_plan(session, row, body)
+    elif body.automatic_bundle:
+        from hypermesh_service.fleet_reconciliation import recover
+        await recover(session, row)
+    return row
+
+
+@router.get("/admin/models/test-initial")
+async def initial_candidates(request: Request):
+    from hypermesh_service.initial_benchmarks import candidates, require_test
+    async with scoped(request, "admin") as (_, scope):
+        require_test(scope)
+        return candidates()
+
+
+@router.put("/admin/models/test-initial")
+async def initial_revision(request: Request, body: ModelRevision):
+    from hypermesh_service.initial_benchmarks import register_initial, require_test
+    async with scoped(request, "admin") as (session, scope):
+        require_test(scope)
+        return await register_initial(session, scope, body)
 
 
 @router.get("/admin/models")

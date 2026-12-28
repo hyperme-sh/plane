@@ -173,3 +173,40 @@ independently of host availability. If the rebuild erased the approvals too,
 the network administrator must replay reviewed model registrations with the
 current Oracles public pins. A seeded SKU alone conveys no authorization.
 See the [shared fleet contract](https://github.com/hyperme-sh/docs/pull/23).
+
+### Initial TEST benchmark review after a rebuild (Plane #136)
+
+The responsible reviewer is a currently authorized human network administrator
+for the hyperme.sh TEST marketplace. Record their decision and reviewed inputs
+in the network's controlled records. No reviewer or policy is preselected.
+Use the browser admin session under `/api/v1/hypermesh/fleet`.
+
+1. GET `/admin/models/test-initial` for the two Jetson draft inputs and enrolled
+   public pins. Compare each pin with the independent TEST Oracles enrollment.
+   The drafts describe seed artifacts only. Confirm the exact signed runtime
+   digest and runner version, source, file hash, size and workload context.
+2. Assign a stable revision UUID per class and model, enabled bundles and
+   automatic_bundle (thin-v1 or pack-v1). Supply approval with algorithm,
+   verifier_public_key, task, runner_version, runtime_sha256 (64 hex digits),
+   min_sample_ms and min_rate. Review POST `/admin/models/preview` and archive
+   the exact proposed JSON without session headers before submission.
+3. PUT one accepted revision at a time to `/admin/models/test-initial`.
+   Retain the returned revision and plan_id. The same reviewer may replay
+   that revision after checking the current pins. Conflicts require review.
+   Never assign another UUID to bypass cancellation or supersession.
+4. GET `/admin/automatic/{class_id}` and match the revision and single plan
+   even with no matching host. Following [Host registration](https://github.com/hyperme-sh/host/issues/389),
+   record normal polling, completed assignment and verified passing scorecard
+   for that revision. Leave #136 open until that evidence exists.
+
+| Class | Inputs still requiring review |
+|---|---|
+| agx-large | llama-3.1-8b-q4, signed NVIDIA build and workload context |
+| nx-volume | llama-3.1-8b-q4-nx, NX memory budget and signed NVIDIA build |
+| thor | separate model ID and signed NVIDIA runner |
+| apple-silicon | class-specific model and reviewed native Metal executable digest |
+| amd-ryzen-ai-max-395 and amd-ryzen-ai-max-495 | distinct IDs and signed Vulkan, ROCm or CPU runner per class |
+| Radxa and Renesas | class-specific CPU runtime or target-specific compiled files, compiler and runtime pins where supported |
+
+All classes still require administrator-selected thresholds, verifier and
+bundle policy. Signing or catalog seeding alone cannot authorize dispatch.
