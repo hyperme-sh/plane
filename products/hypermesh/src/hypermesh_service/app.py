@@ -645,6 +645,7 @@ def create_app(
     from hypermesh_service.acl_policies import router as acl_policy_router
     from hypermesh_service.user_memberships import router as membership_router
     from hypermesh_service.group_creation import router as group_creation_router
+    from hypermesh_service.organization_directory import router as organization_directory_router
     from hypermesh_service.group_directory import router as group_directory_router
     from hypermesh_service.acl_user_created import router as acl_created_router
     from hypermesh_service.stream_reservations import router as stream_router
@@ -652,6 +653,7 @@ def create_app(
     app.include_router(acl_policy_router, prefix="/api/v1")
     app.include_router(membership_router, prefix="/api/v1")
     app.include_router(group_creation_router, prefix="/api/v1")
+    app.include_router(organization_directory_router, prefix="/api/v1")
     app.include_router(group_directory_router, prefix="/api/v1")
     app.include_router(acl_created_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
