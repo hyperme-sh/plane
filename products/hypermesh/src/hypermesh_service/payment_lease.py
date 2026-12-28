@@ -17,6 +17,17 @@ class Lookup(BaseModel):
     lease_id: UUID
 
 
+def validate_bindings(lease, meta, allocated):
+    if not isinstance(meta, dict):
+        raise HTTPException(409, "Lease payment conflict")
+    deposit = meta.get("stripe_deposit")
+    if deposit is not None and not isinstance(deposit, dict):
+        raise HTTPException(409, "Lease payment conflict")
+    bindings = (allocated, meta.get("lease_id"), meta.get("usdc_create_request_id"), (deposit or {}).get("lease_id"))
+    if any(v is not None and str(v) != str(lease) for v in bindings):
+        raise HTTPException(409, "Lease payment conflict")
+
+
 def evidence(db, tenant, lease):
     # Allocation and historical metadata must agree in the same snapshot.
     rows = db.execute(text("""
@@ -35,14 +46,9 @@ def evidence(db, tenant, lease):
         return None
     row = rows[0]
     meta = row["metadata"]
-    if not isinstance(meta, dict):
+    if len(rows) != 1:
         raise HTTPException(409, "Lease payment conflict")
-    deposit = meta.get("stripe_deposit")
-    if deposit is not None and not isinstance(deposit, dict):
-        raise HTTPException(409, "Lease payment conflict")
-    bindings = (row["allocated"], meta.get("lease_id"), meta.get("usdc_create_request_id"), (deposit or {}).get("lease_id"))
-    if len(rows) != 1 or any(v is not None and str(v) != str(lease) for v in bindings):
-        raise HTTPException(409, "Lease payment conflict")
+    validate_bindings(lease, meta, row["allocated"])
     failures = []
     if row["payment_type"] == "fiat_usd":
         if row["status"] == "failed":

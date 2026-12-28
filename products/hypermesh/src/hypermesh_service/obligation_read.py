@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import OBLIGATIONS_READ
+from hypermesh_service.payment_lease import validate_bindings
 from hypermesh_service.private_data import database, result
 
 router = APIRouter()
@@ -19,7 +20,9 @@ class Lookup(BaseModel):
 def projection(row):
     if not row.pop("matched"):
         raise HTTPException(409, "Obligation binding conflict")
-    transfer = row.pop("transfer")
+    meta = row.pop("metadata")
+    validate_bindings(row["lease_id"], meta, row.pop("allocated"))
+    transfer = meta.get("stripe_connect_transfer")
     if transfer is None:
         transfer = {}
     if not isinstance(transfer, dict):
@@ -50,8 +53,10 @@ def obligations(tenant: UUID, body: Lookup, request: Request):
                        o.net_usdc_atoms, a.processing_fee_cents, a.platform_take_cents, a.refunded,
                        (a.billing_record_id=o.billing_record_id AND a.host_org_id=o.host_org_id
                         AND a.kind=o.kind AND a.host_wallet IS NOT DISTINCT FROM o.host_wallet
+                        AND a.gross_cents=o.gross_cents AND a.take_bps=o.take_bps
+                        AND a.net_cents=o.net_cents AND a.net_usdc_atoms IS NOT DISTINCT FROM o.net_usdc_atoms
                         AND b.scope='lease') AS matched,
-                       b.metadata->'stripe_connect_transfer' AS transfer
+                       b.metadata, a.lease_id AS allocated
                 FROM payment_obligations o JOIN payment_allocations a
                   ON a.tenant_id=o.tenant_id AND a.lease_id=o.lease_id
                 LEFT JOIN billing_records b ON b.tenant_id=o.tenant_id AND b.id=o.billing_record_id

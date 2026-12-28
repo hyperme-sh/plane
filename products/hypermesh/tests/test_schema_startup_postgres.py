@@ -2562,7 +2562,21 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
             tenant_id=tenant, lease_id=lease, host_org_id=host, kind="p1_hardware", host_pubkey="wallet",
             gross_cents=100, processing_fee_cents=0, platform_take_cents=10, take_bps=1000,
             net_cents=90, net_usdc_atoms=900000, refunded=False, host_paid=True)])
+        other = str(uuid.uuid4())
+        for conflict in ({"lease_id": other}, {"usdc_create_request_id": other},
+                         {"stripe_deposit": {"lease_id": other}}):
+            with engine.begin() as db:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+                db.execute(text("UPDATE billing_records SET metadata=CAST(:meta AS jsonb)"),
+                           {"meta": json.dumps(conflict)})
+            assert client.post(path, json={}).status_code == 409
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE billing_records SET metadata='{}'::jsonb"))
+            db.execute(text("UPDATE payment_obligations SET gross_cents=101"))
+        assert client.post(path, json={}).status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_obligations SET gross_cents=100"))
             db.execute(text("UPDATE payment_allocations SET host_org_id=:other"), {"other": uuid.uuid4()})
         assert client.post(path, json={}).status_code == 409
