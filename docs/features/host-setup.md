@@ -337,3 +337,9 @@ same transaction as participant reconciliation. An initial install, a retry
 after partial provisioning and a TEST inventory replacement use the same
 [owner installer](../../deployment/shared-host-capacity.md). The serving
 logins retain function access only.
+
+The TEST inventory reports heartbeat freshness for each declared hardware
+class separately from lab admission. A current heartbeat falls within the
+tenant fleet health window and is no later than the observation time.
+Missing, stale, future and unavailable readings cannot confirm freshness.
+The report omits device identifiers and timestamps.
