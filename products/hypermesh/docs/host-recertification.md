@@ -121,8 +121,9 @@ those scenarios and their exact deployment/build identities separately.
 
 The initial model endpoint lists separate GGUF drafts for Jetson AGX and NX,
 Apple Metal and each Halo Vulkan class. A draft carries no approval. Both
-Halos reuse the catalog Qwen3 weights under distinct IDs and require their own
-reviewed image and runtime policy. Metal uses the native executable policy.
+Halos use the pinned Llama 3.1 8B Q4 weights under distinct IDs and require their own
+reviewed image and runtime policy. The legacy Qwen3 Vulkan source fails the
+fleet publisher policy. Metal uses the native executable policy.
 
 On the TEST Compose database, Plane reconciles the declared network-admin
 fixture and reviewed inputs through the same registration service as the

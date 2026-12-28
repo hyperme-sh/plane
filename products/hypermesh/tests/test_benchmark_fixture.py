@@ -8,6 +8,8 @@ from hypermesh_service.benchmark_fixture import initial_drafts, matching_revisio
 
 
 def test_independent_benchmark_candidates():
+    from hypermesh_service.onboarding_certification import source_ok
+
     drafts = initial_drafts()
     assert len({row["model_id"] for row in drafts}) == 5
     assert {row["classes"][0]: row["runtime"] for row in drafts} == {
@@ -15,6 +17,7 @@ def test_independent_benchmark_candidates():
         "amd-ryzen-ai-max-395": "vulkan", "amd-ryzen-ai-max-495": "vulkan",
     }
     for draft in drafts:
+        assert source_ok(draft["source_ref"])
         assert "approval" not in draft
         assert matching_revision(draft, []) is None
         with pytest.raises(ValueError, match="Candidate mismatch"):

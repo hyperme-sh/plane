@@ -63,7 +63,6 @@ def initial_drafts():
     from hypermesh_service.seed import (
         CATALOG_LLAMA_8B, CATALOG_LLAMA_8B_NX, LLAMA_8B_HASH, LLAMA_8B_SIZE_BYTES, LLAMA_8B_SOURCE,
     )
-    from hypermesh_service.seed import HALO_VULKAN_SHA256, HALO_VULKAN_SOURCE
     from hypermesh_service.strix_vulkan import HALO_CLASSES
 
     llama = dict(title="Llama 3.1 8B Instruct Q4_K_M", source_ref=LLAMA_8B_SOURCE,
@@ -72,9 +71,8 @@ def initial_drafts():
         *[dict(llama, model_id=model, classes=[target], runtime="nvidia", runtime_image=SEEDED_LLAMA_RUNTIME)
           for model, target in ((CATALOG_LLAMA_8B, "agx-large"), (CATALOG_LLAMA_8B_NX, "nx-volume"))],
         dict(llama, model_id="llama-3.1-8b-q4-metal", classes=["apple-silicon"], runtime="metal"),
-        *[dict(model_id="qwen3-coder-30b-a3b-q4-k-m-" + target, title="Qwen3 Coder 30B A3B Q4_K_M",
-               classes=[target], source_ref=HALO_VULKAN_SOURCE, file_hash=HALO_VULKAN_SHA256,
-               size_bytes=18_556_689_568, context_tokens=32768, runtime="vulkan")
+        # The legacy Halo Qwen publisher fails the immutable source contract.
+        *[dict(llama, model_id="llama-3.1-8b-q4-" + target, classes=[target], runtime="vulkan")
           for target in HALO_CLASSES.values()],
     ]
 

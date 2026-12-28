@@ -212,7 +212,7 @@ The unattended path never logs in or relaxes the public route's access checks.
 | nx-volume | llama-3.1-8b-q4-nx, NX memory budget and signed NVIDIA build |
 | thor | separate model ID and signed NVIDIA runner |
 | apple-silicon | Llama 3.1 8B Q4 and reviewed native Metal executable digest |
-| amd-ryzen-ai-max-395 and amd-ryzen-ai-max-495 | separate Qwen3 Coder 30B Q4 IDs and signed Vulkan runtime per class |
+| amd-ryzen-ai-max-395 and amd-ryzen-ai-max-495 | separate Llama 3.1 8B Q4 IDs and signed Vulkan runtime per class |
 | Radxa and Renesas | class-specific CPU runtime or target-specific compiled files, compiler and runtime pins where supported |
 
 All classes still require administrator-selected thresholds, verifier and
