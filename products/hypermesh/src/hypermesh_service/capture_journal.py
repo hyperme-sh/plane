@@ -12,10 +12,12 @@ from hypermesh_service.private_data import database, result
 router = APIRouter()
 CAPTURE = text("""
     SELECT b.status, b.currency, coalesce(b.checkout_reference, '') <> '' AS has_checkout,
+           b.metadata->(split_part(b.metadata->>'payment_rail', '_', 1) || '_payment_intent_id')
+               AS processor_reference,
            (SELECT jsonb_object_agg(key, value) FROM jsonb_each(b.metadata)
             WHERE key IN ('stripe_deposit', 'actor_sub', 'payment_rail', 'test_credit_available',
                 'stripe_checkout_attempted_at', 'stripe_payer_wallet', 'stripe_tax_payable',
-                'stripe_tax_allocation_policy', 'stripe_payment_intent_id', 'stripe_charge_id',
+                'stripe_tax_allocation_policy', 'stripe_charge_id',
                 'stripe_checkout_paid_total_cents', 'connect_transfer_enabled',
                 'stripe_tax_capture_revision', 'stripe_tax_capture_posted_at')) AS metadata,
            o.revision_id, o.policy_version, o.tax_code, o.subtotal_cents,
@@ -37,6 +39,9 @@ def project(row, tenant, billing):
     if (binding.get("tenant_id") != str(tenant) or binding.get("billing_record_id") != str(billing)
             or row["has_checkout"] or "stripe_checkout_attempted_at" in meta):
         raise HTTPException(409, "Deposit capture scope requires reconciliation")
+    reference = row["processor_reference"]
+    if not isinstance(reference, str) or not reference or reference != binding.get("intent_id"):
+        raise HTTPException(409, "Deposit processor reference requires reconciliation")
     payable = None
     if row["revision_id"] is not None:
         if row["provider_id"] is None:
@@ -47,7 +52,7 @@ def project(row, tenant, billing):
                        policy_version=row["policy_version"], tax_code=row["tax_code"])
     if meta.get("stripe_tax_payable") != payable or binding.get("tax_payable") != payable:
         raise HTTPException(409, "Deposit tax payable requires reconciliation")
-    return dict(status=row["status"], currency=row["currency"], metadata=meta)
+    return dict(status=row["status"], currency=row["currency"], metadata=meta, processor_reference=reference)
 
 
 @router.post("/hypermesh/internal/payments/{tenant}/capture-journal")

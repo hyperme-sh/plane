@@ -94,6 +94,6 @@ POST /api/v1/hypermesh/internal/payments/{tenant}/capture-journal accepts
 billing_id using PLANE_PAYMENT_CAPTURE_JOURNAL_TOKEN. A single read-only
 query joins the lease deposit to its tenant-scoped order and bound tax
 calculation. Missing deposits return a scoped null. Mismatched identities,
-checkout records and inconsistent frozen tax return 409. Payment validates
+checkout records and inconsistent frozen tax return 409. The payment rail selects the stored processor_reference, which must match the deposit. Payment validates
 the original settlement before returning a snapshot. No tax address, unrelated
 journal, or full billing record leaves Plane.

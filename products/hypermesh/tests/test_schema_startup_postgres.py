@@ -3199,8 +3199,8 @@ def test_capture_journal_postgres(journal_record, monkeypatch):
     app = FastAPI()
     app.state.hm_persist = SimpleNamespace(engine=engine)
     app.include_router(api.router)
-    binding = dict(tenant_id=tenant, billing_record_id=billing, tax_payable=None)
-    meta = dict(stripe_deposit=binding)
+    binding = dict(tenant_id=tenant, billing_record_id=billing, tax_payable=None, intent_id="pi_test")
+    meta = dict(stripe_deposit=binding, payment_rail="stripe_stablecoin")
     with TestClient(app) as client:
         def read(target=tenant):
             return client.post(f"/hypermesh/internal/payments/{target}/capture-journal",
@@ -3217,11 +3217,15 @@ def test_capture_journal_postgres(journal_record, monkeypatch):
         assert read().json()["journal"] is None
         seed({"stripe_deposit": dict(binding, billing_record_id=str(uuid.uuid4()))})
         assert read().status_code == 409
-        seed(meta)
+        seed(dict(meta, stripe_payment_intent_id="pi_other"))
+        assert read().status_code == 409
+        seed(dict(meta, stripe_payment_intent_id="pi_test"))
         assert read(str(uuid.uuid4())).json()["journal"] is None
         response = read()
         assert response.headers["cache-control"] == "no-store"
-        assert response.json()["journal"] == dict(status="succeeded", currency="usd", metadata=meta)
+        assert response.json()["journal"] == dict(
+            status="succeeded", currency="usd", metadata=meta, processor_reference="pi_test")
+        meta["stripe_payment_intent_id"] = "pi_test"
         revision = str(uuid.uuid4())
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
