@@ -2,11 +2,12 @@
 import json
 import logging
 import os
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.engine import make_url
 
-from hypermesh_service.initial_benchmarks import initial_drafts, register_initial, require_inputs, require_test
+from hypermesh_service.initial_benchmarks import fixture_terms, initial_drafts, register_initial, require_inputs, require_test
 from hypermesh_service.lab_hosts import configured_network, transaction
 from hypermesh_service.managed_lab_fixture import CLASSES, aliases
 from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
@@ -25,7 +26,7 @@ def matching_revision(draft, items):
     item, = matches
     if any(item.get(key) != value for key, value in draft.items()):
         raise ValueError("Candidate mismatch")
-    body = ModelRevision.model_validate(item)
+    body = ModelRevision.model_validate(fixture_terms(item))
     require_inputs(body)
     if body.approval.task != "chat" or body.artifact is not None:
         raise ValueError("Expected a chat GGUF")
@@ -42,8 +43,10 @@ async def apply_candidate(scope, draft, items):
         body = matching_revision(draft, items)
         if body is None:
             return "missing-review"
+        item = next(i for i in items if i.get("model_id") == body.model_id)
+        previous = item.get("previous_revision_id")
         async with transaction(scope.tenant) as session:
-            await register_initial(session, scope, body)
+            await register_initial(session, scope, body, previous_id=UUID(previous) if previous else None)
         return "registered"
     except (KeyError, ValueError, TypeError, HTTPException):
         return "blocked"
