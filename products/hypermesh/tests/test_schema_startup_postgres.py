@@ -3326,3 +3326,48 @@ def test_capture_journal_postgres(journal_record, monkeypatch):
         result = read()
         assert result.status_code == 200 and "private" not in result.text
         assert result.json()["journal"]["metadata"]["stripe_tax_payable"] == payable
+
+
+def test_host_tenant_status(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import private_data as api
+
+    engine, ids = operator_tenant
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token, bans = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.HOST_TENANT, token)
+    monkeypatch.setenv(api.BANS, bans)
+    with TestClient(app) as client:
+        def check(expected, *, tenant=ids["tenant"], scoped=True, credential=token, header=None, status=200):
+            query = dict(tenant_id=str(tenant), request_id=str(uuid.uuid4()), scoped=scoped)
+            response = client.post("/hypermesh/internal/user/host-tenant", json=query, headers={
+                "Authorization": "Bearer " + credential, "X-Tenant-ID": str(header or tenant)})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                assert response.json() == dict(query, active=expected)
+                assert response.json()["active"] is expected
+
+        check(None, credential=bans, status=403)
+        check(None, header=ids["other"], status=403)
+        check(None, scoped=1, status=422)
+        check(True)
+        check(False, tenant=ids["other"])
+        check(True, tenant=ids["other"], scoped=False)
+        missing = uuid.uuid4()
+        check(False, tenant=missing)
+        check(None, tenant=missing, scoped=False)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_networks SET enabled=false")
+        check(False)
+        check(True, scoped=False)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_networks SET enabled=true")
+            db.execute(text("UPDATE tenants SET is_active=false WHERE id=:tenant"), ids)
+        check(False)
+        check(False, scoped=False)
