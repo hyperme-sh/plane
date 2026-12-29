@@ -3096,6 +3096,59 @@ def test_squad_browser_authority(owner_schema, monkeypatch):
         assert db.scalar(*query) is None
 
 
+def test_operator_reset_recipient(operator_tenant, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import operator_directory as api
+
+    engine, ids = operator_tenant
+    tenant, user = str(ids["tenant"]), str(ids["person"])
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    read, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_OPERATOR_DIRECTORY, read)
+    monkeypatch.setenv(api.USER_OPERATOR_EDIT, write)
+    sessions = {"valid": dict(sub="operator", tenant_id=tenant),
+                "foreign": dict(sub="operator", tenant_id=str(ids["other"]))}
+    monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt", sessions.get)
+    with TestClient(app) as client:
+        def post(path, status, credential, session="valid", **fields):
+            response = client.post("/hypermesh/internal/user/operator/" + path,
+                                   json=dict(tenant_id=tenant, user_id=user, **fields),
+                                   headers={"Authorization": "Bearer " + credential, "X-Tenant-ID": tenant,
+                                            "X-Operator-Session": session})
+            assert response.status_code == status, response.text
+            return response.json()
+
+        lookup, audit = "reset-recipient", "reset-mail-audit"
+        email = "MEMBER@example.org"
+        post(lookup, 403, write, email=email)
+        post(lookup, 403, read, session="foreign", email=email)
+        post(lookup, 409, read, email="other@example.org")
+        assert post(lookup, 200, read, email=email) == dict(tenant_id=tenant, user_id=user, email=email.lower())
+        post(audit, 403, read, reason="support")
+        post(audit, 422, write, reason=" ")
+        assert post(audit, 200, write, reason="support") == dict(tenant_id=tenant, user_id=user, recorded=True)
+        with engine.begin() as db:
+            row = db.execute(text("""
+                SELECT actor, action, target_id, reason, detail FROM operator_audit WHERE tenant_id=:tenant
+            """), ids).one()
+            assert tuple(row) == ("operator", "mail", user, "support", {"kind": "password_reset", "provider": "keycloak"})
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        post(audit, 403, write, reason="support")
+        post(lookup, 403, read, email=email)
+        with engine.begin() as db:
+            db.exec_driver_sql("UPDATE authority_network_admins SET enabled=true")
+        for change, status in (("is_active=false", 409), ("is_active=true, keycloak_sub=NULL", 409),
+                               ("deleted_at=now()", 404), ("deleted_at=NULL, tenant_id=NULL", 404)):
+            with engine.begin() as db:
+                db.execute(text(f"UPDATE users SET {change} WHERE id=:person"), ids)
+            post(lookup, status, read, email=email)
+
+
 def test_operator_console_authority(operator_tenant, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace

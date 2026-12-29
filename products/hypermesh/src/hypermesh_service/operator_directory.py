@@ -208,6 +208,32 @@ def _directory_snapshot(request, tenant):
         raise HTTPException(503, "Operator directory unavailable") from None
 
 
+class ResetRecipient(DirectoryQuery):
+    user_id: UUID
+    email: str = Field(min_length=3, max_length=512)
+
+
+@router.post("/reset-recipient")
+def reset_recipient(body: ResetRecipient, request: Request):
+    with _directory_snapshot(request, body.tenant_id) as (db, _):
+        row = db.execute(text("""
+            SELECT email, is_active, keycloak_sub FROM users
+            WHERE tenant_id=:tenant_id AND id=:user_id AND deleted_at IS NULL
+        """), body.model_dump()).one_or_none()
+        if row is None:
+            raise HTTPException(404, "User not found")
+        if (not row.is_active or not (row.keycloak_sub or "").strip() or not row.email
+                or row.email.strip().casefold() != body.email.strip().casefold()):
+            raise HTTPException(409, "Password reset identity mismatch")
+    return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), email=row.email)
+
+
+@router.post("/reset-mail-audit")
+def reset_mail_audit(body: Edit, request: Request):
+    with edit(request, body, "mail", {"kind": "password_reset", "provider": "keycloak"}):
+        return result(tenant_id=str(body.tenant_id), user_id=str(body.user_id), recorded=True)
+
+
 @router.post("/users")
 def search_users(body: DirectorySearch, request: Request):
     term = (body.q or "").strip()
