@@ -2508,7 +2508,9 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
     monkeypatch.setattr("hypermesh_service.operator_ban_api.try_decode_tenant_session_jwt", sessions.get)
     with TestClient(app) as client:
         def post(path, status, *, header=tenant, credential=token, session="valid", **changes):
-            fields = dict(tenant_id=tenant, user_id=user, reason="support request")
+            fields = dict(tenant_id=tenant, reason="support request")
+            if path != "suspend":
+                fields["user_id"] = user
             fields.update(changes)
             response = client.post("/hypermesh/internal/user/operator/" + path, json=fields, headers={
                 "Authorization": "Bearer " + credential, "X-Tenant-ID": header, "X-Operator-Session": session})
@@ -2597,8 +2599,28 @@ def test_operator_directory_edits(directory_membership, monkeypatch):
                 AND action='clear_model_preference' AND target_id=:target AND reason='support request'
             """), dict(ids, target=user)) == 2
         _check_operator_soft_delete(engine, ids, post, read_token)
+        device = dict(subject_kind="device", subject_id="host-1", verb="schedule_hold")
+        post("suspend", 403, credential=read_token, **device)
+        post("suspend", 403, session="foreign", **device)
+        post("suspend", 422, **dict(device, subject_kind="user"))
+        post("suspend", 422, **dict(device, verb="refund"))
+        post("suspend", 503, reason="reject", **device)
+        with engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
+                VALUES (:id,:other,'device',:person,'fixture','fixture',now())
+            """), dict(ids, id=uuid.uuid4()))
+        assert post("suspend", 200, **device) == dict(tenant_id=tenant, suspend=device, ban_rows=2)
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM operator_bans")) == 3
+            audit = db.execute(text("""
+                SELECT target_kind, target_id, detail FROM operator_audit
+                WHERE tenant_id=:tenant AND action='suspend' AND actor='operator'
+            """), ids).one()
+            assert tuple(audit) == ("device", "host-1", {"verb": "schedule_hold"})
         with engine.begin() as db:
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
+        post("suspend", 403, **device)
         post(clear, 403)
         post("soft-delete", 403)
         post("membership", 403, group_name=group_name, op="remove")

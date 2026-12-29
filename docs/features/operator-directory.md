@@ -58,3 +58,9 @@ POST `soft-delete` deactivates a tenant user and records the deletion
 timestamp and operator audit together. The response includes the stored
 timestamp and whether an active user ban exists. The operation never
 changes bans. A missing or previously deleted target returns 404.
+
+POST `suspend` records a temporary device or contract action in the
+tenant audit. It does not execute the action or change bans. In place
+of a user ID it accepts a subject kind, subject ID and verb. The response
+includes the recorded action and the tenant's total ban rows, including
+lifted bans.
