@@ -3413,5 +3413,10 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
         assert "private" not in reply.text and "owner_dispatch" not in reply.text
         seed(dict(stripe_connect_transfer=dict(transfer, tenant_id=str(uuid.uuid4()))))
         assert page().status_code == 409
+        for key in ("tenant_id", "billing_record_id"):
+            state = {"tenant_id": tenant, "billing_record_id": billing, key: str(uuid.uuid4())}
+            dispatch = {"prepared": {"state": state}}
+            seed(dict(stripe_connect_transfer=dict(transfer, owner_dispatch=dispatch)))
+            assert page().status_code == 409
         monkeypatch.setenv(TRANSFER_JOURNAL, token)
         assert page().status_code == 503

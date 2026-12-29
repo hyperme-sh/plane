@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from hypermesh_service.bank_journal import validate_transfer
 from hypermesh_service.data_credentials import PAYOUTS
 from hypermesh_service.private_data import database, result
 
@@ -40,6 +41,8 @@ def project(row, tenant, organization):
     # Pre-dispatch failures may have only the organization and lease.
     if any(transfer.get(key, value) != value for key, value in expected.items()):
         raise HTTPException(409, "Payout scope requires reconciliation")
+    if transfer.get("owner_dispatch") is not None:
+        validate_transfer(transfer, tenant, row["id"])
     try:
         summary = Summary.model_validate(transfer)
     except ValueError:
