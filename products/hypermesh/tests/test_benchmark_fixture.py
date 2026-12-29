@@ -67,6 +67,23 @@ def test_halo_runtime_matches_own_policy(monkeypatch):
                 matching_revision(draft, [item])
 
 
+@pytest.mark.parametrize("index", [2, 3, 4])
+def test_channel_fixture_without_native_pins(monkeypatch, index):
+    monkeypatch.setenv("PLANE_FLEET_ED25519_PUBLIC_KEY", "a" * 64)
+    draft = initial_drafts()[index]
+    metal = draft["runtime"] == "metal"
+    item = draft | dict(revision_id=str(uuid4()), bundles=["pack-v1"], automatic_bundle="pack-v1",
+                        approval=dict(algorithm="Ed25519", verifier_public_key="a" * 64, task="chat",
+                                      runner_version="host-fleet-metal-decode-v1" if metal else "host-fleet-decode-v1",
+                                      min_sample_ms=60000, min_rate=1))
+    if not metal:
+        item["runtime_image"] = "ghcr.io/hyperme-sh/llama-runtime:latest-vulkan"
+    assert matching_revision(draft, [item]).approval.runtime_sha256 is None
+    item["runtime_image"] = "ghcr.io/hyperme-sh/llama-runtime:latest"
+    with pytest.raises(ValueError):
+        matching_revision(draft, [item])
+
+
 def test_startup_scoped_to_test(monkeypatch):
     import asyncio
     from types import SimpleNamespace

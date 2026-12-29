@@ -30,7 +30,7 @@ def matching_revision(draft, items):
     require_inputs(body)
     if body.approval.task != "chat" or body.artifact is not None:
         raise ValueError("Expected a chat GGUF")
-    if body.runtime == "vulkan":
+    if body.runtime == "vulkan" and body.approval.runtime_sha256 is not None:
         policies = json.loads(os.environ.get("HYPERMESH_NATIVE_VULKAN_POLICY", "{}"))
         policy = policies[body.classes[0]]
         if policy["runtime_sha256"] != body.approval.runtime_sha256:

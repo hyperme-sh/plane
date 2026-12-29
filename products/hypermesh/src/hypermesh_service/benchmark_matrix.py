@@ -125,14 +125,21 @@ class Measurement(Strict):
 def checked_image(runtime, image, approval):
     if runtime == "metal":
         from hypermesh_service.native_certification import runtime_policy
-        if image or not approval or approval.get("runtime_sha256") != runtime_policy().runtime_sha256:
+        if image or not approval:
+            raise ValueError("Metal requires an approval without a container image")
+        if "runtime_sha256" not in approval:
+            if approval.get("runner_version") != "host-fleet-metal-decode-v1":
+                raise ValueError("Expected the signed Metal fleet runner")
+            return None
+        if approval["runtime_sha256"] != runtime_policy().runtime_sha256:
             raise ValueError("Native Metal requires reviewed executable identity")
         return None
     from hypermesh_service.experimental_classes import experimental_enrollment_enabled
     from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
-    if approval and approval.get("runtime_sha256") is None and (
-            runtime != "nvidia" or image != SEEDED_LLAMA_RUNTIME):
-        raise ValueError("Only the signed NVIDIA channel supports an unpinned runtime")
+    if approval and "runtime_sha256" not in approval:
+        channels = {"nvidia": SEEDED_LLAMA_RUNTIME, "vulkan": SEEDED_LLAMA_RUNTIME + "-vulkan"}
+        if runtime not in channels or image != channels[runtime]:
+            raise ValueError("Expected the signed runtime channel for this backend")
     if approval and runtime == "nvidia" and experimental_enrollment_enabled() and image != SEEDED_LLAMA_RUNTIME:
         raise ValueError("TEST Jetson requires the signed latest channel")
     if not image:
@@ -198,7 +205,8 @@ def qualifies(job, evidence):
     try:
         if job.runtime == "metal":
             from hypermesh_service.native_certification import runtime_policy
-            if data["collector_commit"] != runtime_policy().collector_commit:
+            if not data.get("collector_commit") or (
+                    "runtime_sha256" in policy and data["collector_commit"] != runtime_policy().collector_commit):
                 return False
         checked_image(job.runtime, job.image_ref, policy)
     except (HTTPException, ValueError):

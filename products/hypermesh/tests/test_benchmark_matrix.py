@@ -45,10 +45,16 @@ def test_current_sustained_scorecard(monkeypatch, hardware, runtime):
         changed["measurement"]["signature"] = signer.sign(signed_measurement(job, changed)).hex()
         assert not qualifies(job, changed)
     assert not qualifies(job, {**evidence, "sustained": False})
-    if runtime == "nvidia":
+    if runtime in ("nvidia", "metal", "vulkan"):
         approval.pop("runtime_sha256")
+        if runtime == "metal":
+            monkeypatch.delenv("HYPERMESH_NATIVE_METAL_POLICY")
+            approval["runner_version"] = "host-fleet-metal-decode-v1"
+        if runtime == "vulkan":
+            job.image_ref += "-vulkan"
         for build in ("a", "c"):
             changed = {**evidence, "measurement": {**data.model_dump(), "runtime_sha256": build * 64}}
+            changed["measurement"].update(runner_version=approval["runner_version"], collector_commit=build * 40)
             changed["measurement"]["signature"] = signer.sign(signed_measurement(job, changed)).hex()
             assert qualifies(job, changed)
 
