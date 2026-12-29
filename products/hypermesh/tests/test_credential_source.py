@@ -90,3 +90,33 @@ def test_observation_requires_all_verified_heads_and_matching_time(peer, monkeyp
     clock = iter([101, 102])
     monkeypatch.setattr(api, "time", lambda: next(clock))
     assert client.post("read", json=body).status_code == 409
+
+
+@pytest.mark.parametrize("operation", ["read", "observe"])
+@pytest.mark.parametrize("start,finish,returned,status", [
+    (100, 101, 102, 409), (101, 105, 109, 200), (102, 110, 110, 409), (110, 110, 110, 409),
+])
+def test_squad_decision(peer, operation, monkeypatch, start, finish, returned, status):
+    client, body, engine = peer
+    accounts = {"person": (b"genesis", [], 0)}
+    monkeypatch.setattr(api, "snapshot", lambda *_: accounts)
+    digest = api.authority_digest(accounts)
+    engine.begin.return_value.__enter__.return_value.scalar.return_value = digest
+    body.update(deadline=110)
+    if operation == "observe":
+        body.update(authorityDigest=digest.hex(), heads={"person": 0})
+        returned = 111  # A successful commit remains successful after expiry.
+    clock = iter([start, finish, returned])
+    monkeypatch.setattr(api, "time", lambda: next(clock))
+    response = client.post(operation, json=body)
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()["evaluatedAt"] == 101
+        assert "deadline" not in response.json()
+
+
+def test_decision_window_is_bounded(peer):
+    client, body, engine = peer
+    for change in ({"deadline": 112}, {"evaluatedAt": 91, "deadline": 101}, {"deadline": 101}):
+        assert client.post("read", json=body | change).status_code == 409
+    engine.begin.assert_not_called()

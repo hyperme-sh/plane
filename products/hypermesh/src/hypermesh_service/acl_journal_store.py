@@ -161,7 +161,7 @@ class Journal:
         return Document(revision, nonce, raw, digest)
 
 
-class SquadJournalRead(source.Evaluation):
+class SquadJournalRead(source.Decision):
     """Internal ACL verifier only. No acting user, proposed grants or updates."""
     scope: str = Field(pattern=r"^squad_[a-f0-9]{64}_[a-f0-9]{32}$")
 
@@ -231,7 +231,7 @@ def squad_accounts(db, request, stored, domain, accounts, owner):
 
 def transaction(request, body, operate, *, include_accounts=True, required_owner=None):
     engine = source.authorize(request, body, JOURNAL_ACCESS_ENV)
-    source.current(body)
+    source.check_decision(body)
     public = {"tenant": body.tenant, "source": body.source}
     scoped = isinstance(body, SquadJournalRead) or getattr(body, "reader", None) is not None
     domain = dict(public, source=squad_partition(body)) if scoped else public
@@ -262,12 +262,13 @@ def transaction(request, body, operate, *, include_accounts=True, required_owner
                 payload["accounts"] = [wire_account(p, history) for p, history in accounts.items()]
             response = result(**public, version=1, evaluatedAt=body.evaluatedAt,
                               authorityDigest=digest.hex(), **payload)
-            source.current(body)
+            source.check_decision(stored)
     except SQLAlchemyError as exc:
         if isinstance(exc, IntegrityError) or getattr(getattr(exc, "orig", None), "sqlstate", None) in {
             "55P03", "40001", "40P01", "57014"
         }:
             raise HTTPException(409, "Journal conflict") from None
         raise HTTPException(503, "Journal unavailable") from None
-    source.current(body)
+    if not isinstance(stored, JournalWrite) or getattr(stored, "deadline", None) is None:
+        source.check_decision(stored)
     return response

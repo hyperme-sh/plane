@@ -88,3 +88,54 @@ def test_delegation_read_only_selects_a_minted_partition():
     for extra in ({"scope": "legacy"}, {"reader": "user"}, {"grantTarget": "peer"}, {"document": "write"}):
         with pytest.raises(ValidationError):
             acl.SquadJournalRead(**(data | extra))
+
+
+@pytest.mark.parametrize("kind", ["read", "delegation-read", "commit", "initialize"])
+@pytest.mark.parametrize("finish,returned,until", [(105, 106, 120), (105, 111, 120), (110, 111, 120), (105, 105, 105)])
+def test_statement_decision_transaction(monkeypatch, kind, finish, returned, until):
+    from unittest.mock import MagicMock
+    from hypermesh_service import acl_journal_store as store, credential_source as source
+
+    engine = MagicMock()
+    tx = engine.begin.return_value
+    tx.__enter__.return_value.execute.return_value.rowcount = 1
+    digest = bytes(32)
+    monkeypatch.setattr(source, "authorize", lambda *_: engine)
+    monkeypatch.setattr(source, "locked_checkpoint", lambda *_: digest)
+    monkeypatch.setattr(source, "snapshot", lambda *_: {})
+    monkeypatch.setattr(source, "authority_digest", lambda *_: digest)
+    monkeypatch.setattr(store, "squad_accounts", lambda *_: ({}, {}))
+    clock = iter([102, finish, returned])
+    monkeypatch.setattr(source, "time", lambda: next(clock))
+    fields = dict(tenant="a"*36, source="00000000-0000-4000-8000-000000000001",
+                  scope="squad_" + "a"*64 + "_" + "b"*32, evaluatedAt=100, deadline=110)
+    write = kind in ("commit", "initialize")
+    if kind == "initialize":
+        # Exercise the real transaction boundary independently of signed row parsing.
+        body = acl.StatementInit.model_construct(**fields, authorityDigest=digest.hex(), policyUntil=until)
+    elif kind == "commit":
+        body = acl.StatementCommit(**fields, authorityDigest=digest.hex(), expectedRevision=1,
+                                   expectedCheckpoint=digest.hex(), expectedFloors={})
+    elif kind == "delegation-read":
+        body = store.SquadJournalRead(**fields)
+    else:
+        body = acl.Statement(**fields)
+
+    def operate(db, stored):
+        stored.limit_policy(until)
+        return {}
+
+    if finish >= min(110, until) or (not write and returned >= min(110, until)):
+        with pytest.raises(HTTPException) as error:
+            store.transaction(None, body, operate)
+        assert error.value.status_code == 409
+        if finish >= min(110, until):
+            assert tx.__exit__.call_args.args[0] is HTTPException
+    else:
+        store.transaction(None, body, operate)
+        tx.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_unrelated_journals_do_not_accept_deadlines():
+    with pytest.raises(ValidationError, match="deadline"):
+        acl.Contact(tenant="a"*36, source="b"*36, evaluatedAt=100, deadline=110, principal="p")

@@ -32,7 +32,16 @@ class Evaluation(BaseModel):
     evaluatedAt: int = Field(ge=0, le=MAX_HEAD)
 
 
-class Lookup(Evaluation):
+class Decision(Evaluation):
+    """Only credential and forum calls may opt into bounded evaluation."""
+    deadline: Head | None = None
+
+    def limit_policy(self, until: int):
+        if self.deadline is not None:
+            self.deadline = min(self.deadline, until)
+
+
+class Lookup(Decision):
     account: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
 
 
@@ -77,6 +86,13 @@ def authorize(request, body, role=SOURCE_ACCESS_ENV):
 
 def current(body):
     if int(time()) != body.evaluatedAt:
+        raise HTTPException(409, CONFLICT)
+
+
+def check_decision(body):
+    if not isinstance(body, Decision) or body.deadline is None:
+        return current(body)
+    if not body.evaluatedAt <= int(time()) < body.deadline <= body.evaluatedAt + 10:
         raise HTTPException(409, CONFLICT)
 
 
@@ -224,7 +240,7 @@ def observe_heads(db, scope, accounts, body, expected):
 
 def evaluate(request, body):
     engine = authorize(request, body)
-    current(body)
+    check_decision(body)
     scope = {"tenant": body.tenant, "source": body.source}
     payload = dict(scope, version=1, evaluatedAt=body.evaluatedAt)
     try:
@@ -255,12 +271,13 @@ def evaluate(request, body):
                     for p, (genesis, entries, floor) in accounts.items()
                 ]
             response = result(**payload, authorityDigest=digest.hex())
-            current(body)
+            check_decision(body)
     except SQLAlchemyError as exc:
         if getattr(getattr(exc, "orig", None), "sqlstate", None) in {"55P03", "40001", "40P01", "57014"}:
             raise HTTPException(409, CONFLICT) from None
         raise HTTPException(503, UNAVAILABLE) from None
-    current(body)
+    if not isinstance(body, Observation) or body.deadline is None:
+        check_decision(body)
     return response
 
 

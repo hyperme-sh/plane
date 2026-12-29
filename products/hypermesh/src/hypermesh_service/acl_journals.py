@@ -13,7 +13,7 @@ from hypermesh_service.acl_journal_store import (
 )
 from hypermesh_service.acl_media import router as media_router
 from hypermesh_service.acl_vault import router as vault_router
-from hypermesh_service.credential_source import Evaluation, Head
+from hypermesh_service.credential_source import Decision, Evaluation, Head
 
 router = APIRouter(prefix="/hypermesh/internal/acl")
 router.include_router(media_router)
@@ -64,7 +64,7 @@ Owner = Annotated[str, Field(pattern=r"^[!-~]{1,512}$")]
 Floors = Annotated[dict[Owner, Floor], Field(max_length=4096)]
 
 
-class Statement(Evaluation):
+class Statement(Decision):
     reader: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")
     readerDigest: Digest | None = None
     grantTarget: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")
@@ -166,6 +166,7 @@ def statement(db, body):
     require(journal.held.raw is not None)
     doc = parse(journal.held.raw)
     require(type(doc.get("policyUntil")) is int and body.evaluatedAt < doc["policyUntil"])
+    body.limit_policy(doc["policyUntil"])
     floors = owner_floors(db, body, doc.get("rotationMode") == "owner-chain")
     raw = journal.replacement()
     if raw != journal.held.raw:
@@ -248,6 +249,7 @@ class StatementInit(Statement, JournalWrite):
 def initialize_statement(db, body):
     owner = body.rotation.principal
     raw = body.initial_document()
+    body.limit_policy(body.policyUntil)
     journal = Journal(db, body, STATEMENT, {"scope": body.scope}, [body.tenant, body.scope], 4 * MIB)
     keys = scope(body) | {"scope": body.scope}
     if journal.held.raw is None:
