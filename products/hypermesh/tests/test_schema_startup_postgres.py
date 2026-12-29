@@ -3175,3 +3175,75 @@ def test_operator_peers(operator_tenant, monkeypatch):
             db.exec_driver_sql("UPDATE authority_network_admins SET enabled=false")
         post("list", read, 403)
         post("save", write, 403, **peer)
+
+
+def test_capture_journal_postgres(journal_record, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import capture_journal as api
+    from hypermesh_service.data_credentials import TRANSFER_JOURNAL
+
+    engine, tenant, billing, seed = journal_record
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0055.sql").read_text()
+    with engine.begin() as db:
+        for table, following in (("billing_tax_orders", "connect_control_proofs"),
+                                 ("billing_tax_calculations", "connect_access_states")):
+            start = ddl.index("CREATE TABLE " + table)
+            db.exec_driver_sql(ddl[start:ddl.index("CREATE TABLE " + following, start)])
+    token = token_hex(32)
+    monkeypatch.delenv(api.CAPTURE_JOURNAL, raising=False)
+    monkeypatch.setenv(TRANSFER_JOURNAL, token)
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    binding = dict(tenant_id=tenant, billing_record_id=billing, tax_payable=None)
+    meta = dict(stripe_deposit=binding)
+    with TestClient(app) as client:
+        def read(target=tenant):
+            return client.post(f"/hypermesh/internal/payments/{target}/capture-journal",
+                               json={"billing_id": billing})
+
+        assert api.CAPTURE_JOURNAL in read().json()["detail"]
+        monkeypatch.setenv(api.CAPTURE_JOURNAL, token_hex(32))
+        assert read().status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        assert read().status_code == 403
+        monkeypatch.delenv(TRANSFER_JOURNAL)
+        monkeypatch.setenv(api.CAPTURE_JOURNAL, token)
+        seed(meta, "commitment")
+        assert read().json()["journal"] is None
+        seed({"stripe_deposit": dict(binding, billing_record_id=str(uuid.uuid4()))})
+        assert read().status_code == 409
+        seed(meta)
+        assert read(str(uuid.uuid4())).json()["journal"] is None
+        response = read()
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["journal"] == dict(status="succeeded", currency="usd", metadata=meta)
+        revision = str(uuid.uuid4())
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO billing_tax_orders (revision_id,tenant_id,billing_record_id,seller_id,
+                    supply,fee_payer,policy_version,tax_code,subtotal_cents,country,state,postal_code,city,line1,line2)
+                VALUES (:revision,:tenant,:billing,:tenant,'owned','host','EXAMPLE-v1','txcd_12345678',
+                        100,'US','WA','98101','Seattle','private','')
+            """), dict(revision=revision, tenant=tenant, billing=billing))
+        assert read().status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO billing_tax_calculations (revision_id,tenant_id,attempted_at,status,
+                    provider_id,tax_cents,total_cents,expires_at,breakdown)
+                VALUES (:revision,:tenant,to_timestamp(1),'bound','taxcalc_test',7,107,to_timestamp(60),'[{}]')
+            """), dict(revision=revision, tenant=tenant))
+        assert read().status_code == 409
+        payable = dict(version=1, revision_id=revision, calculation_id="taxcalc_test", subtotal_cents=100,
+                       tax_cents=7, total_cents=107, expires_at=60, policy_version="EXAMPLE-v1", tax_code="txcd_12345678")
+        binding["tax_payable"] = payable
+        seed(dict(meta, stripe_tax_payable=payable))
+        result = read()
+        assert result.status_code == 200 and "private" not in result.text
+        assert result.json()["journal"]["metadata"]["stripe_tax_payable"] == payable
