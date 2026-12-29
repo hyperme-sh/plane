@@ -122,6 +122,8 @@ def test_reviewed_jetson_runtime_refresh(monkeypatch, index):
     assert runtime_update(previous, body, "fixture")
     assert not runtime_update(previous, body, "other")
     channel = body.model_copy(update={"approval": body.approval.model_copy(update={"runtime_sha256": None})})
+    assert "runtime_sha256" not in channel.model_dump(mode="json")["approval"]
+    assert body.model_dump(mode="json")["approval"]["runtime_sha256"] == "b" * 64
     assert runtime_update(previous, channel, "fixture")
     previous.cancelled_at = "cancelled"
     assert not runtime_update(previous, channel, "fixture")

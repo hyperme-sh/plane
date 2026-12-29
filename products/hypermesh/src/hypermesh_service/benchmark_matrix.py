@@ -10,7 +10,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from hypermesh_service.runtime_images import runtime_image
 
@@ -79,6 +79,14 @@ def verifier_key(algorithm, encoded):
 
 
 class Approval(Strict):
+    @model_serializer(mode="wrap")
+    def serialize_approval(self, handler):
+        # Registration, inventory, and assignment must see identical terms.
+        data = handler(self)
+        if self.runtime_sha256 is None:
+            data.pop("runtime_sha256", None)
+        return data
+
     algorithm: Literal["Ed25519", "ES384"] = "Ed25519"
     verifier_public_key: str = Field(max_length=194)
 
