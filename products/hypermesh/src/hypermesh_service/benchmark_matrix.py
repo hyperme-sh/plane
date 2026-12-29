@@ -10,7 +10,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from hypermesh_service.runtime_images import runtime_image
 
@@ -79,6 +79,14 @@ def verifier_key(algorithm, encoded):
 
 
 class Approval(Strict):
+    @model_serializer(mode="wrap")
+    def serialize_approval(self, handler):
+        # Registration, inventory, and assignment must see identical terms.
+        data = handler(self)
+        if self.runtime_sha256 is None:
+            data.pop("runtime_sha256", None)
+        return data
+
     algorithm: Literal["Ed25519", "ES384"] = "Ed25519"
     verifier_public_key: str = Field(max_length=194)
 
@@ -91,7 +99,7 @@ class Approval(Strict):
         return self
 
     runner_version: str = Field(min_length=1, max_length=64)
-    runtime_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    runtime_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     min_sample_ms: int = Field(gt=0)
     min_rate: float = Field(gt=0)
     task: Literal["chat", "vision", "speech", "embedding"]
@@ -117,11 +125,14 @@ class Measurement(Strict):
 def checked_image(runtime, image, approval):
     if runtime == "metal":
         from hypermesh_service.native_certification import runtime_policy
-        if image or not approval or approval["runtime_sha256"] != runtime_policy().runtime_sha256:
+        if image or not approval or approval.get("runtime_sha256") != runtime_policy().runtime_sha256:
             raise ValueError("Native Metal requires reviewed executable identity")
         return None
     from hypermesh_service.experimental_classes import experimental_enrollment_enabled
     from hypermesh_service.runtime_images import SEEDED_LLAMA_RUNTIME
+    if approval and approval.get("runtime_sha256") is None and (
+            runtime != "nvidia" or image != SEEDED_LLAMA_RUNTIME):
+        raise ValueError("Only the signed NVIDIA channel supports an unpinned runtime")
     if approval and runtime == "nvidia" and experimental_enrollment_enabled() and image != SEEDED_LLAMA_RUNTIME:
         raise ValueError("TEST Jetson requires the signed latest channel")
     if not image:
@@ -196,7 +207,7 @@ def qualifies(job, evidence):
             and data["file_hash"] == job.file_hash and data["artifact"] == binding.get("artifact")
             and data["backend"] == binding["backend"] and data["metric"] == metric[policy["task"]]
             and data["runner_version"] == policy["runner_version"]
-            and data["runtime_sha256"] == policy["runtime_sha256"]
+            and ("runtime_sha256" not in policy or data["runtime_sha256"] == policy["runtime_sha256"])
             and evidence["sample_ms"] >= policy["min_sample_ms"] and data["rate"] >= policy["min_rate"]
             and (policy["task"] != "chat" or data["rate"] == evidence["decode_tok_s"]))
 
