@@ -64,3 +64,14 @@ tenant audit. It does not execute the action or change bans. In place
 of a user ID it accepts a subject kind, subject ID and verb. The response
 includes the recorded action and the tenant's total ban rows, including
 lifted bans.
+
+POST `reset-recipient` checks the signed operator's current grant, active
+tenant, target account and email using the directory read token. It returns
+the stored email and IDs without disclosing the identity provider subject.
+The private reset authority independently checks the binding before sending.
+
+After the provider confirms delivery acceptance, User calls POST
+`reset-mail-audit` with the edit token, target ID and reason. Plane checks
+current authority again and records a fixed password reset mail audit.
+Sending and recording are separate operations. An audit failure cannot
+undo a provider request.
