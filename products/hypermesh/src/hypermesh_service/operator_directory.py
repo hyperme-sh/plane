@@ -37,7 +37,7 @@ class Role(Edit):
 
 
 @contextmanager
-def edit(request, body, action, detail):
+def audited_action(request, body, action, detail, kind, target):
     engine = database(request, USER_OPERATOR_EDIT)
     actor = operator_session_actor(request, body.tenant_id)
     if not body.reason.strip():
@@ -47,22 +47,49 @@ def edit(request, body, action, detail):
             db.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
             authorize_operator(db, body.tenant_id, actor)
             params = dict(body.model_dump(), actor=actor)
-            if not db.scalar(text("""
-                SELECT id FROM users WHERE tenant_id=:tenant_id AND id=:user_id
-                AND deleted_at IS NULL FOR UPDATE
-            """), params):
-                raise HTTPException(404, "User not found")
             yield db, params
             db.execute(text("""
                 INSERT INTO operator_audit(id, tenant_id, actor, action, target_kind, target_id,
                                            reason, detail, created_at)
-                VALUES (:id, :tenant_id, :actor, :action, 'user', :target, :reason,
+                VALUES (:id, :tenant_id, :actor, :action, :kind, :target, :reason,
                         CAST(:detail AS jsonb), now())
-            """), dict(params, id=uuid4(), action=action, target=str(body.user_id), detail=json.dumps(detail)))
+            """), dict(params, id=uuid4(), action=action, kind=kind, target=target, detail=json.dumps(detail)))
     except PermissionError:
         raise HTTPException(403, "Current network administrator required") from None
     except SQLAlchemyError:
         raise HTTPException(503, "Operator edit unavailable") from None
+
+
+@contextmanager
+def edit(request, body, action, detail):
+    with audited_action(request, body, action, detail, "user", str(body.user_id)) as (db, params):
+        if not db.scalar(text("""
+            SELECT id FROM users WHERE tenant_id=:tenant_id AND id=:user_id
+            AND deleted_at IS NULL FOR UPDATE
+        """), params):
+            raise HTTPException(404, "User not found")
+        yield db, params
+
+
+class Suspension(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    tenant_id: UUID
+    subject_kind: Literal["device", "contract"]
+    subject_id: str = Field(min_length=1, max_length=64)
+    reason: str = Field(min_length=1)
+    verb: str
+
+
+@router.post("/suspend")
+def record_suspension(body: Suspension, request: Request):
+    allowed = {"device": {"sell_pause", "schedule_hold"}, "contract": {"suspend", "stop", "refund"}}
+    if body.verb not in allowed[body.subject_kind]:
+        raise HTTPException(422, "Invalid suspension verb")
+    with audited_action(request, body, "suspend", {"verb": body.verb},
+                        body.subject_kind, body.subject_id) as (db, params):
+        count = db.scalar(text("SELECT count(*) FROM operator_bans WHERE tenant_id=:tenant_id"), params)
+    return result(tenant_id=str(body.tenant_id), ban_rows=count,
+                  suspend=body.model_dump(include={"subject_kind", "subject_id", "verb"}))
 
 
 @router.post("/membership")
