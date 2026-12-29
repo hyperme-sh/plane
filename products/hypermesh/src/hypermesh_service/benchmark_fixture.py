@@ -46,7 +46,8 @@ async def apply_candidate(scope, draft, items):
         item = next(i for i in items if i.get("model_id") == body.model_id)
         previous = item.get("previous_revision_id")
         async with transaction(scope.tenant) as session:
-            await register_initial(session, scope, body, previous_id=UUID(previous) if previous else None)
+            await register_initial(session, scope, body, startup_fixture=True,
+                                   previous_id=UUID(previous) if previous else None)
         return "registered"
     except (KeyError, ValueError, TypeError, HTTPException):
         return "blocked"

@@ -296,6 +296,8 @@ async def put_model(request: Request, body: ModelRevision):
 
 async def register_model(session, scope, body):
     terms = body.model_dump(mode="json")
+    if body.approval and body.approval.runtime_sha256 is None:
+        terms["approval"].pop("runtime_sha256", None)
     if body.approval and "algorithm" not in body.approval.model_fields_set:
         terms["approval"].pop("algorithm", None)
     if not body.automatic_bundle:

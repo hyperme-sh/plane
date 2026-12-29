@@ -45,6 +45,12 @@ def test_current_sustained_scorecard(monkeypatch, hardware, runtime):
         changed["measurement"]["signature"] = signer.sign(signed_measurement(job, changed)).hex()
         assert not qualifies(job, changed)
     assert not qualifies(job, {**evidence, "sustained": False})
+    if runtime == "nvidia":
+        approval.pop("runtime_sha256")
+        for build in ("a", "c"):
+            changed = {**evidence, "measurement": {**data.model_dump(), "runtime_sha256": build * 64}}
+            changed["measurement"]["signature"] = signer.sign(signed_measurement(job, changed)).hex()
+            assert qualifies(job, changed)
 
 
 @pytest.mark.asyncio

@@ -123,7 +123,7 @@ async def require_runtime_update(session, scope, body, previous_id):
         raise HTTPException(409, "Cannot reactivate a historical revision")
 
 
-async def register_initial(session, scope, body, *, previous_id=None):
+async def register_initial(session, scope, body, *, previous_id=None, startup_fixture=False):
     from hypermesh_service.fleet_management import lock_request, register_model
     from hypermesh_service.fleet_reconciliation import automatic_for
 
@@ -141,7 +141,13 @@ async def register_initial(session, scope, body, *, previous_id=None):
     entry = await session.scalar(select(Catalog).where(
         Catalog.tenant_id == scope.tenant, Catalog.catalog_id == body.model_id).with_for_update())
     current = entry.benchmark_revision if entry else None
-    if previous_id is not None and current is not None:
+    # Only a matched startup draft may discover the live predecessor. It can
+    # be either pinned build during rollout. Keep the history guard on replay.
+    if startup_fixture and body.runtime == "nvidia" and body.approval.runtime_sha256 is None and current:
+        require_test(scope)
+        if current != body.revision_id:
+            await require_runtime_update(session, scope, body, current)
+    elif previous_id is not None and current is not None:
         # Only the startup fixture supplies a reviewed predecessor. Replays
         # validate the active model and plan below without drafting again.
         require_test(scope)
