@@ -153,6 +153,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_bans_require_live_authority_and_atomic_audit
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_directory_edits
           products/hypermesh/tests/test_schema_startup_postgres.py::test_operator_reset_recipient
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_host_tenant_status
           products/hypermesh/tests/test_schema_startup_postgres.py::test_stream_reservations_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_acl_policy_operations
           products/hypermesh/tests/test_schema_startup_postgres.py::test_acl_lane_storage

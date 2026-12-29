@@ -3,13 +3,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import (
     JOURNAL_ACCESS_ENV as JOURNAL_ACCESS_ENV, SOURCE_ACCESS_ENV as SOURCE_ACCESS_ENV,
-    BANS, KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, USER_MEMBERSHIP, WEBHOOK, authorize_data,
+    BANS, HOST_TENANT, KEYRING, PAYER, PAYMENT, REPLAY, RESET, STATUS, USER_MEMBERSHIP, WEBHOOK, authorize_data,
 )
 
 router = APIRouter(prefix="/hypermesh/internal")
@@ -367,6 +367,39 @@ def active_ban(body: BanQuery, request: Request):
     if type(banned) is not bool:
         raise HTTPException(503, "Ban status unavailable")
     return result(tenant_id=str(body.tenant_id), request_id=str(body.request_id), banned=banned)
+
+
+class HostTenantQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    request_id: UUID
+    scoped: StrictBool
+
+
+@router.post("/user/host-tenant")
+def host_tenant(body: HostTenantQuery, request: Request):
+    engine = database(request, HOST_TENANT)
+    tenant = str(body.tenant_id)
+    if request.headers.getlist("x-tenant-id") != [tenant]:
+        raise HTTPException(403, "Tenant mismatch")
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            db.execute(text("SET LOCAL statement_timeout='2000ms'"))
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            params = {"id": body.tenant_id}
+            active = db.scalar(text("SELECT is_active FROM tenants WHERE id=:id"), params)
+            if body.scoped:
+                network = db.scalar(text("SELECT network_id FROM authority_tenants WHERE tenant_id=:id"), params)
+                active = bool(active and network)
+                if active:
+                    db.execute(text("SELECT set_config('app.current_network_id', :network, true)"),
+                               {"network": network})
+                    active = db.scalar(text("SELECT EXISTS (SELECT FROM authority_networks WHERE id=:id AND enabled)"),
+                                       {"id": network})
+    except SQLAlchemyError:
+        raise HTTPException(503, "Host tenant status unavailable") from None
+    return result(**body.model_dump(mode="json"), active=active)
 
 
 class HostSetupQuery(BaseModel):
