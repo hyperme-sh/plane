@@ -16,8 +16,8 @@ and [ai-service platform review API](https://github.com/hyperme-sh/ai-service/bl
 | --- | --- |
 | `read` | Session row for idempotency (`stage`, `input_fingerprint`, `attempts_started`; final `status`, `usage` when `stage=complete`). `404` / `not_found` when absent or stale-prepared/recovered |
 | `prepare` | Bind fingerprint, `review_class`, and subject metadata. `input_conflict` when fingerprint differs |
-| `begin_attempt` | `model` (planned reviewer model id), `attempt` (1 or 2), `platform_only`. Resolves rates from `AI_REVIEW_MODEL_COSTS_JSON` before accepting the attempt (`503` / `unavailable` when unset, invalid, or the model has no entry and no `default`). `attempt_conflict` on duplicate `begin_attempt` |
-| `measured` | Persist per-attempt tokens and computed `cost_usd`; honors `platform_only` |
+| `begin_attempt` | `attempt` (1 or 2), `platform_only` (matches ai-service contract). Verifies `AI_REVIEW_MODEL_COSTS_JSON` is set and parses before accepting the attempt (`503` / `unavailable` when unset, invalid JSON, or non-numeric rates). `attempt_conflict` on duplicate `begin_attempt` |
+| `measured` | Persist per-attempt tokens and computed `cost_usd`; resolves model rates from `AI_REVIEW_MODEL_COSTS_JSON` (`503` / `unavailable` when the model has no entry and no `default`); honors `platform_only` |
 | `finish` | Complete session; records `plane_ai_review_usage` for `aiuditor.review` non-platform costs (calibration only) |
 
 ## Classes and accounting

@@ -84,7 +84,6 @@ class ReviewBegin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["begin_attempt"]
     attempt: Literal[1, 2]
-    model: str = Field(min_length=1, max_length=256)
     platform_only: bool
 
 
@@ -152,11 +151,7 @@ async def review_request(
             return result(**row)
         if body.action == "begin_attempt":
             return result(**await journal.begin_attempt(
-                tenant,
-                request_id,
-                attempt=body.attempt,
-                model=body.model,
-                platform_only=body.platform_only,
+                tenant, request_id, attempt=body.attempt, platform_only=body.platform_only,
             ))
         if body.action == "measured":
             return result(**await journal.measured(

@@ -65,13 +65,31 @@ async def test_begin_attempt_rejects_missing_cost_config(review_engine, monkeypa
         tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
     )
     with pytest.raises(ReviewError, match="unavailable") as exc:
-        await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     assert "AI_REVIEW_MODEL_COSTS_JSON" in exc.value.http_detail
     assert exc.value.code == "unavailable"
 
 
 @pytest.mark.asyncio
-async def test_begin_attempt_rejects_unknown_model_without_default(review_engine, monkeypatch):
+async def test_begin_attempt_rejects_non_numeric_rates(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "not-a-number", "output_per_million": "0"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"rates").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    with pytest.raises(ReviewError, match="unavailable") as exc:
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
+    assert exc.value.http_detail == "AI_REVIEW_MODEL_COSTS_JSON is invalid"
+
+
+@pytest.mark.asyncio
+async def test_measured_rejects_unknown_model_without_default(review_engine, monkeypatch):
     _engine, dsn = review_engine
     monkeypatch.setenv(
         "AI_REVIEW_MODEL_COSTS_JSON",
@@ -83,8 +101,12 @@ async def test_begin_attempt_rejects_unknown_model_without_default(review_engine
     await journal.prepare(
         tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
     )
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     with pytest.raises(ReviewError, match="unavailable") as exc:
-        await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+        await journal.measured(
+            tenant, request_id, attempt=1, outcome="complete", model="m", provider="p",
+            input_tokens=1, output_tokens=1, platform_only=False,
+        )
     assert "m" in exc.value.http_detail
     assert "AI_REVIEW_MODEL_COSTS_JSON" in exc.value.http_detail
 
@@ -102,7 +124,7 @@ async def test_zero_rates_allowed_via_explicit_config(review_engine, monkeypatch
     await journal.prepare(
         tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
     )
-    await journal.begin_attempt(tenant, request_id, attempt=1, model="free-model", platform_only=False)
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     measured = await journal.measured(
         tenant, request_id, attempt=1, outcome="complete", model="free-model", provider="p",
         input_tokens=1000, output_tokens=1000, platform_only=False,
@@ -152,9 +174,7 @@ async def test_customer_review_attempts_and_usage(review_engine, monkeypatch):
     )
     assert prepared["stage"] == "prepared"
     assert (
-        await journal.begin_attempt(
-            tenant, request_id, attempt=1, model="review-model", platform_only=False,
-        )
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
         == {"accepted": True}
     )
     measured = await journal.measured(
@@ -190,7 +210,7 @@ async def test_internal_evaluation_is_platform_only(review_engine, monkeypatch):
     fp = hashlib.sha256(b"x").hexdigest()
     await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.internal_evaluation",
                           subject={"tenant_id": str(tenant)})
-    await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=True)
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=True)
     measured = await journal.measured(
         tenant, request_id, attempt=1, outcome="complete", model="m", provider="p",
         input_tokens=1, output_tokens=1, platform_only=True,
@@ -216,9 +236,9 @@ async def test_duplicate_begin_attempt_conflicts(review_engine, monkeypatch):
     fp = hashlib.sha256(b"y").hexdigest()
     await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
                           subject={"tenant_id": str(tenant)})
-    await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     with pytest.raises(ReviewError, match="attempt_conflict"):
-        await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
 
 
 @pytest.mark.asyncio
@@ -233,13 +253,13 @@ async def test_failed_first_attempt_platform_only_customer_cost(review_engine, m
     fp = hashlib.sha256(b"z").hexdigest()
     await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
                           subject={"tenant_id": str(tenant)})
-    await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     measured_one = await journal.measured(
         tenant, request_id, attempt=1, outcome="invalid_json", model="m", provider="p",
         input_tokens=10, output_tokens=2, platform_only=True,
     )
     assert measured_one["platform_only"] is True
-    await journal.begin_attempt(tenant, request_id, attempt=2, model="m", platform_only=False)
+    await journal.begin_attempt(tenant, request_id, attempt=2, platform_only=False)
     measured_two = await journal.measured(
         tenant, request_id, attempt=2, outcome="complete", model="m", provider="p",
         input_tokens=5, output_tokens=1, platform_only=False,
@@ -293,7 +313,7 @@ async def test_funding_disabled_blocks_running_prepare_resume(review_engine, mon
     await journal.prepare(
         tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
     )
-    await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=True)
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=True)
     await journal.measured(
         tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
         input_tokens=1, output_tokens=1, platform_only=True,
@@ -383,7 +403,7 @@ async def test_stale_running_rehydrates_recorded_attempts(review_engine, monkeyp
     fp = hashlib.sha256(b"recover").hexdigest()
     await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
                           subject={"tenant_id": str(tenant)})
-    await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     measured = await journal.measured(
         tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
         input_tokens=3, output_tokens=1, platform_only=True,
@@ -392,7 +412,7 @@ async def test_stale_running_rehydrates_recorded_attempts(review_engine, monkeyp
     await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
                           subject={"tenant_id": str(tenant)})
     with pytest.raises(ReviewError, match="attempt_conflict"):
-        await journal.begin_attempt(tenant, request_id, attempt=1, model="m", platform_only=False)
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     replay = await journal.measured(
         tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
         input_tokens=3, output_tokens=1, platform_only=True,

@@ -6,7 +6,7 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
 
@@ -60,6 +60,13 @@ def _subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:
     return {key: subject[key] for key in allowed if key in subject}
 
 
+def _rate_decimal(spec: dict[str, Any], key: str) -> Decimal:
+    try:
+        return Decimal(str(spec.get(key, 0)))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid") from None
+
+
 def _cost_rates() -> dict[str, dict[str, Decimal]]:
     raw = os.getenv(_COST_SETTING, "").strip()
     if not raw:
@@ -75,9 +82,9 @@ def _cost_rates() -> dict[str, dict[str, Decimal]]:
         if not isinstance(spec, dict):
             raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid")
         rates[str(name)] = {
-            "input_per_million": Decimal(str(spec.get("input_per_million", 0))),
-            "output_per_million": Decimal(str(spec.get("output_per_million", 0))),
-            "complete_flat_usd": Decimal(str(spec.get("complete_flat_usd", 0))),
+            "input_per_million": _rate_decimal(spec, "input_per_million"),
+            "output_per_million": _rate_decimal(spec, "output_per_million"),
+            "complete_flat_usd": _rate_decimal(spec, "complete_flat_usd"),
         }
     return rates
 
@@ -276,14 +283,11 @@ class PostgresReviewJournal:
         request_id: UUID,
         *,
         attempt: int,
-        model: str,
         platform_only: bool,
     ) -> dict[str, Any]:
         if attempt not in (1, 2):
             raise ReviewError("invalid_request")
-        if not model:
-            raise ReviewError("invalid_request")
-        _model_rates(model)
+        _cost_rates()
         async with self.transaction(tenant_id, request_id) as (row, _conn):
             if row.get("stage") not in ("prepared", "running"):
                 raise ReviewError("conflict")
