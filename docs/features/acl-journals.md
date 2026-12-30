@@ -14,16 +14,14 @@ as the sole Bearer credential. Plane uses the same fixed, canonical tenant
 and protected source settings as the [credential lookup](acl-credential-source.md).
 Enable only with complete protected data and all writers using Plane.
 
-Every request includes `tenant`, `source` and `evaluatedAt` (current integer
-Unix second). Add the resource selector for each pair of operations.
+Every request includes `tenant`, `source`, `evaluatedAt` in integer Unix
+seconds and the resource selector for the operation.
 
-Only statements/read, statements/delegation-read, statements/commit and statements/initialize accept the optional decision deadline. Plane also caps it at the journal policyUntil inside the transaction.
+Only `statements/read`, `statements/delegation-read`, `statements/commit`
+and `statements/initialize` accept the optional `deadline` described in
+[Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines). Plane caps it at the journal’s `policyUntil` inside the transaction.
 
-With a decision deadline, Plane requires `evaluatedAt <= now < deadline <= evaluatedAt + 10`
-in Unix seconds at entry and immediately before commit. Reads check again
-before returning. A committed write stays successful if the deadline passes
-after commit. Without `deadline`, the original exact-second checks apply.
-Response fields are unchanged. See [Squad freshness](https://github.com/hyperme-sh/acl-service/issues/362).
+Response fields are unchanged.
 
 | Operations | Selector | Raw document bound |
 | --- | --- | --- |
@@ -97,7 +95,9 @@ payloads and storage provider configuration outside the ACL journals.
 Malformed requests return 422, wrong credentials or domain 403, stale or
 inconsistent data, capacity conflicts and expired decisions 409, unavailable
 persistence or configuration 503. On failure discard the decision. On
-success check the echoed scope, clock and current ACL policy again. Responses
+success verify the echoed scope and returned state. Recheck the clock and
+current ACL policy for reads. For committed forum writes, follow the
+decision contract linked above. Responses
 are private and uncached. Never log history, tokens or document bytes.
 
 ## Initialize a new Squad scope
@@ -150,5 +150,3 @@ digest and objectId. Repeating it returns the same pointer. On conflict (409)
 read again under fresh authority. Only published pointers authorize candidate
 lookup. ACL verifies the selected ciphertext against the returned digest.
 Rejected uploads can leave unreferenced data in Storage.
-
-See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.

@@ -24,18 +24,14 @@ Never log or cache credentials, history or responses.
 ## Read and verify
 
 Send a JSON POST to `/api/v1/hypermesh/internal/acl/credential-source/read`.
-The input consists of `tenant` and `source` UUID strings and `evaluatedAt`,
-the current integer Unix second. No selector or principal filter is accepted.
+The input includes `tenant` and `source` UUID strings and `evaluatedAt`
+in integer Unix seconds. No selector or principal filter is accepted.
+The issuer lookup requires the current second. Squad credential `read` and
+`observe` also accept an optional `deadline` as described in [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines).
 
-Squad credential read and observe may include the optional decision deadline. The issuer lookup continues to use the current second.
+Response fields are unchanged.
 
-With a decision deadline, Plane requires `evaluatedAt <= now < deadline <= evaluatedAt + 10`
-in Unix seconds at entry and immediately before commit. Reads check again
-before returning. A committed write stays successful if the deadline passes
-after commit. Without `deadline`, the original exact-second checks apply.
-Response fields are unchanged. See [Squad freshness](https://github.com/hyperme-sh/acl-service/issues/362).
-
-A successful response echoes all three fields with `version` equal to 1,
+A successful response echoes `tenant`, `source` and `evaluatedAt` with `version` equal to 1,
 `authorityDigest` containing the lowercase hex ACL v1 checkpoint and
 `accounts` containing every account in database principal order.
 Each account contains its `principal`, `genesis`, `entries` in revision
@@ -71,5 +67,3 @@ Both operations refuse malformed input with 422, invalid service or domain
 authorization with 403, stale or inconsistent state and contention with
 409, and unavailable configuration or persistence with 503. After any
 failure or lost response, discard the result and start a fresh evaluation.
-
-See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.
