@@ -533,3 +533,40 @@ async def test_series_policy_loads_frozen_revision_for_exact_profile(setup, monk
     assert insert.args[1]["key"] == select.args[1]["key"]
     assert insert.args[1]["profile"].encode() == s.canonical(s.series_policy_profile(device, pins))
     assert b"source_ref" not in insert.args[1]["profile"].encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hardware", ["agx-large", "nx-volume"])
+async def test_first_jetson_host_certification_requires_matching_approval(setup, monkeypatch, hardware):
+    from hypermesh_service import certification_shape_registry as registry
+    from hypermesh_service.certification_shape import reconcile_shape_intake
+    from hypermesh_service.domain.models import HardwareClassId, PathBState
+    from hypermesh_service.seed import CATALOG_LLAMA_8B_NX
+
+    store, device, now, program = setup
+    device = device.model_copy(update={
+        "class_id": HardwareClassId(hardware), "hardware_shape_signature": A,
+        "last_path_b_at": None, "path_b_state": PathBState.UNCERTIFIED,
+        "sell_state": SellState.NA,
+        "path_a": device.path_a.model_copy(update={"approved_shape_signature": None}),
+    })
+    catalog = store.catalog_for(device.tenant_id)
+    target = CATALOG_LLAMA_8B_NX if hardware == "nx-volume" else CATALOG_LLAMA_8B
+    catalog[target] = catalog[CATALOG_LLAMA_8B].model_copy(update={
+        "id": target, "class_id": device.class_id, "certified": True,
+    })
+    devices = store.devices_for(device.tenant_id)
+    devices[device.id] = device
+    approval = AsyncMock(return_value=True)
+    monkeypatch.setattr(registry, "approved", approval)
+    assert await s.automatic_renew(store, device, now=now, program=program) is None
+    devices[device.id] = reconcile_shape_intake(device, True)
+    approval.return_value = False
+    assert await s.automatic_renew(store, devices[device.id], now=now, program=program) is None
+    approval.return_value = True
+    job = await s.automatic_renew(store, devices[device.id], now=now, program=program)
+    assert job.kind is JobKind.PATH_B
+    assert job.catalog_id == target
+    assert job.lab_binding["hardware_shape_signature"] == A
+    assert not certification_current(devices[device.id], now=now)
+    assert devices[device.id].sell_state is SellState.NA

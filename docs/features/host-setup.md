@@ -24,7 +24,7 @@ The lookup never provisions accounts, bindings, roles or devices.
 
 ## Recovery after maintenance or failed activation
 
-A registered Host with green Path B may probe its existing idle WireGuard peer
+A registered Host with current Host certification may probe its existing idle WireGuard peer
 while draining after maintenance or reporting selling after a failed start.
 Plane rechecks identity, class, holds and loaded work under the allocation lock.
 Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
@@ -255,6 +255,19 @@ for a replacement UUID. Reconcile shared physical capacity with the current
 device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
+
+### Sustained Host certification
+
+Catalog benchmarks measure a model on a hardware class. Host certification
+checks one enrolled device in its current software environment. When neither
+Jetson class has a reference, each needs its own initial measurement. For a
+Host reporting a hardware signature, Plane checks that the enrolled signature
+matches and the registry approves it. A fresh, capable heartbeat can then
+queue a sustained run on an idle Host. Queuing leaves the selling choice
+unchanged and the device still needs to pass the run.
+
+Read results at `/devices/{id}/certification/runs`. Existing clients can
+continue reading `path_b_state` and `last_path_b_at`.
 
 For each declared class the read-only fleet inventory emits
 `TEST shape <class> absent|observed|approved`. Absent means no registry row
