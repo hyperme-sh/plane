@@ -533,3 +533,29 @@ async def test_series_policy_loads_frozen_revision_for_exact_profile(setup, monk
     assert insert.args[1]["key"] == select.args[1]["key"]
     assert insert.args[1]["profile"].encode() == s.canonical(s.series_policy_profile(device, pins))
     assert b"source_ref" not in insert.args[1]["profile"].encode()
+
+
+@pytest.mark.asyncio
+async def test_declared_lab_reference_rechecks_owner_without_shape_approval(setup, monkeypatch):
+    from hypermesh_service import managed_lab_fixture as fixture
+
+    store, device, now, program = setup
+    owner = device.model_copy(update={
+        "hardware_shape_signature": "sha256:" + "a" * 64, "sell_state": SellState.NA,
+    })
+    monkeypatch.setattr(fixture, "matches", lambda d: d.id == owner.id)
+    for change in ({"lab": False}, {"sell_state": SellState.PAUSED}, {"admin_selling_hold": True},
+                   {"leaser_selling_hold": True}, {"reboot_required": True}, {"id": uuid.uuid4()}):
+        assert not await s.may_establish_reference(owner.model_copy(update=change))
+    devices = store.devices_for(owner.tenant_id)
+    devices[owner.id] = owner
+    job = await s.renew(store, owner, now=now, program=program)
+    assert job.kind is JobKind.PATH_B
+    devices[owner.id] = owner.model_copy(update={"sell_state": SellState.PAUSED})
+    with pytest.raises(HTTPException, match="approved hardware shape"):
+        await s.report(object(), result(owner, job))
+    assert not program.publications
+    devices[owner.id] = owner
+    assert (await s.report(object(), result(owner, job)))["status"] is JobStatus.PASSED
+    assert program.publications[0]["if_absent"] is True
+    assert devices[owner.id].path_a.approved_shape_signature is None

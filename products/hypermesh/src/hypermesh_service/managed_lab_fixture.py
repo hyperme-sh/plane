@@ -146,7 +146,7 @@ def _resume_locked(store, device, job, marker):
                 or job.device_id != device.id or job.kind != JobKind.SELL_PAUSE):
             return None
     now = datetime.now(UTC)
-    if (not current or current.role != PlaneRole.HOST
+    if (not current or not current.lab or current.role != PlaneRole.HOST
             or current.sell_state != SellState.NA or current.selling_held
             or not current.observed_environment_hash or not matches(current)
             or not device_available_to_schedule(current) or device_is_heartbeat_stale(store, current)

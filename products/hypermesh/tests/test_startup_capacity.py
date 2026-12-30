@@ -377,7 +377,7 @@ def test_resume_only_declared_neutral_certified_host(rows, monkeypatch, change):
         tenant_id=str(TENANT), host_org_id=str(capacity.PRIMARY), aliases=[alias], shared_aliases=[alias])))
     monkeypatch.setenv("HYPERMESH_NETWORK_ID", "hyperme.sh")
     host = rows["devices"]["host"]
-    host.update(serial=fixture.SHARED_SERIAL_PREFIX + alias, host_org_id=capacity.PRIMARY, sell_state="n/a")
+    host.update(lab=True, serial=fixture.SHARED_SERIAL_PREFIX + alias, host_org_id=capacity.PRIMARY, sell_state="n/a")
     store = MagicMock()
     device = capacity.HypermeshStore(capacity.Inventory(rows, set())).devices_for(TENANT)[host["id"]]
     store.devices_for.return_value = {device.id: device.model_copy(update=change)}
