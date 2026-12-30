@@ -3659,3 +3659,44 @@ def test_payment_usd_status_postgres(journal_record, monkeypatch):
         assert status().json()["payment"] is None
         monkeypatch.setenv(PAYOUTS, token)
         assert status().status_code == 503
+
+
+def test_obligation_fixture_postgres(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import marketplace_fixture as fixture, obligation_read as api
+
+    engine, _ = owner_schema
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    ddl = (migrations / "0055.sql").read_text()
+    scope = text("SELECT set_config('app.current_tenant_id', :tenant, true)")
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.exec_driver_sql(ddl[ddl.index("CREATE TABLE payment_obligation_handoffs"):
+                               ddl.index("CREATE TABLE payment_settlement_intents")])
+        db.exec_driver_sql((migrations / "0080.sql").read_text())
+        db.exec_driver_sql((migrations / "0053.sql").read_text())
+    for _ in range(2):
+        fixture.reconcile(engine, payer=fixture.PAYER, commitment=fixture.USAGE_COMMITMENT)
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token = token_hex(32)
+    monkeypatch.setenv(api.OBLIGATIONS_READ, token)
+    path = f"/hypermesh/internal/payments/{fixture.TENANT}/obligations"
+    with TestClient(app) as client:
+        for rail, lease in fixture.OBLIGATION_LEASES.items():
+            body = {"include_payout_rail": True, "payout_rail": rail}
+            assert client.post(path, json=body).status_code == 403
+            reply = client.post(path, json=body, headers={"Authorization": "Bearer " + token})
+            assert reply.status_code == 200
+            row, = reply.json()["items"]
+            assert (row["lease_id"], row["payout_rail"], row["host_org_id"]) == (lease, rail, fixture.PRIMARY)
+    with engine.begin() as db:
+        db.execute(scope, {"tenant": fixture.TENANT})
+        db.execute(text("UPDATE payment_allocations SET refunded=true WHERE payout_rail='usd'"))
+        with pytest.raises(ValueError, match="Conflicting TEST obligation"):
+            fixture.prepare_obligations(db)
