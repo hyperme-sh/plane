@@ -74,3 +74,18 @@ The tenant header must match. Plane locks the active tenant and its role
 during insertion and returns the new group with its generated ID. Missing
 or foreign roles return 404. A duplicate tenant group name returns 409
 without changing the existing group. Creating a group adds no members.
+
+## Tenant user list
+
+After authorizing the caller, User sends a POST to
+`/api/v1/hypermesh/internal/user/tenant-users` with its dedicated
+`PLANE_USER_TENANT_DIRECTORY_TOKEN` and an `X-Tenant-ID` matching
+`tenant_id`. Plane reads an active tenant in one read-only snapshot.
+The response echoes the tenant, search text (`q`), offset and limit
+alongside `total` and `items`. The default page contains up to 50 users.
+A limit of zero returns only the count and an empty list. The maximum is 500.
+
+The list includes inactive users and excludes deleted users. Search matches
+email, first name or last name case-insensitively. Results sort by email
+then ID. Each item contains the public User fields without login subjects
+or passwords.
