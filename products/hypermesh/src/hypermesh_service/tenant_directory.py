@@ -1,13 +1,23 @@
-"""Tenant user lists for the authorized User service."""
-from fastapi import APIRouter, Request
+"""Tenant user lists and role changes for the authorized User service."""
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.data_credentials import USER_TENANT_DIRECTORY
-from hypermesh_service.directory_reads import Search, snapshot
-from hypermesh_service.private_data import result
+from hypermesh_service.data_credentials import USER_TENANT_DIRECTORY, USER_TENANT_ROLE
+from hypermesh_service.directory_reads import DirectoryQuery, Search, snapshot
+from hypermesh_service.private_data import database, result
 
 router = APIRouter(prefix="/hypermesh/internal/user", include_in_schema=False)
+
+
+USER_FIELDS = """
+    id::text AS id, tenant_id::text AS tenant_id, email, first_name, last_name,
+    gender, is_active, deleted_at, sociacl_attributes, role_id::text AS role_id
+"""
 
 
 class TenantUsers(Search):
@@ -24,9 +34,52 @@ def tenant_users(body: TenantUsers, request: Request):
         source += " AND (email ILIKE :term OR first_name ILIKE :term OR last_name ILIKE :term)"
     with snapshot(request, body.tenant_id, USER_TENANT_DIRECTORY) as db:
         total = db.scalar(text("SELECT count(*)" + source), params)
-        rows = db.execute(text("""
-            SELECT id::text AS id, tenant_id::text AS tenant_id, email, first_name, last_name,
-                   gender, is_active, deleted_at, sociacl_attributes, role_id::text AS role_id
-        """ + source + " ORDER BY email, id LIMIT :limit OFFSET :offset"), params)
+        rows = db.execute(text("SELECT " + USER_FIELDS + source + " ORDER BY email, id LIMIT :limit OFFSET :offset"),
+                          params)
         items = [dict(row) for row in rows.mappings()]
     return result(**body.model_dump(mode="json"), items=items, total=total)
+
+
+class RoleChange(DirectoryQuery):
+    user_id: UUID
+    role_id: UUID
+    operation: Literal["assign", "remove"]
+
+
+def change_role(db, body):
+    params = body.model_dump()
+    db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": str(body.tenant_id)})
+    if not db.scalar(text("SELECT id FROM tenants WHERE id=:tenant_id AND is_active FOR SHARE"), params):
+        raise HTTPException(403, "Tenant unavailable")
+    user = db.execute(text("""
+        SELECT role_id FROM users WHERE tenant_id=:tenant_id AND id=:user_id AND deleted_at IS NULL
+        FOR UPDATE
+    """), params).one_or_none()
+    if user is None:
+        raise HTTPException(404, "User not found")
+    assigning = body.operation == "assign"
+    if not assigning and user.role_id != body.role_id:
+        raise HTTPException(409, "User does not have this role assigned")
+    if not db.scalar(text("SELECT id FROM roles WHERE tenant_id=:tenant_id AND id=:role_id FOR SHARE"), params):
+        raise HTTPException(424, "Role not found")
+    if assigning and user.role_id == body.role_id:
+        raise HTTPException(409, "User already has this role assigned")
+    params["new_role"] = body.role_id if assigning else None
+    return db.execute(text("""
+        UPDATE users SET role_id=:new_role, updated_at=now()
+        WHERE tenant_id=:tenant_id AND id=:user_id AND deleted_at IS NULL
+        RETURNING
+    """ + USER_FIELDS), params).mappings().one()
+
+
+@router.post("/tenant-role")
+def tenant_role(body: RoleChange, request: Request):
+    engine = database(request, USER_TENANT_ROLE)
+    if not body.tenant_id.int or request.headers.getlist("x-tenant-id") != [str(body.tenant_id)]:
+        raise HTTPException(403, "Role tenant mismatch")
+    try:
+        with engine.begin() as db:
+            row = change_role(db, body)
+            return result(**body.model_dump(mode="json"), user=dict(row))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Role change unavailable") from None
