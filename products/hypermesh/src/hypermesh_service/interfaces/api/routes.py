@@ -1005,6 +1005,22 @@ async def bind_device_site(
     return updated
 
 
+@router.post("/agent/test-lab-maintenance")
+async def maintenance_request(request: Request, body: lab_controller.MaintenanceRequest):
+    import time
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+
+    tenant = require_enroll_tenant(request)
+    lab_controller.authorize(body, tenant, time.time())
+    await lab_controller.check_authority(
+        tenant, body.device_id, maintenance_release=body.action == "release")
+    store = _store(request)
+    result = await run_in_threadpool(lab_controller.handle, store._persist, body, store.shared_capacity)
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+
+
 @router.post("/agent/test-lab-controller")
 async def controller_request(request: Request, body: lab_controller.LabRequest):
     import time

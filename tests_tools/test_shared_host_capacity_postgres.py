@@ -147,6 +147,38 @@ def test_participant_permissions_and_replay(existing):
                 assert conn.execute("SELECT to_regnamespace('host_capacity')").fetchone() == (None,)
             install(conn, rows)
             install(conn, rows)
+            test = next(row for row in rows if row[0] == ROLES["test"])
+            prod = next(row for row in rows if row[0] == ROLES["production"])
+
+            def invoke(actor, function, operation, action=None):
+                with conn.transaction():
+                    conn.execute(psycopg.sql.SQL("SET LOCAL SESSION AUTHORIZATION {}").format(
+                        psycopg.sql.Identifier(actor[0])))
+                    params = (*actor[1:3], operation) + ((action,) if action else ())
+                    statement = psycopg.sql.SQL("SELECT host_capacity.{}({})").format(
+                        psycopg.sql.Identifier(function),
+                        psycopg.sql.SQL(",").join([psycopg.sql.Placeholder()] * len(params)))
+                    return conn.execute(statement, params).fetchone()[0]
+
+            operation, lease, run = uuid4(), uuid4(), uuid4()
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                invoke(prod, "maintenance", operation, "acquire")
+            assert invoke(prod, "reserve", lease)
+            assert invoke(test, "maintenance", operation, "acquire") == "occupied"
+            assert invoke(prod, "release", lease)
+            assert invoke(test, "reserve_certification", run)
+            assert invoke(test, "maintenance", operation, "acquire") == "occupied"
+            assert invoke(test, "release_certification", run)
+            for _ in range(2):
+                assert invoke(test, "maintenance", operation, "acquire") == "held"
+            assert invoke(test, "maintenance", operation, "busy") == "held"
+            assert invoke(test, "maintenance", uuid4(), "busy") == "occupied"
+            assert invoke(test, "maintenance", uuid4(), "release") == "unknown"
+            assert not invoke(prod, "reserve", uuid4())
+            assert not invoke(test, "reserve_certification", uuid4())
+            for _ in range(2):
+                assert invoke(test, "maintenance", operation, "release") == "released"
+            assert invoke(test, "maintenance", operation, "acquire") == "released"
             with pytest.raises(ValueError):
                 install(conn, {(role, tenant, device, uuid4()) for role, tenant, device, _ in rows})
             active = next(row for row in rows if row[0] == ROLES["test"])

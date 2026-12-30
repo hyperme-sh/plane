@@ -128,6 +128,7 @@ def prepare_schema(conn):
         ("-certification", "to_regprocedure('host_capacity.reserve_certification(uuid,uuid,uuid)')"),
         ("-assignments", "to_regclass('host_capacity.device_assignment')"),
         ("-devices", "to_regprocedure('host_capacity.my_devices()')"),
+        ("-maintenance", "to_regprocedure('host_capacity.maintenance(uuid,uuid,uuid,text)')"),
     )
     for suffix, marker in migrations:
         if conn.execute(sql.SQL("SELECT {} IS NOT NULL").format(sql.SQL(marker))).fetchone()[0]:

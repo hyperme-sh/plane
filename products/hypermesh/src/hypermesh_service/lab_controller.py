@@ -2,6 +2,7 @@
 import base64
 import os
 import time
+from typing import Literal
 from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -54,6 +55,27 @@ def authorize(body, tenant, now):
         raise HTTPException(401, "Invalid TEST controller request") from None
 
 
+def _test_slot_query(body):
+    query = select(HypermeshDevice).where(
+        HypermeshDevice.tenant_id == UUID(TENANT), HypermeshDevice.host_org_id == UUID(PRIMARY),
+        HypermeshDevice.serial == SHARED_SERIAL_PREFIX + body.alias,
+        HypermeshDevice.class_id == CLASSES[body.alias], HypermeshDevice.role == "host",
+        HypermeshDevice.host_type == "model")
+    if isinstance(body, MaintenanceRequest) and body.action == "release":
+        return query.where(HypermeshDevice.id == body.device_id)
+    return query.where(
+        HypermeshDevice.archived_at.is_(None),
+        HypermeshDevice.owner_close_requested_at.is_(None))
+
+
+def load_test_slot(session, body):
+    query = _test_slot_query(body)
+    row = session.scalar(query.with_for_update() if body.device_id else query)
+    if row is None or row.host_name not in (None, "", body.alias):
+        raise HTTPException(404, "Missing TEST slot")
+    return row
+
+
 def prepare_terms(session, names):
     if os.getenv("PLANE_TEST_LAB_TERMS") != TERMS:
         return
@@ -68,7 +90,7 @@ def prepare_terms(session, names):
                    serial=SHARED_SERIAL_PREFIX + alias, class_id=CLASSES[alias]))
 
 
-def handle(persist, body):
+def handle(persist, body, capacity=None):
     if database(os.environ) != persist.engine.url:
         raise HTTPException(403, "TEST database required")
     with persist.session_factory() as session, session.begin():
@@ -79,15 +101,10 @@ def handle(persist, body):
             WHERE tenant_id=:tenant AND keycloak_sub=:subject
         """), dict(tenant=UUID(TENANT), subject=HOST_SUBJECT)) != UUID(PRIMARY):
             raise HTTPException(403, "TEST owner binding required")
-        query = select(HypermeshDevice).where(
-            HypermeshDevice.tenant_id == UUID(TENANT), HypermeshDevice.host_org_id == UUID(PRIMARY),
-            HypermeshDevice.serial == SHARED_SERIAL_PREFIX + body.alias,
-            HypermeshDevice.class_id == CLASSES[body.alias], HypermeshDevice.role == "host",
-            HypermeshDevice.host_type == "model", HypermeshDevice.archived_at.is_(None),
-            HypermeshDevice.owner_close_requested_at.is_(None))
-        row = session.scalar(query.with_for_update() if body.device_id else query)
-        if row is None or row.host_name not in (None, "", body.alias):
-            raise HTTPException(404, "Missing TEST slot")
+        row = load_test_slot(session, body)
+        if isinstance(body, MaintenanceRequest):
+            status, drained = reserve_maintenance(session, row, body, capacity)
+            return dict(alias=body.alias, device_id=row.id, operation=body.operation, status=status, drained=drained)
         if body.device_id:
             return grant(session, row, body)
         return dict(id=row.id, host_name=row.host_name, enrolled=row.enrolled,
@@ -132,7 +149,7 @@ def verify_fixture(session, row, body, presented):
         raise HTTPException(403, "Current synthetic TEST enrollment required")
 
 
-async def check_authority(tenant, device, *, session=None):
+async def check_authority(tenant, device, *, session=None, maintenance_release=False):
     from api.domain.operator.bans import ban_book
     from hypermesh_service.device_access import session_host_org
     from hypermesh_service.host_setup_operator import EMAIL
@@ -156,7 +173,53 @@ async def check_authority(tenant, device, *, session=None):
         org = await registered_owner(session, tenant, claims)
     if str(org) != PRIMARY:
         raise HTTPException(403, "Expected primary TEST organization")
-    if device is not None and (ban_book().active_row(tenant, "device", device) is not None
-                               or await subject_banned(None, tenant, users=(owner,), devices=(device,),
-                                                       registration_org=org)):
-        raise HTTPException(403, "TEST device unavailable")
+    # A signed maintenance release must clear capacity even when the device
+    # was later banned or retired; the signature binds tenant, device, and op.
+    if device is not None and not maintenance_release:
+        if (ban_book().active_row(tenant, "device", device) is not None
+                or await subject_banned(None, tenant, users=(owner,), devices=(device,),
+                                        registration_org=org)):
+            raise HTTPException(403, "TEST device unavailable")
+
+
+class MaintenanceRequest(LabRequest):
+    alias: Literal["halo395-1", "halo495-1", "macmini-1"]
+    device_id: UUID
+    operation: UUID
+    action: Literal["acquire", "release"]
+
+    def message(self):
+        return (f"plane-lab-maintenance-v1/{TENANT}/{PRIMARY}/{self.alias}/"
+                f"{self.device_id}/{self.operation}/{self.action}/{self.issued}").encode()
+
+
+def reserve_maintenance(session, row, body, capacity):
+    from hypermesh_service.models import HypermeshJob, HypermeshLease
+    from hypermesh_service.domain.models import LeaseStatus
+
+    if row.id != body.device_id or not body.operation.int or not 0 <= time.time() - body.issued < 60:
+        raise HTTPException(409, "Expected current TEST device and operation")
+    if capacity is None or (row.tenant_id, row.id) not in capacity.devices:
+        raise HTTPException(503, "TEST shared capacity unavailable")
+    action = body.action
+    if action == "acquire":
+        if (not row.enrolled or not row.lab or row.host_name != body.alias
+                or row.sell_state not in ("selling", "n/a") or row.leaser_selling_hold
+                or row.admin_selling_hold or row.reboot_required or row.path_b_state == "suspended"):
+            action = "busy"
+        for model, busy in (
+            (HypermeshLease, HypermeshLease.status.notin_((LeaseStatus.ENDED, LeaseStatus.FAILED, LeaseStatus.REFUNDED))),
+            (HypermeshJob, HypermeshJob.status == "pending"),
+            # Halo plans take shared certification capacity at dispatch.
+            # Mac fleet jobs reserve a lease. A plan alone is not active work.
+        ):
+            if session.scalar(select(model.id).where(
+                    model.tenant_id == row.tenant_id, model.device_id == row.id, busy).limit(1)):
+                # A preceding acquire reply may have been lost. Never tell
+                # the caller to discard an operation that holds the slot.
+                action = "busy"
+                break
+    status = capacity.maintenance(row.tenant_id, row.id, body.operation, action)
+    if status not in (("held", "occupied") if body.action == "acquire" else ("released",)):
+        raise HTTPException(409, "Incompatible TEST maintenance operation")
+    return status, status == "held" and action == "acquire"
