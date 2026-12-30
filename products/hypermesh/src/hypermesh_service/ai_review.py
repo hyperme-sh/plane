@@ -236,6 +236,12 @@ class PostgresReviewJournal:
             if row.get("stage") == "complete":
                 return _read_row(row)
             if row.get("stage") == "running":
+                if row.get("measurements"):
+                    return {
+                        "stage": "running",
+                        "input_fingerprint": row["input_fingerprint"],
+                        "attempts_started": row.get("attempts_started", 0),
+                    }
                 raise ReviewError("conflict")
             if row.get("stage") != "prepared":
                 row.clear()
