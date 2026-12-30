@@ -25,7 +25,7 @@ BEGIN
                 AND r.lease_id = p_operation;
             RETURN 'released';
         END IF;
-        IF p_action = 'acquire' THEN RETURN 'held'; END IF;
+        IF p_action IN ('acquire', 'busy') THEN RETURN 'held'; END IF;
     ELSIF p_action = 'busy' THEN
         RETURN 'occupied';
     ELSIF p_action = 'acquire' THEN

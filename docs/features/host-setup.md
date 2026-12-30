@@ -388,7 +388,9 @@ device_id, operation (a fresh UUID per recovery), action (acquire or release),
 issued and signature. Sign the UTF-8 bytes of
 `plane-lab-maintenance-v1/{tenant}/{organization}/{alias}/{device_id}/{operation}/{action}/{issued}`.
 The response repeats alias, device_id and operation. Only status `held`
-permits recovery. Retry `occupied` later. A refusal or unavailable authority
+with `drained=true` permits recovery. If new work or a hold appeared
+after a lost reply, `held` with `drained=false` confirms ownership so
+the controller can release its unused reservation without staging. Retry `occupied` later. A refusal or unavailable authority
 never authorizes staging. Release that same operation only after the remote
 helper has stopped. The release response is `released`, including on replay.
 

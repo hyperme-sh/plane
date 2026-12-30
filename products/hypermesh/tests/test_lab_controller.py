@@ -135,16 +135,23 @@ def test_owner_holds_and_active_work_exclude_maintenance():
                                   device_id=row.id, operation=uuid4(), action="acquire")
     capacity = Mock(devices={(row.tenant_id, row.id)})
     session = Mock()
-    with pytest.raises(HTTPException):
-        lab.reserve_maintenance(session, row, body, capacity)
+    capacity.maintenance.return_value = "held"
+    session.scalar.return_value = None
+    assert lab.reserve_maintenance(session, row, body, capacity) == ("held", False)
+    capacity.maintenance.assert_called_once_with(row.tenant_id, row.id, body.operation, "busy")
+    lease_query = session.scalar.call_args_list[0].args[0]
+    assert any(isinstance(values, list) and "refunded" in values and "active" not in values
+               for values in lease_query.compile().params.values())
+    capacity.reset_mock()
     row.sell_state = "selling"
+    session.scalar.return_value = uuid4()
     capacity.maintenance.return_value = "occupied"
-    assert lab.reserve_maintenance(session, row, body, capacity) == "occupied"
+    assert lab.reserve_maintenance(session, row, body, capacity) == ("occupied", False)
     capacity.maintenance.assert_called_once_with(row.tenant_id, row.id, body.operation, "busy")
     session.scalar.return_value = None
     capacity.maintenance.return_value = "held"
-    assert lab.reserve_maintenance(session, row, body, capacity) == "held"
+    assert lab.reserve_maintenance(session, row, body, capacity) == ("held", True)
     row.admin_selling_hold = True
     capacity.maintenance.return_value = "released"
     body.action = "release"
-    assert lab.reserve_maintenance(session, row, body, capacity) == "released"
+    assert lab.reserve_maintenance(session, row, body, capacity) == ("released", False)

@@ -90,8 +90,8 @@ def handle(persist, body, capacity=None):
         if row is None or row.host_name not in (None, "", body.alias):
             raise HTTPException(404, "Missing TEST slot")
         if isinstance(body, MaintenanceRequest):
-            status = reserve_maintenance(session, row, body, capacity)
-            return dict(alias=body.alias, device_id=row.id, operation=body.operation, status=status)
+            status, drained = reserve_maintenance(session, row, body, capacity)
+            return dict(alias=body.alias, device_id=row.id, operation=body.operation, status=status, drained=drained)
         if body.device_id:
             return grant(session, row, body)
         return dict(id=row.id, host_name=row.host_name, enrolled=row.enrolled,
@@ -179,7 +179,7 @@ class MaintenanceRequest(LabRequest):
 
 def reserve_maintenance(session, row, body, capacity):
     from hypermesh_service.models import HypermeshJob, HypermeshLease
-    from hypermesh_service.onboarding_certification import INACTIVE_TERMINAL_LEASE_STATUSES
+    from hypermesh_service.domain.models import LeaseStatus
 
     if row.id != body.device_id or not body.operation.int or not 0 <= time.time() - body.issued < 60:
         raise HTTPException(409, "Expected current TEST device and operation")
@@ -190,9 +190,9 @@ def reserve_maintenance(session, row, body, capacity):
         if (not row.enrolled or not row.lab or row.host_name != body.alias
                 or row.sell_state not in ("selling", "n/a") or row.leaser_selling_hold
                 or row.admin_selling_hold or row.reboot_required or row.path_b_state == "suspended"):
-            raise HTTPException(409, "TEST profile held or inactive")
+            action = "busy"
         for model, busy in (
-            (HypermeshLease, HypermeshLease.status.notin_(INACTIVE_TERMINAL_LEASE_STATUSES)),
+            (HypermeshLease, HypermeshLease.status.notin_((LeaseStatus.ENDED, LeaseStatus.FAILED, LeaseStatus.REFUNDED))),
             (HypermeshJob, HypermeshJob.status == "pending"),
             # Halo plans take shared certification capacity at dispatch.
             # Mac fleet jobs reserve a lease. A plan alone is not active work.
@@ -206,4 +206,4 @@ def reserve_maintenance(session, row, body, capacity):
     status = capacity.maintenance(row.tenant_id, row.id, body.operation, action)
     if status not in (("held", "occupied") if body.action == "acquire" else ("released",)):
         raise HTTPException(409, "Incompatible TEST maintenance operation")
-    return status
+    return status, status == "held" and action == "acquire"

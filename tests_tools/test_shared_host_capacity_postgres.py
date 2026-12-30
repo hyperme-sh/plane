@@ -171,6 +171,8 @@ def test_participant_permissions_and_replay(existing):
             assert invoke(test, "release_certification", run)
             for _ in range(2):
                 assert invoke(test, "maintenance", operation, "acquire") == "held"
+            assert invoke(test, "maintenance", operation, "busy") == "held"
+            assert invoke(test, "maintenance", uuid4(), "busy") == "occupied"
             assert invoke(test, "maintenance", uuid4(), "release") == "unknown"
             assert not invoke(prod, "reserve", uuid4())
             assert not invoke(test, "reserve_certification", uuid4())
