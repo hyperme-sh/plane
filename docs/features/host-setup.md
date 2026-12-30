@@ -134,6 +134,22 @@ superseded revision. This does not renew the device certificate, change selling
 or supply a reservation. Placement still requires a current device certificate,
 matching environment, class and sustained measurement.
 
+### Sustained Host certification
+
+Catalog benchmarks measure a model on a hardware class. Host certification
+checks one enrolled device in its current software environment. Each Jetson
+class needs its own initial measurement if it lacks a sustained reference.
+
+For an unmanaged Host reporting a hardware signature, Plane requires a
+matching intake signature and registry approval before establishing that
+reference. Managed TEST enrollment applies only to the declared device.
+A fresh heartbeat from an idle Host that supports the measurement protocol
+can trigger a sustained run. Queuing the run leaves the selling choice
+unchanged. The Host still needs to pass.
+
+Read results at `/devices/{id}/certification/runs`. Existing clients can
+continue reading `path_b_state` and `last_path_b_at`.
+
 ### Automatic fleet dispatch
 
 When registering an approved immutable revision the network admin may set
@@ -255,20 +271,6 @@ for a replacement UUID. Reconcile shared physical capacity with the current
 device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
-
-### Sustained Host certification
-
-Catalog benchmarks measure a model on a hardware class. Host certification
-checks one enrolled device in its current software environment. When neither
-Jetson class has a reference, each needs its own initial measurement. Outside managed TEST fixtures, for a
-Host reporting a hardware signature, Plane checks that the enrolled signature
-matches and the registry approves it. Managed TEST enrollment is scoped to
-the declared device and does not itself approve hardware for other Hosts. A fresh, capable heartbeat can then
-queue a sustained run on an idle Host. Queuing leaves the selling choice
-unchanged and the device still needs to pass the run.
-
-Read results at `/devices/{id}/certification/runs`. Existing clients can
-continue reading `path_b_state` and `last_path_b_at`.
 
 For each declared class the read-only fleet inventory emits
 `TEST shape <class> absent|observed|approved`. Absent means no registry row
