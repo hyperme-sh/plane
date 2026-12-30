@@ -46,7 +46,7 @@ def _cost_str(value: Decimal) -> str:
 
 
 def _stale_seconds() -> int:
-    return int(os.getenv("AI_REVIEW_SESSION_STALE_SECONDS", "900"))
+    return max(1, int(os.getenv("AI_REVIEW_SESSION_STALE_SECONDS", "900")))
 
 
 def _subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:

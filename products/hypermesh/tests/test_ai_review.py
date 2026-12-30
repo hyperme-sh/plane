@@ -229,9 +229,11 @@ async def test_prepare_rejects_completed_session_with_different_fingerprint(revi
 
 @pytest.mark.asyncio
 async def test_stale_running_rehydrates_recorded_attempts(review_engine, monkeypatch):
+    import time
+
     _engine, dsn = review_engine
     monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0.001"}}))
-    monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "0")
+    monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "1")
     tenant, request_id = uuid.uuid4(), uuid.uuid4()
     journal = PostgresReviewJournal(dsn)
     fp = hashlib.sha256(b"recover").hexdigest()
@@ -242,6 +244,7 @@ async def test_stale_running_rehydrates_recorded_attempts(review_engine, monkeyp
         tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
         input_tokens=3, output_tokens=1, platform_only=True,
     )
+    time.sleep(1.1)
     await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
                           subject={"tenant_id": str(tenant)})
     with pytest.raises(ReviewError, match="attempt_conflict"):
