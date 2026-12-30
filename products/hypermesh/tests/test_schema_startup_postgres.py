@@ -157,9 +157,19 @@ def test_software_control_owner_schema_has_no_foreign_tenant_dependency(
                 ), {'id': command, 'tenant': tenant, 'device': device, 'before': 'a'*64, 'after': 'b'*64})
 
         schema_startup.ensure_schema(scoped)
+        outcomes = {uuid.uuid4(): status for status in ("applied", "rejected")}
+        with scoped.begin() as db:
+            for command_id, status in outcomes.items():
+                db.execute(text("""INSERT INTO user_wallet_commands(id, payload_hash, result)
+                    VALUES (:id, :digest, jsonb_build_object('status', CAST(:status AS text)))"""),
+                    {"id": command_id, "digest": "a" * 64, "status": status})
         schema_startup.ensure_schema(scoped)
         with scoped.begin() as db:
             import sqlalchemy
+
+            rows = db.execute(text("""SELECT id, result FROM user_wallet_commands
+                WHERE payload_hash = :digest AND created_at IS NOT NULL"""), {"digest": "a" * 64})
+            assert {row.id: row.result["status"] for row in rows} == outcomes
 
             assert db.scalar(text('select current_schema()')) == name
             assert db.scalar(text(
