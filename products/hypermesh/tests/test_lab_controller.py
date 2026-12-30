@@ -1,7 +1,8 @@
 import base64
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -155,3 +156,86 @@ def test_owner_holds_and_active_work_exclude_maintenance():
     capacity.maintenance.return_value = "released"
     body.action = "release"
     assert lab.reserve_maintenance(session, row, body, capacity) == ("released", False)
+
+
+def test_release_maintenance_after_retirement_without_acquire_guards():
+    now = datetime.now(UTC)
+    row = SimpleNamespace(
+        id=uuid4(), tenant_id=UUID(lab.TENANT), host_name="macmini-1", enrolled=False,
+        lab=False, archived_at=now, leaser_selling_hold=False, admin_selling_hold=False,
+        reboot_required=False, path_b_state="suspended", sell_state="off")
+    body = lab.MaintenanceRequest(
+        alias=row.host_name, issued=int(time.time()), signature="", device_id=row.id,
+        operation=uuid4(), action="release")
+    capacity = Mock(devices={(row.tenant_id, row.id)})
+    capacity.maintenance.return_value = "released"
+    session = Mock()
+    assert lab.reserve_maintenance(session, row, body, capacity) == ("released", False)
+    capacity.maintenance.assert_called_once_with(row.tenant_id, row.id, body.operation, "release")
+    session.scalar.assert_not_called()
+
+
+def test_release_slot_query_includes_retired_and_closing_devices(monkeypatch):
+    monkeypatch.setattr(lab, "aliases", lambda: ["macmini-1"])
+    device_id = uuid4()
+    now = datetime.now(UTC)
+    for archived_at, owner_close in ((now, None), (None, now)):
+        row = SimpleNamespace(
+            id=device_id, host_name="macmini-1", archived_at=archived_at,
+            owner_close_requested_at=owner_close)
+        session = Mock()
+        session.scalar.return_value = row
+        body = lab.MaintenanceRequest(
+            alias="macmini-1", issued=int(lab.time.time()), signature="", device_id=device_id,
+            operation=uuid4(), action="release")
+        assert lab.load_test_slot(session, body) is row
+        query = session.scalar.call_args.args[0]
+        compiled = str(query.compile(compile_kwargs={"literal_binds": True}))
+        assert "archived_at IS NULL" not in compiled
+        assert "owner_close_requested_at IS NULL" not in compiled
+
+
+def test_acquire_slot_query_excludes_retired_and_closing_devices(monkeypatch):
+    monkeypatch.setattr(lab, "aliases", lambda: ["halo395-1"])
+    session = Mock()
+    session.scalar.return_value = None
+    body = lab.MaintenanceRequest(
+        alias="halo395-1", issued=int(lab.time.time()), signature="", device_id=uuid4(),
+        operation=uuid4(), action="acquire")
+    with pytest.raises(HTTPException) as error:
+        lab.load_test_slot(session, body)
+    assert error.value.status_code == 404
+    query = session.scalar.call_args.args[0]
+    compiled = str(query.compile(compile_kwargs={"literal_binds": True}))
+    assert "archived_at IS NULL" in compiled
+    assert "owner_close_requested_at IS NULL" in compiled
+
+
+@pytest.mark.parametrize("maintenance_release", [True, False])
+async def test_maintenance_release_skips_device_ban_only(monkeypatch, maintenance_release):
+    from api.domain.operator import bans as ban_module
+    from hypermesh_service import host_registration
+    from hypermesh_service.startup_capacity import HOST_SUBJECT
+
+    device = uuid4()
+    tenant = UUID(lab.TENANT)
+    monkeypatch.setenv("PLANE_TEST_LAB_CONTROLLER_SPKI", "configured")
+    monkeypatch.setattr(lab, "aliases", lambda: ["macmini-1"])
+    from hypermesh_service import device_access
+    org = AsyncMock(return_value=UUID(lab.PRIMARY))
+    monkeypatch.setattr(device_access, "session_host_org", org)
+    monkeypatch.setattr(host_registration, "owner", org)
+    ban_book = Mock()
+    ban_book.active_row = Mock(side_effect=lambda tid, kind, subject: object() if kind == "device" else None)
+    monkeypatch.setattr(ban_module, "ban_book", lambda: ban_book)
+    banned = AsyncMock(return_value=True)
+    from hypermesh_service import identity_authority
+    monkeypatch.setattr(identity_authority, "subject_banned", banned)
+
+    if maintenance_release:
+        await lab.check_authority(tenant, device, maintenance_release=True)
+        banned.assert_not_awaited()
+    else:
+        with pytest.raises(HTTPException) as error:
+            await lab.check_authority(tenant, device)
+        assert error.value.status_code == 403
