@@ -173,9 +173,9 @@ async def reconcile(store):
                     await maintain(store, row, bound, certified, now)
                 except Exception:
                     LOG.warning("TEST delegation reconciliation pending for %s", row.id)
-        # Leave the first five minutes of each hour for paid checkout.
+        # Only the 06:11 UTC startup nightly needs both free delegations.
         # Existing commitments are always maintained above.
-        if now.minute < 5:
+        if now.hour != 6:
             return
         for name, scope in SCOPES.items():
             if scope not in bound or scope.catalog in busy or store.shared_capacity is None:

@@ -83,12 +83,12 @@ def test_recipient_key_projection(monkeypatch):
     assert delegation.recipient_keys(None, None, scope) == ["a" * 64]
 
 
-@pytest.mark.parametrize("minute,expected", [(0, 0), (4, 0), (5, 1)])
-def test_paid_checkout_turn(monkeypatch, minute, expected):
+@pytest.mark.parametrize("hour,minute,expected", [(5, 7, 0), (5, 27, 0), (6, 0, 1), (6, 11, 1), (7, 7, 0)])
+def test_paid_checkout_turn(monkeypatch, hour, minute, expected):
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
     monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", "configured")
     monkeypatch.setattr(delegation, "datetime", MagicMock())
-    delegation.datetime.now.return_value = NOW.replace(minute=minute)
+    delegation.datetime.now.return_value = NOW.replace(hour=hour, minute=minute)
     monkeypatch.setattr(delegation, "enabled", lambda: True)
     monkeypatch.setattr(delegation, "recipients", lambda _: set(delegation.SCOPES.values()))
     monkeypatch.setattr(delegation, "certified_catalog_ids_by_device", lambda *_: {})
