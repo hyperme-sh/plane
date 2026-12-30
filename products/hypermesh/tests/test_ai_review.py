@@ -207,3 +207,47 @@ async def test_input_fingerprint_conflict(review_engine, monkeypatch):
     with pytest.raises(ReviewError, match="input_conflict"):
         await journal.prepare(tenant, request_id, input_fingerprint="b" * 64, review_class="aiuditor.review",
                               subject={"tenant_id": str(tenant)})
+
+
+@pytest.mark.asyncio
+async def test_prepare_rejects_completed_session_with_different_fingerprint(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp_a = "a" * 64
+    await journal.prepare(tenant, request_id, input_fingerprint=fp_a, review_class="aiuditor.review",
+                          subject={"tenant_id": str(tenant)})
+    await journal.finish(
+        tenant, request_id, status="deterministic_only", reason="no_qualifying_reviewer",
+        attempts=0, model_used=None, usage={"input_tokens": 0, "output_tokens": 0, "cost_usd": "0"},
+    )
+    with pytest.raises(ReviewError, match="input_conflict"):
+        await journal.prepare(tenant, request_id, input_fingerprint="b" * 64, review_class="aiuditor.review",
+                              subject={"tenant_id": str(tenant)})
+
+
+@pytest.mark.asyncio
+async def test_stale_running_rehydrates_recorded_attempts(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0.001"}}))
+    monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "0")
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"recover").hexdigest()
+    await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
+                          subject={"tenant_id": str(tenant)})
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
+    measured = await journal.measured(
+        tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
+        input_tokens=3, output_tokens=1, platform_only=True,
+    )
+    await journal.prepare(tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review",
+                          subject={"tenant_id": str(tenant)})
+    with pytest.raises(ReviewError, match="attempt_conflict"):
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
+    replay = await journal.measured(
+        tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
+        input_tokens=3, output_tokens=1, platform_only=True,
+    )
+    assert replay == measured

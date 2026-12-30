@@ -22,6 +22,7 @@ CREATE TABLE plane_ai_review_attempts (
     PRIMARY KEY (tenant_id, request_id, attempt)
 );
 CREATE INDEX plane_ai_review_attempts_class ON plane_ai_review_attempts (tenant_id, review_class, created_at DESC);
+-- Per-request calibration for built-in review pricing; not a renter ledger charge.
 CREATE TABLE plane_ai_review_usage (
     tenant_id uuid NOT NULL,
     request_id uuid NOT NULL,

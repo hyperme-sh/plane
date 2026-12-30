@@ -168,18 +168,31 @@ class PostgresReviewJournal:
                     raise ReviewError("not_found")
                 row = dict(result[0])
                 if _stale(row):
+                    expired = dict(row)
                     await conn.execute(
                         "DELETE FROM ai_review_requests WHERE tenant_id=%s AND request_id=%s",
                         key,
                     )
                     if initial is None:
                         raise ReviewError("not_found")
+                    expired_fp = expired.get("input_fingerprint")
+                    incoming_fp = initial.get("input_fingerprint")
+                    if (
+                        expired_fp is not None
+                        and incoming_fp is not None
+                        and expired_fp != incoming_fp
+                    ):
+                        raise ReviewError("input_conflict")
+                    recovery = dict(initial)
+                    hydrated = await self._hydrate_attempt_state(conn, tenant_id, request_id)
+                    if hydrated:
+                        recovery.update(hydrated)
                     await conn.execute(
                         """INSERT INTO ai_review_requests (tenant_id, request_id, state)
                            VALUES (%s,%s,%s)""",
-                        (key[0], key[1], Jsonb(initial)),
+                        (key[0], key[1], Jsonb(recovery)),
                     )
-                    row = dict(initial)
+                    row = recovery
                 yield row, conn
                 await conn.execute(
                     """UPDATE ai_review_requests SET state=%s, updated_at=now()
@@ -217,11 +230,11 @@ class PostgresReviewJournal:
             "prepared_at": _now(),
         }
         async with self.transaction(tenant_id, request_id, initial=initial) as (row, _conn):
-            if row.get("stage") == "complete":
-                return _read_row(row)
             stored = row.get("input_fingerprint")
             if stored is not None and stored != input_fingerprint:
                 raise ReviewError("input_conflict")
+            if row.get("stage") == "complete":
+                return _read_row(row)
             if row.get("stage") == "running":
                 raise ReviewError("conflict")
             if row.get("stage") != "prepared":
@@ -395,6 +408,40 @@ class PostgresReviewJournal:
             return _read_row(row)
 
     @staticmethod
+    async def _hydrate_attempt_state(conn, tenant_id: UUID, request_id: UUID) -> dict[str, Any] | None:
+        cursor = await conn.execute(
+            """SELECT attempt, outcome, model, provider, input_tokens, output_tokens,
+                      cost_usd, platform_only
+               FROM plane_ai_review_attempts
+               WHERE tenant_id=%s AND request_id=%s
+               ORDER BY attempt""",
+            (str(tenant_id), request_id),
+        )
+        rows = await cursor.fetchall()
+        if not rows:
+            return None
+        measurements: dict[str, Any] = {}
+        begun: list[int] = []
+        for attempt, outcome, model, provider, inp, out, cost, platform_only in rows:
+            begun.append(int(attempt))
+            measurements[str(attempt)] = {
+                "outcome": outcome,
+                "model": model,
+                "provider": provider,
+                "input_tokens": int(inp),
+                "output_tokens": int(out),
+                "platform_only": platform_only,
+                "cost_usd": _cost_str(Decimal(str(cost))),
+            }
+        return {
+            "begun_attempts": begun,
+            "measurements": measurements,
+            "attempts_started": max(begun),
+            "stage": "running",
+            "running_at": _now(),
+        }
+
+    @staticmethod
     async def _insert_attempt(
         conn,
         tenant_id: UUID,
@@ -443,6 +490,7 @@ class PostgresReviewJournal:
         output_tokens: int,
         cost_usd: Decimal,
     ) -> None:
+        """Persist per-request calibration totals; pricing absorbs review cost, not a renter debit."""
         organization_id = subject.get("organization_id")
         user_id = subject.get("user_id")
         await conn.execute(

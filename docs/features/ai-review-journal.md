@@ -18,13 +18,16 @@ and [ai-service platform review API](https://github.com/hyperme-sh/ai-service/bl
 | `prepare` | Bind fingerprint, `review_class`, and subject metadata. `input_conflict` when fingerprint differs |
 | `begin_attempt` | Atomically start attempt `1` or `2`. `attempt_conflict` on duplicate `begin_attempt` |
 | `measured` | Persist per-attempt tokens and computed `cost_usd`; honors `platform_only` |
-| `finish` | Complete session; writes customer `plane_ai_review_usage` only for `aiuditor.review` non-platform costs |
+| `finish` | Complete session; records `plane_ai_review_usage` for `aiuditor.review` non-platform costs (calibration only) |
 
 ## Classes and accounting
 
 - `aiuditor.review` — customer review; `usage.cost_usd` on finish is the sum of measured
   attempt costs that are not `platform_only` (failed first attempts are platform-only per
-  ai-service policy).
+  ai-service policy). Rows in `plane_ai_review_usage` are **internal per-customer metering
+  for pricing calibration** (review cost is built into product pricing per
+  [AIuditor content review](https://github.com/hyperme-sh/docs/blob/main/design/aiuditor-content-review.md));
+  Plane does not post a separate renter ledger debit for these records.
 - `aiuditor.internal_evaluation` — platform-paid; all attempts are `platform_only`; finish
   `usage.cost_usd` is zero and no `plane_ai_review_usage` row is written.
 
@@ -33,4 +36,6 @@ platform-only spend). Operators configure token rates with `AI_REVIEW_MODEL_COST
 may disable customer review funding with `AI_REVIEW_FUNDING_ENABLED=false` (`review_funding_exhausted` on `prepare`).
 
 Sessions left in `prepared` or `running` longer than `AI_REVIEW_SESSION_STALE_SECONDS`
-(default 900) are dropped on the next `read` so abandoned prepares do not block retries.
+(default 900) are dropped on the next locked access so abandoned prepares do not block retries.
+Stale recovery on `prepare` rehydrates durable `plane_ai_review_attempts` rows into session
+state so recorded attempt numbers stay aligned with metering history.
