@@ -196,6 +196,36 @@ async def test_stale_prepared_session_expires(review_engine, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_funding_disabled_blocks_running_resume_and_begin_attempt(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv("AI_REVIEW_FUNDING_ENABLED", "true")
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"resume").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=True)
+    await journal.measured(
+        tenant, request_id, attempt=1, outcome="refused", model="m", provider="p",
+        input_tokens=1, output_tokens=1, platform_only=True,
+    )
+    monkeypatch.setenv("AI_REVIEW_FUNDING_ENABLED", "false")
+    with pytest.raises(ReviewError, match="review_funding_exhausted"):
+        await journal.prepare(
+            tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+        )
+    with pytest.raises(ReviewError, match="review_funding_exhausted"):
+        await journal.begin_attempt(tenant, request_id, attempt=2, platform_only=False)
+    finished = await journal.finish(
+        tenant, request_id, status="deterministic_only", reason="review_funding_exhausted",
+        attempts=1, model_used=None, usage={"input_tokens": 0, "output_tokens": 0},
+    )
+    assert finished["stage"] == "complete"
+
+
+@pytest.mark.asyncio
 async def test_funding_disabled_prepare_persists_session_for_finish(review_engine, monkeypatch):
     _engine, dsn = review_engine
     monkeypatch.setenv("AI_REVIEW_FUNDING_ENABLED", "false")

@@ -228,28 +228,34 @@ class PostgresReviewJournal:
             "measurements": {},
             "prepared_at": _now(),
         }
+        result: dict[str, Any] | None = None
         async with self.transaction(tenant_id, request_id, initial=initial) as (row, _conn):
             stored = row.get("input_fingerprint")
             if stored is not None and stored != input_fingerprint:
                 raise ReviewError("input_conflict")
             if row.get("stage") == "complete":
-                return _read_row(row)
-            if row.get("stage") == "running":
+                result = _read_row(row)
+            elif row.get("stage") == "running":
                 if row.get("measurements"):
-                    return {
-                        "stage": "running",
-                        "input_fingerprint": row["input_fingerprint"],
-                        "attempts_started": row.get("attempts_started", 0),
-                    }
-                raise ReviewError("conflict")
-            if row.get("stage") != "prepared":
-                row.clear()
-                row.update(initial)
-            row["prepared_at"] = _now()
-            prepared = {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
-        if funding_exhausted:
+                    if not funding_exhausted:
+                        result = {
+                            "stage": "running",
+                            "input_fingerprint": row["input_fingerprint"],
+                            "attempts_started": row.get("attempts_started", 0),
+                        }
+                else:
+                    raise ReviewError("conflict")
+            if result is None and row.get("stage") != "running":
+                if row.get("stage") != "prepared":
+                    row.clear()
+                    row.update(initial)
+                row["prepared_at"] = _now()
+                result = {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
+        if funding_exhausted and (result is None or result.get("stage") != "complete"):
             raise ReviewError("review_funding_exhausted")
-        return prepared
+        if result is None:
+            raise ReviewError("conflict")
+        return result
 
     async def begin_attempt(
         self,
@@ -262,6 +268,9 @@ class PostgresReviewJournal:
         if attempt not in (1, 2):
             raise ReviewError("invalid_request")
         async with self.transaction(tenant_id, request_id) as (row, _conn):
+            review_class = row.get("review_class")
+            if review_class == "aiuditor.review" and not _funding_enabled():
+                raise ReviewError("review_funding_exhausted")
             if row.get("stage") not in ("prepared", "running"):
                 raise ReviewError("conflict")
             begun = list(row.get("begun_attempts") or [])
