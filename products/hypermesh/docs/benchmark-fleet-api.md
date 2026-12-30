@@ -39,3 +39,7 @@ fleet actions.
   work keeps its lease reservation until the result or assignment deadline.
 - `GET /api/v1/hypermesh/gateway/control` and `PUT /api/v1/hypermesh/gateway/control`
   hold shared pause and drain state in Postgres for every gateway replica in the tenant.
+For verified Metal channel jobs, Plane records the channel approval mode
+alongside the observed executable hash and collector commit. Catalog reads
+keep those observations separate from explicit runtime pins. Older results
+retain the pinned policy check.

@@ -67,7 +67,8 @@ def test_current_sustained_scorecard(monkeypatch, hardware, runtime):
     ("apple-silicon", "metal", "chat", "tokens_per_second"),
     ("radxa-orion-o6n", "cpu", "speech", "audio_seconds_per_second"),
 ])
-async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, task, metric):
+@pytest.mark.parametrize("channel", [False, True])
+async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, task, metric, channel):
     from datetime import UTC, datetime
     import json
     from unittest.mock import AsyncMock, Mock
@@ -81,6 +82,10 @@ async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, ta
     signer = Ed25519PrivateKey.generate()
     policy = dict(verifier_public_key=signer.public_key().public_bytes_raw().hex(), runtime_sha256=pins["runtime_sha256"], runner_version="2", task=task,
                   min_sample_ms=30000, min_rate=2.0)
+    if channel and runtime == "metal":
+        policy.pop("runtime_sha256")
+        policy["runner_version"] = "host-fleet-metal-decode-v1"
+        monkeypatch.delenv("HYPERMESH_NATIVE_METAL_POLICY")
     model = ModelRevision(revision_id=uuid4(), model_id="candidate", title="candidate",
         source_ref="bartowski/model@" + "a"*40 + "/model.gguf", file_hash="sha256:"+"a"*64,
         size_bytes=1234, context_tokens=4096, runtime=runtime,
@@ -120,7 +125,7 @@ async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, ta
     workload = agent_workload(store, device, job)
     assert workload.benchmark["model_revision"] == str(model.revision_id)
     measurement = Measurement(**pins, file_hash=job.file_hash, revision_id=str(model.revision_id),
-        runner_version="2", backend=workload.backend, metric=metric, rate=8.0, samples=3,
+        runner_version=policy["runner_version"], backend=workload.backend, metric=metric, rate=8.0, samples=3,
         passed=True, stub=False)
     payload = dict(measurement=measurement.model_dump(), sample_ms=60000, sustained=True)
     measurement.signature = signer.sign(signed_measurement(job, payload)).hex()
@@ -141,6 +146,15 @@ async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, ta
     publish(session, result)
     session.execute.assert_called_once()
     assert device.sell_state == "selling"
+    if runtime == "metal":
+        from hypermesh_service.catalog_pack import visible_catalog_row
+        values = session.execute.call_args.args[0].compile().params
+        entry.benchmark_envelope = values["benchmark_envelope"]
+        assert not visible_catalog_row(entry)
+        entry.certified = True
+        assert visible_catalog_row(entry)
+        entry.benchmark_envelope["runtime_sha256"] = "e"*64
+        assert visible_catalog_row(entry) is channel
 
 
 @pytest.mark.parametrize("backend,target,name", [
