@@ -2064,7 +2064,8 @@ class SqlPersistSession:
             row.tenant_id == tenant_id,
             row.state == "planned",
             row.expires_at > func.now(),
-            row.agent_claim_id.is_not(None),
+            # Manual certification starts at plan time, without an agent claim.
+            row.reserves_host(),
         )
         from hypermesh_service.fleet_benchmarks import claim_query
 

@@ -256,6 +256,31 @@ device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
 
+#### First sustained reference and marketplace placement
+
+For the [startup scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md),
+Plane can establish a missing sustained class reference from a managed TEST
+lab without approving its hardware shape. Both PLANE_TEST_MANAGED_LABS and
+the shared fleet binding must match the enrolled, unarchived primary
+marketplace slot, including serial, alias and class. The model Host needs
+an active lab designation, accepted intake, an observed shape and either
+`n/a` or `selling`. An owner closure, reboot requirement or selling hold
+blocks this authority. Plane checks eligibility when assigning the first
+measurement and again before accepting a successful result. The measured
+environment and job pins must still match. No other Host inherits approval.
+
+In every environment Plane treats `n/a` and `selling` alike for placement.
+Released installers still receive the original `n/a` during onboarding.
+An idle Host can complete onboarding and certification in either state.
+A manual certification plan reserves the device against competing leases
+and fleet benchmarks until completion or expiry. Lab qualification reserves
+the device when its agent claims the plan.
+Once certified, it can take a lease without a resume command. Placement
+still checks freshness, workload fit, maintenance, holds and reservations.
+Paused, draining and off Hosts remain unavailable. The fleet's selling
+count includes certified legacy Hosts, so it can overlap the raw `n/a` count.
+See [delegated capacity](startup-capacity.md#test-delegation-eligibility).
+
 For each declared class the read-only fleet inventory emits
 `TEST shape <class> absent|observed|approved`. Absent means no registry row
 matched a unique enrolled slot's current hardware shape. Observed means the

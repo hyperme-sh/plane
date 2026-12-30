@@ -201,7 +201,7 @@ async def heartbeat_onboarding(request: Request, body: OnboardingHeartbeat, resp
                 if (not current["class_available"]
                         or current["class_id"] != checked["class_id"]
                         or current["path_a_state"] not in ("pending", "accepted")
-                        or device.sell_state not in ("paused", "n/a")
+                        or device.sell_state not in ("paused", "n/a", "selling")
                         or device.path_b_state != "uncertified"
                         or device.loaded_instance_state != "none"
                         or device.loaded_catalog_id is not None

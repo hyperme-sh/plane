@@ -128,6 +128,17 @@ def binding(store, device, catalog, protocol=PROTOCOL):
 
 
 async def may_establish_reference(device):
+    from hypermesh_service.managed_lab_fixture import matches
+    from hypermesh_service.domain.models import SellState
+
+    # Rechecked at result acceptance. Never approve a shape for other devices.
+    if matches(device):
+        return bool(device.lab and device.hardware_shape_signature
+                    and device.path_a.intake_result == "accepted"
+                    and device.role == PlaneRole.HOST and offers_model_lease(device.host_type)
+                    and device.sell_state in (SellState.NA, SellState.SELLING)
+                    and not device.selling_held and not device.reboot_required
+                    and not placement_blocked(device))
     signature = device.hardware_shape_signature
     if not signature:
         return device.lab

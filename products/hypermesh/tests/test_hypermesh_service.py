@@ -419,7 +419,7 @@ async def test_unauthenticated_nodes_are_public(http_client, app):
     )
     assert seed["certified"] is True
     assert seed["online"] is True
-    assert seed["selling"] is False
+    assert seed["selling"] is True
 
 
 @pytest.mark.asyncio

@@ -30,17 +30,20 @@ async def test_public_network_health_scope_and_reporting_quorum(plane, monkeypat
         return HypermeshDevice(
             id=identifier, tenant_id=person["tenant_id"], host_org_id=person["org_id"],
             class_id="agx-large", serial=str(identifier), path_a={}, created_at=old,
-            enrolled=True, last_heartbeat_at=heartbeat, path_b_state="uncertified",
+            enrolled=True, last_heartbeat_at=heartbeat, path_b_state=overrides.pop("path_b_state", "uncertified"),
             loaded_instance_state="none", **({"sell_state": "selling"} | overrides),
         )
 
     async with maker() as session, session.begin():
         session.add_all([
-            host(marketplace, old, identifier=reporter),
+            host(marketplace, old, identifier=reporter, sell_state="n/a"),
             host(marketplace, None),
             host(marketplace, now + timedelta(hours=1)),
             host(marketplace, now, sell_state="n/a"),
-            host(marketplace, now, sell_state="paused"),
+            host(marketplace, now, sell_state="selling", path_b_state="green",
+                 observed_environment_hash="sha256:" + "a" * 64,
+                 certified_environment_hash="sha256:" + "b" * 64, last_path_b_at=now),
+            host(marketplace, now, sell_state="paused", path_b_state="green"),
             host(marketplace, now, archived_at=now),
             host(marketplace, now, admin_selling_hold=True),
             host(marketplace, now, lab=True),
@@ -63,7 +66,7 @@ async def test_public_network_health_scope_and_reporting_quorum(plane, monkeypat
     async with maker() as session, session.begin():
         await session.execute(update(HypermeshDevice).where(
             HypermeshDevice.id == reporter,
-        ).values(last_heartbeat_at=now))
+        ).values(last_heartbeat_at=now, path_b_state="green"))
 
     response = await client.get(path, headers=headers(foreign))
     assert response.status_code == 200, response.text

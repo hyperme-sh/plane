@@ -135,8 +135,8 @@ def host_status(device, benchmark=None, job=None, *, now=None, pending_work=Fals
         blockers.append("An authorized host measurement run is awaiting execution or submission. Finish it before requesting other work.")
     if pending:
         blockers.append("An agent job is already pending; inspect its dispatch status.")
-    if device.sell_state not in ("paused", "n/a"):
-        blockers.append("Pause selling before opening a certification window.")
+    if device.sell_state not in ("paused", "n/a", "selling"):
+        blockers.append("Resolve the draining or off state before opening a certification window.")
     if not current and supported and not pending:
         blockers.append("A current host certificate still requires an accepted compact measurement, even after benchmark approval.")
     return {
@@ -149,7 +149,7 @@ def host_status(device, benchmark=None, job=None, *, now=None, pending_work=Fals
         "measurement_blockers": measurement_blockers,
         "measurement_supported": supported and not measurement_blockers and not planned,
         "request_supported": supported and model_host and class_available and fresh and not busy and not pending and not planned and
-                             not placement_blocked(device) and device.sell_state in ("paused", "n/a"),
+                             not placement_blocked(device) and device.sell_state in ("paused", "n/a", "selling"),
         "blockers": blockers,
         "active_plan": None if plan is None else {"run_id": str(plan.id),
             "purpose": plan.manifest.get("purpose") or "host-certification",
@@ -217,6 +217,8 @@ def last_result(tenant, devices):
 
 
 def fleet_count_query(tenant, now):
+    from hypermesh_service.recertification import certified_seller_filter
+
     device = HypermeshDevice
     online = and_(device.last_heartbeat_at >= now - timedelta(minutes=2),
                   device.last_heartbeat_at <= now)
@@ -230,7 +232,7 @@ def fleet_count_query(tenant, now):
           for state in ("paused", "draining", "off", "n/a")),
         func.count().filter(online, device.id.in_(failures)),
         func.count().filter(online).label("online"),
-        func.count().filter(online, device.sell_state == "selling").label("selling"),
+        func.count().filter(online, certified_seller_filter(device, now)).label("selling"),
     ).where(device.tenant_id == tenant, device.enrolled.is_(True),
             device.archived_at.is_(None))
 

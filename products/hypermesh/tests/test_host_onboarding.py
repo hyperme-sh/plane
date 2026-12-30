@@ -337,12 +337,15 @@ async def send_heartbeat(plane, identity, **changes):
                             json={**identity.body, "uptime_s": 125, **changes})
 
 
-async def test_heartbeat_commits_only_liveness_and_acknowledges_exact_probe(plane, identity):
+@pytest.mark.parametrize("posture", ["selling", "n/a", "paused"])
+async def test_heartbeat_commits_only_liveness_and_acknowledges_exact_probe(plane, identity, posture):
+    identity.device.sell_state = posture
     ready_program(identity)
     before = vars(identity.device).copy()
     res = await send_heartbeat(plane, identity)
     assert res.status_code == 200, res.text
     data = res.json()
+    assert data["sell_state"] == posture
     assert identity.commits == 1 and identity.sessions == 2
     assert data["heartbeat_state"] == "recorded" and data["heartbeat_uptime_s"] == 125
     assert data["heartbeat_recorded_at"] == identity.device.last_heartbeat_at.isoformat()
@@ -379,7 +382,7 @@ async def test_blocked_program_never_writes_heartbeat(plane, identity, status):
 
 
 @pytest.mark.parametrize("field,value", [
-    ("sell_state", "selling"), ("sell_state", "off"), ("path_b_state", "green"),
+    ("sell_state", "draining"), ("sell_state", "off"), ("path_b_state", "green"),
     ("path_b_state", "suspended"), ("loaded_instance_state", "ready"),
     ("loaded_catalog_id", "a-model"), ("owner_close_requested_at", datetime.now(UTC)), ("lab", True),
     ("path_a", {"intake_result": "rejected"}),

@@ -2095,8 +2095,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
         native_due = bool(
             certifications_enabled and shape_signature and updated.observed_environment_hash
             and (updated.class_id == DARWIN_LAB_CLASS_ID or updated.class_id in VULKAN_CLASSES)
-            and (updated.sell_state in ("paused", "n/a") or updated.reboot_required
-                 or (updated.sell_state == "selling" and updated.path_b_state is not PathBState.GREEN))
+            and (updated.sell_state in ("paused", "n/a", "selling") or updated.reboot_required)
             and not placement_blocked(updated)
             and not certification_current(updated, now=now)
             and not occupied_for_certification(store, updated)

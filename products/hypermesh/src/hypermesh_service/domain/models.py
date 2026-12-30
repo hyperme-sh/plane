@@ -71,6 +71,10 @@ class SellState(StrEnum):
     NA = "n/a"
 
 
+# Legacy installers require the original n/a value in onboarding responses.
+MARKETPLACE_SELL_STATES = (SellState.SELLING, SellState.NA)
+
+
 class LoadedInstanceState(StrEnum):
     NONE = "none"
     GREEN = "green"

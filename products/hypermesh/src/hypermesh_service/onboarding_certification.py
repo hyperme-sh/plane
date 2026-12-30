@@ -74,10 +74,9 @@ def credential(request):
     from hypermesh_service.machine_identity import token_digest
     return require_tenant_id(request), token_digest(secret)
 
-def inactive(device, snapshot, *, activation=False, retry=False, reboot_recovery=False, bronze_benchmark=False):
+def inactive(device, snapshot, *, activation=False, retry=False, reboot_recovery=False):
     held_for_reboot = reboot_recovery and getattr(device, "reboot_required", False)
-    idle_bronze = bronze_benchmark and device.sell_state == "selling" and device.path_b_state != "green"
-    if (not snapshot["class_available"] or (device.sell_state not in ("paused", "n/a") and not held_for_reboot and not idle_bronze)
+    if (not snapshot["class_available"] or (device.sell_state not in ("paused", "n/a", "selling") and not held_for_reboot)
             or device.path_b_state not in (("uncertified", "green", "suspended") if retry else ("uncertified", "green"))
             or device.loaded_instance_state != "none" or device.loaded_catalog_id
             or device.lab or placement_blocked(device)

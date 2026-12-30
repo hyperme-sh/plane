@@ -273,7 +273,7 @@ async def claim(request: Request, body: Claim, response: Response):
         existing = await session.scalar(select(model.id).where(
             model.tenant_id == tid, model.device_id == device.id,
             model.state == "planned", model.expires_at > func.now(),
-            model.agent_claim_id.is_not(None),
+            model.reserves_host(),
         ).limit(1))
         if existing is not None:
             raise HTTPException(409, "Host already has an active benchmark claim")
