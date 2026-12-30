@@ -147,6 +147,25 @@ def test_participant_permissions_and_replay(existing):
                 assert conn.execute("SELECT to_regnamespace('host_capacity')").fetchone() == (None,)
             install(conn, rows)
             install(conn, rows)
+            from runpy import run_path
+
+            check = run_path(str(root.parent / "products/hypermesh/src/hypermesh_service/maintenance_readiness.py"))["MAINTENANCE"]
+            with conn.transaction(force_rollback=True):
+                def ready():
+                    with conn.transaction():
+                        conn.execute("SET LOCAL ROLE plane_capacity_test")
+                        value = conn.execute(check).fetchone()[0]
+                        conn.execute("RESET ROLE")
+                        return value
+
+                assert ready()
+                conn.execute("REVOKE EXECUTE ON FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text) FROM plane_capacity_test")
+                assert not ready()
+                conn.execute("DROP FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text)")
+                assert not ready()
+                conn.execute("CREATE FUNCTION host_capacity.maintenance(text) RETURNS text LANGUAGE sql AS 'SELECT $1'")
+                assert not ready()
+
             test = next(row for row in rows if row[0] == ROLES["test"])
             prod = next(row for row in rows if row[0] == ROLES["production"])
 
