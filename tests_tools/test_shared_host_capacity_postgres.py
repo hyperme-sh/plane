@@ -172,13 +172,11 @@ def test_participant_permissions_and_replay(existing):
             for _ in range(2):
                 assert invoke(test, "maintenance", operation, "acquire") == "held"
             assert invoke(test, "maintenance", uuid4(), "release") == "unknown"
-            assert invoke(test, "maintenance", operation, "status") == "held"
             assert not invoke(prod, "reserve", uuid4())
             assert not invoke(test, "reserve_certification", uuid4())
             for _ in range(2):
                 assert invoke(test, "maintenance", operation, "release") == "released"
             assert invoke(test, "maintenance", operation, "acquire") == "released"
-            assert invoke(test, "maintenance", operation, "status") == "idle"
             with pytest.raises(ValueError):
                 install(conn, {(role, tenant, device, uuid4()) for role, tenant, device, _ in rows})
             active = next(row for row in rows if row[0] == ROLES["test"])

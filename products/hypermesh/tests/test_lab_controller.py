@@ -138,8 +138,9 @@ def test_owner_holds_and_active_work_exclude_maintenance():
     with pytest.raises(HTTPException):
         lab.reserve_maintenance(session, row, body, capacity)
     row.sell_state = "selling"
+    capacity.maintenance.return_value = "occupied"
     assert lab.reserve_maintenance(session, row, body, capacity) == "occupied"
-    capacity.maintenance.assert_not_called()
+    capacity.maintenance.assert_called_once_with(row.tenant_id, row.id, body.operation, "busy")
     session.scalar.return_value = None
     capacity.maintenance.return_value = "held"
     assert lab.reserve_maintenance(session, row, body, capacity) == "held"
