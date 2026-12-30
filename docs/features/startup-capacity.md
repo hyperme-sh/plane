@@ -130,3 +130,13 @@ this device, environment and catalog. A first run can be pending, passed
 or failed. A compact renewal indicates a bound reference. `unobserved`
 means no matching assignment was seen. It says nothing about registry
 approval. The report never queries the reference service or changes a lease.
+
+## Live TEST discovery
+
+The TEST-only loopback check at GET `/api/v1/hypermesh/internal/test/capacity-ready`
+uses the running service's capacity pool. The TEST role has a single connection.
+CI calls it inside the container without proxy headers. A 204 requires the
+TEST session and database, restricted privileges and exactly the five current
+declared tenant/device pairs from the scoped discovery function. A 503 means
+verification failed or was unavailable. Neither response includes inventory
+data. This check does not reserve slots or establish placement eligibility.

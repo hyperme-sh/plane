@@ -437,3 +437,49 @@ def test_first_lease_waits_for_tunnel_before_activation(rows, monkeypatch):
     assert not asyncio.run(delegation.authorized(store, starting, now))
     active = row.model_copy(update={"status": LeaseStatus.ACTIVE})
     assert not delegation.still_eligible(store, active, bound, certified, now)
+
+
+def test_capacity_probe_requires_exact_fresh_scoped_discovery(monkeypatch):
+    from hypermesh_service import capacity_readiness as probe
+
+    monkeypatch.setattr(probe, "aliases", lambda: list(probe.CLASSES))
+    now = datetime.now(UTC)
+    labs = {name: (uuid4(), now, "current") for name in probe.CLASSES}
+    monkeypatch.setattr(probe.lab_heartbeat_windows, "sample", lambda: (now, 180, labs))
+    pool = MagicMock(database_source=True)
+    db = pool.engine.begin.return_value.__enter__.return_value
+    rows = [(TENANT, device) for device, _, _ in labs.values()]
+    db.scalar.return_value = True
+    query = db.execute.return_value.all
+    query.return_value = rows[::-1]
+    assert probe.verified(pool)
+    assert str(db.execute.call_args_list[0].args[0]) == "SET TRANSACTION READ ONLY"
+    for invalid in (rows[:-1], rows + rows[:1], rows[1:] + rows[1:2], [(uuid4(), rows[0][1]), *rows[1:]]):
+        query.return_value = invalid
+        assert not probe.verified(pool)
+    query.return_value = rows
+    db.scalar.return_value = False
+    assert not probe.verified(pool)
+    db.scalar.return_value = True
+    labs[next(iter(labs))] = (rows[0][1], now - timedelta(seconds=181), "current")
+    assert not probe.verified(pool)
+
+
+def test_capacity_probe_local_only(monkeypatch):
+    from hypermesh_service import capacity_readiness as probe
+
+    request = MagicMock()
+    request.client.host = "127.0.0.1"
+    request.headers = {"host": "127.0.0.1:8000"}
+    check = MagicMock(return_value=True)
+    monkeypatch.setattr(probe, "verified", check)
+    assert probe.readiness(request).status_code == 204
+    check.side_effect = RuntimeError("private")
+    response = probe.readiness(request)
+    assert response.status_code == 503 and not response.body
+    request.headers["forwarded"] = "private"
+    assert probe.readiness(request).status_code == 404
+    del request.headers["forwarded"]
+    request.client.host = "192.0.2.1"
+    assert probe.readiness(request).status_code == 404
+    assert check.call_count == 2
