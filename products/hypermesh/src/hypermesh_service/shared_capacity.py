@@ -142,6 +142,11 @@ class SharedCapacity:
             )
             raise HTTPException(503, 'Shared host capacity authority unavailable') from None
 
+    def maintenance(self, tenant, device, operation, action):
+        rows = self._read("SELECT host_capacity.maintenance(:tenant,:device,:operation,:action)",
+                          tenant=tenant, device=device, operation=operation, action=action)
+        return rows[0][0]
+
     async def reserve(self, lease):
         rows = await asyncio.to_thread(self._read, 'SELECT host_capacity.reserve(:tenant, :device, :lease)',
                                        tenant=lease.tenant_id, device=lease.device_id, lease=lease.id)

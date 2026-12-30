@@ -108,3 +108,42 @@ def test_controller_grant_refused_after_key_removal(monkeypatch, signed):
         body = SimpleNamespace(host_name=signed.alias, synthetic_terms_version=version)
         with pytest.raises(HTTPException):
             lab.verify_fixture(session, row, body, "digest")
+
+
+def test_maintenance_signature_cannot_be_reused_for_release_or_enrollment(monkeypatch):
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    monkeypatch.setenv("PLANE_TEST_LAB_CONTROLLER_SPKI", base64.b64encode(public).decode())
+    monkeypatch.setattr(lab, "aliases", lambda: ["macmini-1", "halo395-1"])
+    body = lab.MaintenanceRequest(alias="macmini-1", issued=int(time.time()), signature="",
+                                  device_id=uuid4(), operation=uuid4(), action="acquire")
+    body.signature = base64.b64encode(key.sign(body.message())).decode()
+    tenant = UUID(lab.TENANT)
+    lab.authorize(body, tenant, body.issued)
+    for update in (dict(action="release"), dict(operation=uuid4()), dict(alias="halo395-1"), dict(device_id=uuid4())):
+        with pytest.raises(HTTPException):
+            lab.authorize(body.model_copy(update=update), tenant, body.issued)
+    with pytest.raises(HTTPException):
+        lab.authorize(lab.LabRequest(**body.model_dump(exclude={"operation", "action"})), tenant, body.issued)
+
+
+def test_owner_holds_and_active_work_exclude_maintenance():
+    row = SimpleNamespace(id=uuid4(), tenant_id=UUID(lab.TENANT), host_name="halo495-1", enrolled=True,
+                          lab=True, leaser_selling_hold=False, admin_selling_hold=False, reboot_required=False,
+                          path_b_state="uncertified", sell_state="paused")
+    body = lab.MaintenanceRequest(alias=row.host_name, issued=int(time.time()), signature="",
+                                  device_id=row.id, operation=uuid4(), action="acquire")
+    capacity = Mock(devices={(row.tenant_id, row.id)})
+    session = Mock()
+    with pytest.raises(HTTPException):
+        lab.reserve_maintenance(session, row, body, capacity)
+    row.sell_state = "selling"
+    assert lab.reserve_maintenance(session, row, body, capacity) == "occupied"
+    capacity.maintenance.assert_not_called()
+    session.scalar.return_value = None
+    capacity.maintenance.return_value = "held"
+    assert lab.reserve_maintenance(session, row, body, capacity) == "held"
+    row.admin_selling_hold = True
+    capacity.maintenance.return_value = "released"
+    body.action = "release"
+    assert lab.reserve_maintenance(session, row, body, capacity) == "released"

@@ -378,3 +378,21 @@ Plane reads the current file on each request. The existing authenticated
 agent endpoint returns HTTPS links under the build-specific GitHub release.
 Agents verify the signed checksums, release metadata and executable before
 installation. The production channel retains its existing store.
+
+### Shared TEST profile maintenance
+
+The signed lab controller posts to `/api/v1/hypermesh/agent/test-lab-maintenance`
+for a declared macmini-1, halo395-1 or halo495-1. Send the same tenant header,
+clock and signing algorithm as enrollment. The JSON fields are alias,
+device_id, operation (a fresh UUID per recovery), action (acquire or release),
+issued and signature. Sign the UTF-8 bytes of
+`plane-lab-maintenance-v1/{tenant}/{organization}/{alias}/{device_id}/{operation}/{action}/{issued}`.
+The response repeats alias, device_id and operation. Only status `held`
+permits recovery. Retry `occupied` later. A refusal or unavailable authority
+never authorizes staging. Release that same operation only after the remote
+helper has stopped. The release response is `released`, including on replay.
+
+Install the capacity migration before enabling the owner job. An interrupted
+owner retains its reservation. Never release based on elapsed time. See
+[shared capacity](../../deployment/shared-host-capacity.md) and
+[host-health #28](https://github.com/FyberLabs/host-health/issues/28).

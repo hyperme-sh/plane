@@ -41,3 +41,11 @@ The inventory installer remains the writer. A discovery sweep cannot create
 participants or change reservations.
 
 Plane reads participants before serving requests. If the first read fails, participant checks return 503 and the reconciliation loop retries before processing leases. Later read failures preserve the last successful snapshot. A successful empty result clears it.
+
+The participant installer applies `shared-host-capacity-maintenance.sql`
+after device discovery. Only the TEST login can request maintenance.
+A maintenance row competes for the same unique live slot as both
+environments' bookings and certification. Lease and certification cleanup
+ignore it. A completed operation cannot reacquire that slot. Reconcile an
+interruption with the owner before retrying the signed release for the
+same operation. Do not clear another participant's work.

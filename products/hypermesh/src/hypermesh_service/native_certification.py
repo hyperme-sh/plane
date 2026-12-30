@@ -350,6 +350,10 @@ async def plan_native(request, body, tid, digest):
         native_device(device)
         await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
         await cert.no_jobs_or_leases(session, tid, device.id)
+        # Metal plans do not take a Vulkan reservation. Check the physical
+        # slot while holding the same device lock as maintenance acquisition.
+        from hypermesh_service.lab_controller import require_no_maintenance
+        await require_no_maintenance(request, tid, device)
         now = datetime.now(UTC)
         if device.observed_environment_hash != body.environment_hash or device.environment_changed_at is None:
             device.environment_changed_at = now
