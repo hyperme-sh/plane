@@ -378,3 +378,7 @@ Plane reads the current file on each request. The existing authenticated
 agent endpoint returns HTTPS links under the build-specific GitHub release.
 Agents verify the signed checksums, release metadata and executable before
 installation. The production channel retains its existing store.
+
+## Private hosting
+
+See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).

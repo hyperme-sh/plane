@@ -61,6 +61,8 @@ def commit_decision(
             )
             if host_free and lease.device_id is not None:
                 device = persist.rows.get("devices", {}).get(str(lease.tenant_id), {}).get(str(lease.device_id), {})
+                if device.get("private_host") and not lease.self_use:
+                    return None
                 if device.get("owner_close_requested_at") or (
                     device.get("lab") and persist.has_pending_catalog_lab(lease.tenant_id, lease.device_id)
                 ):
@@ -120,6 +122,7 @@ def commit_decision(
                     or (device.lab and session.scalar(
                         pending_catalog_lab_jobs(lease.tenant_id, lease.device_id)
                     ) is not None)
+                    or (device.private_host and not lease.self_use)
                     or device.admin_selling_hold
                     or device.leaser_selling_hold
                 ):

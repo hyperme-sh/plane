@@ -151,6 +151,7 @@ class HypermeshDevice(Base):
     host_type: Mapped[str] = mapped_column(
         String(16), nullable=False, default="model", server_default=text("'model'")
     )
+    private_host: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     leaser_selling_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     admin_selling_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     reboot_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

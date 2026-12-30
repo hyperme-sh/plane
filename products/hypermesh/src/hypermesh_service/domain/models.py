@@ -523,6 +523,7 @@ class Device(BaseModel):
     site_id: str | None = None
     role: PlaneRole = PlaneRole.HOST
     host_type: HostType | None = HostType.MODEL
+    private_host: bool = False
     leaser_selling_hold: bool = False
     admin_selling_hold: bool = False
 

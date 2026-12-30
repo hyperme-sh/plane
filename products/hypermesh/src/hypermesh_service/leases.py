@@ -362,6 +362,8 @@ def list_renter_host_devices(
             reason = "not_host_role"
         elif device.reboot_required:
             reason = "reboot_required"
+        elif device.private_host and device.id != private_owner_device:
+            reason = "private_host"
         elif device.selling_held:
             reason = "selling_hold"
         elif device.sell_state is not SellState.SELLING and not (
@@ -494,7 +496,7 @@ def _placement_matches(
     reserved = store.reserved_lab_devices(tenant_id)
     devices = [
         device for device in store.devices_for(tenant_id).values()
-        if device.id not in reserved and not device.selling_held and device.class_id != HALO_VULKAN_CLASS_ID
+        if device.id not in reserved and not device.private_host and not device.selling_held and device.class_id != HALO_VULKAN_CLASS_ID
         and device.sell_state is not SellState.PAUSED and not host_update_overdue(store, device)
     ]
     if body.kind is LeaseKind.P1_HARDWARE:
@@ -702,7 +704,7 @@ def _lease_start_ready(store: HypermeshStore, lease: Lease) -> bool:
     if lease.device_id is None:
         return False
     device = store.devices_for(lease.tenant_id).get(lease.device_id)
-    if device is None or device.selling_held or device.reboot_required or host_update_overdue(store, device):
+    if device is None or (device.private_host and not lease.self_use) or device.selling_held or device.reboot_required or host_update_overdue(store, device):
         return False
     from hypermesh_service.recertification import certification_current
     if not certification_current(device):

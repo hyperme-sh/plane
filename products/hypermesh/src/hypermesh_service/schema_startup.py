@@ -736,6 +736,7 @@ def _domain_schema(connection):
         ("user_wallet_commands", base.with_name("0078.sql")),
         ("payment_card_attempts", base.with_name("0079.sql")),
         ("payment_obligation_rails", base.with_name("0080.sql")),
+        ("host_privacy", base.with_name("0081.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

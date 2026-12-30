@@ -204,3 +204,23 @@ async def test_selling_holds_release_independently(app, http_client, tenant_a, o
     assert response.json() == {"admin": False, "leaser": False}
     restored = store.devices_for(tenant_a)[key]
     assert not restored.selling_held and restored.sell_state == original.sell_state
+
+
+async def test_private_choice_requires_human_owner_and_survives_heartbeat(app, http_client, tenant_a, owners, device):
+    owner = owners["a"][1]
+    path = f"/api/v1/hypermesh/devices/{device}/private"
+    assert (await http_client.get(path, headers=owner)).json() == {"private": False}
+    for stranger in (owners["b"][1], _support(tenant_a, "operator:support")):
+        assert (await http_client.get(path, headers=stranger)).status_code == 403
+        assert (await http_client.put(path + "/true", headers=stranger)).status_code == 403
+    store = app.state.hm_store
+    key = uuid.UUID(device)
+    stale = store.devices_for(tenant_a)[key]
+    assert (await http_client.put(path + "/true", headers=owner)).json() == {"private": True}
+    store.devices_for(tenant_a)[key] = stale
+    for held in (True, False):
+        store._persist.set_selling_hold(tenant_a, key, "leaser", held)
+        assert store.devices_for(tenant_a)[key].private_host
+        assert (await http_client.get(path, headers=owner)).json() == {"private": True}
+    assert (await http_client.put(path + "/false", headers=owner)).json() == {"private": False}
+    assert not store.devices_for(tenant_a)[key].private_host

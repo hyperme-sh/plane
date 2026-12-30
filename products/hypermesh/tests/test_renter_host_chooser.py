@@ -815,3 +815,44 @@ async def test_payment_sees_a_sibling_lease_paid_on_another_replica():
     assert result.status is LeaseStatus.REFUNDED
     assert [row["billing_record_id"] for row in payment.uncharges] == [second.billing_record_id]
     assert store.leases_for(MARKETPLACE_TENANT_ID)[first.id].status is LeaseStatus.STARTING
+
+
+def test_private_choice_only_allows_bound_self_use():
+    store = new_seeded_store()
+    _mark_store(store)
+    tenant = MARKETPLACE_TENANT_ID
+    device = store.devices_for(tenant)[FYBER_AGX_DEVICE_ID]
+    args = store, tenant, CATALOG_LLAMA_8B
+    store._persist.host_privacy(tenant, device.id, device.host_org_id, True)
+    assert not list_renter_host_devices(*args)
+    assert not list_renter_host_devices(*args, private_owner_device=uuid.uuid4())
+    assert [d.id for d in list_renter_host_devices(*args, private_owner_device=device.id)] == [device.id]
+    _mark_store(store, sell_state=SellState.PAUSED)
+    assert not list_renter_host_devices(*args, private_owner_device=device.id)
+    _mark_store(store)
+    assert not list_renter_host_devices(*args)
+    store._persist.host_privacy(tenant, device.id, device.host_org_id, False)
+    assert [d.id for d in list_renter_host_devices(*args)] == [device.id]
+
+
+def test_default_selling_waits_for_certification_and_preserves_privacy():
+    from hypermesh_service.default_selling import resume_on_poll
+    store = new_seeded_store()
+    tenant = MARKETPLACE_TENANT_ID
+    _mark_store(store, sell_state=SellState.NA)
+    device = store.devices_for(tenant)[FYBER_AGX_DEVICE_ID]
+    now = datetime.now(UTC)
+    device = device.model_copy(update={"last_path_b_at": now, "last_heartbeat_at": now,
+                                       "path_b_state": PathBState.UNCERTIFIED})
+    store.devices_for(tenant)[device.id] = device
+    assert resume_on_poll(store, device, None) is None
+    device = device.model_copy(update={"path_b_state": PathBState.GREEN})
+    store.devices_for(tenant)[device.id] = device
+    store._persist.host_privacy(tenant, device.id, device.host_org_id, True)
+    assert resume_on_poll(store, device, None) is None
+    store._persist.host_privacy(tenant, device.id, device.host_org_id, False)
+    resume = resume_on_poll(store, device, None)
+    assert resume.kind == JobKind.SELL_PAUSE and resume.until <= datetime.now(UTC)
+    assert store.devices_for(tenant)[device.id].sell_state == SellState.NA
+    store._persist.set_selling_hold(tenant, device.id, "admin", True)
+    assert resume_on_poll(store, device, resume) is None

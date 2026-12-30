@@ -66,6 +66,9 @@ jobs:
         run: >-
           .venv/bin/python -m pytest -q
           products/hypermesh/tests/test_database_budget.py
+          products/hypermesh/tests/test_device_write_ownership.py::test_private_choice_requires_human_owner_and_survives_heartbeat
+          products/hypermesh/tests/test_renter_host_chooser.py::test_private_choice_only_allows_bound_self_use
+          products/hypermesh/tests/test_renter_host_chooser.py::test_default_selling_waits_for_certification_and_preserves_privacy
           products/hypermesh/tests/test_managed_fleet_contract.py::test_login_scoped_capacity_refreshes_on_sweep
           products/hypermesh/tests/test_managed_fleet_contract.py::test_unloaded_participants_preserve_delegated_lease_until_retry
           products/hypermesh/tests/test_managed_fleet_contract.py::test_capacity_configuration_names_setting_without_value
