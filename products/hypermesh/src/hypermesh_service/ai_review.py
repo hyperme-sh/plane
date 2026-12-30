@@ -62,9 +62,12 @@ def _subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:
 
 def _rate_decimal(spec: dict[str, Any], key: str) -> Decimal:
     try:
-        return Decimal(str(spec.get(key, 0)))
+        value = Decimal(str(spec.get(key, 0)))
     except (InvalidOperation, ValueError, TypeError):
         raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid") from None
+    if not value.is_finite() or value < 0:
+        raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid")
+    return value
 
 
 def _cost_rates() -> dict[str, dict[str, Decimal]]:

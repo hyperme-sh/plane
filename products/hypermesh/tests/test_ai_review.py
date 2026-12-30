@@ -89,6 +89,30 @@ async def test_begin_attempt_rejects_non_numeric_rates(review_engine, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rates_json",
+    [
+        json.dumps({"default": {"input_per_million": "-1", "output_per_million": "0"}}),
+        json.dumps({"default": {"input_per_million": "Infinity", "output_per_million": "0"}}),
+    ],
+)
+async def test_begin_attempt_rejects_negative_or_non_finite_rates(
+    review_engine, monkeypatch, rates_json,
+):
+    _engine, dsn = review_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", rates_json)
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"bad-rates").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    with pytest.raises(ReviewError, match="unavailable") as exc:
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
+    assert exc.value.http_detail == "AI_REVIEW_MODEL_COSTS_JSON is invalid"
+
+
+@pytest.mark.asyncio
 async def test_measured_rejects_unknown_model_without_default(review_engine, monkeypatch):
     _engine, dsn = review_engine
     monkeypatch.setenv(
