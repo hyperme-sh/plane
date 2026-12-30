@@ -280,3 +280,12 @@ Forum and account-link refusals return `403` or `409` with a JSON body `{ "code"
 The shared sponsor model lease section in [squad-forum-bot-intents.md](squad-forum-bot-intents.md) still applies for remote-agent work. Forum admission no longer uses deployment-configured `hm_fop_` JSON; it uses account link, ACL delegation, and bot binding above. Model-lease isolation tests remain in Hypermesh's own suite.
 
 `POST /leases` does not branch on deployment tier, tenant, or catalog fixtures for Squad forum work. Forum and Squad flows that need a loaded-model lease use the same renter billing principal and self-use verification path as every other lease offer. There is no TEST-only model lease admission module or env switch.
+
+## Disposable TEST owner
+
+The focused delegation job prepares the declared fresh forum actor in Compose
+with `python -m hypermesh_service.squad_owner_fixture`. It passes the new issuer
+subject, email and retirement flag on stdin. The command creates only a basic
+s3r.ch TEST member and verifies the same active, unbanned membership used by
+the browser. A duplicate or refused enrollment rolls back. Retirement disables
+only the matching fixture. Browser requests never create membership.

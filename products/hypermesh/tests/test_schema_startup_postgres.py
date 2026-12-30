@@ -3202,9 +3202,13 @@ def test_operator_organization_search(operator_tenant, monkeypatch):
 def test_squad_browser_authority(owner_schema, monkeypatch):
     from hypermesh_service.squad_browser import TEST_TENANT, _test_member_query
 
+    from hypermesh_service.squad_owner_fixture import fixture_identity, reconcile
+
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
     engine, _ = owner_schema
-    args = dict(tenant=TEST_TENANT, person=uuid.uuid4(), subject=str(uuid.uuid4()),
+    email = f"sea-first-forum-{uuid.uuid4().hex}@test.hyperme.sh"
+    subject = str(uuid.uuid4())
+    args = dict(fixture_identity(subject, email),
                 role=uuid.uuid4(), grp=uuid.uuid4(), membership=uuid.uuid4())
     with engine.begin() as db:
         db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
@@ -3212,10 +3216,10 @@ def test_squad_browser_authority(owner_schema, monkeypatch):
         db.execute(text("INSERT INTO tenants(id,name,is_active) VALUES (:tenant,'s3r.ch TEST',true)"), args)
         query = _test_member_query(TEST_TENANT, args["subject"])
         assert db.scalar(*query) is None
-        db.execute(text("""
-            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
-            VALUES (:person,:tenant,:subject,'A','B','member@example.org','unknown',true)
-        """), args)
+        reconcile(db, subject, email, False)
+        assert db.scalar(*query) == args["person"]
+        reconcile(db, str(uuid.uuid4()), email, True)
+        assert db.scalar(*query) == args["person"]
         db.execute(text("INSERT INTO roles(id,tenant_id,name) VALUES (:role,:tenant,'member')"), args)
         db.execute(text("INSERT INTO groups(id,tenant_id,name,role_id) VALUES (:grp,:tenant,'team',:role)"), args)
         db.execute(text("INSERT INTO user_group_memberships(id,tenant_id,user_id,group_id) "
@@ -3241,6 +3245,11 @@ def test_squad_browser_authority(owner_schema, monkeypatch):
             savepoint.rollback()
             assert db.scalar(*query) == args["person"]
         db.execute(text("UPDATE users SET is_active=false WHERE id=:person"), args)
+        assert db.scalar(*query) is None
+        db.execute(text("UPDATE users SET is_active=true WHERE id=:person"), args)
+        assert db.scalar(*query) == args["person"]
+        reconcile(db, subject, email, True)
+        reconcile(db, subject, email, True)
         assert db.scalar(*query) is None
 
 
