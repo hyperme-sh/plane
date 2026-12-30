@@ -69,6 +69,8 @@ def test_declared_slot_exclusion_survives_another_candidate(rows, monkeypatch):
     store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
     output = capacity.report(store, STATES, fleet=True)
     assert f"TEST capacity fleet {CATALOG} candidate" in output
+    assert "TEST peer agx-large tunnel_unallocated none" in output
+    assert "TEST peer nx-volume" not in output
     assert f"TEST placement nx-volume {capacity.CATALOGS[1]} missing" in output
     assert (f"TEST placement agx-large {CATALOG} uncertified uncertified unobserved "
             "off clear unpaired idle pending not_selling") in output
@@ -483,3 +485,19 @@ def test_capacity_probe_local_only(monkeypatch):
     request.client.host = "192.0.2.1"
     assert probe.readiness(request).status_code == 404
     assert check.call_count == 2
+
+
+@pytest.mark.parametrize("change,stage", [
+    ({}, "ready"),
+    ({"ack_applied": False}, "ack_pending"),
+    ({"assigned_gateway_id": None}, "gateway_unassigned"),
+    ({"expires_at": datetime.now(UTC) - timedelta(seconds=5)}, "expired"),
+])
+def test_managed_peer_stage(rows, change, stage):
+    rows["tunnels"]["test"].update(change)
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    device = next(iter(store.devices_for(TENANT).values()))
+    now = datetime.now(UTC)
+    status = capacity.host_status(store, device, now)
+    assert capacity.peer_stage(store, device, status, now) == stage
+    assert bool(capacity.tunnel_ready(store, device, status, now)) == (stage == "ready")
