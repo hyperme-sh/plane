@@ -1,4 +1,6 @@
 """Fixed TEST marketplace prerequisite for operator-led Host enrollment."""
+import json
+from uuid import UUID, uuid5
 import os
 
 from sqlalchemy import text
@@ -14,6 +16,7 @@ CONTROL_ORG = "d7413821-719a-56e3-a95c-cd7abf4ee8be"
 PAYER = "305c5037-e850-5069-a782-b65ff6320d80"
 USAGE_COMMITMENT = "eac34891-0f81-4c04-9247-ebd5b9ad1c60"
 PRIMARY = "6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04"
+OBLIGATION_LEASES = "cfc8d7e7-3fde-5e2a-abf4-197510a7d523,fe586d2b-efb7-5621-816b-71b7ffdac3fd"
 
 
 def ensure(engine):
@@ -49,15 +52,19 @@ def _prepare_marketplace(engine, fixture):
     if payer is not None and payer != PAYER:
         raise ValueError("Unexpected TEST primary payer")
     commitment = os.environ.get("PLANE_TEST_USAGE_COMMITMENT")
+    leases = os.environ.get("PLANE_TEST_OBLIGATION_LEASES")
+    if leases is not None and (leases != OBLIGATION_LEASES or not commitment):
+        raise ValueError("Unexpected TEST obligation leases")
     if commitment is not None:
         if commitment != USAGE_COMMITMENT or payer != PAYER:
             raise ValueError("Unexpected TEST usage commitment")
-        reconcile(engine, payer=payer, commitment=commitment, control=control is not None, prepare_network=True)
+        reconcile(engine, payer=payer, commitment=commitment, control=control is not None,
+                  prepare_network=True, obligations=leases is not None)
     else:
         reconcile(engine, payer=payer, control=control is not None, prepare_network=True)
 
 
-def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_network=False):
+def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_network=False, obligations=False):
     params = dict(tenant=TENANT, name="hyperme.sh TEST", org=PRIMARY, legal="Primary TEST organization")
     with engine.begin() as db:
         if control:
@@ -72,6 +79,8 @@ def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_net
         if payer is not None:
             if prepare_payer(db, params) and commitment:
                 prepare_usage(db, commitment)
+                if obligations:
+                    prepare_obligations(db)
 
 
 def ensure_marketplace_network(db):
@@ -201,3 +210,51 @@ def current_control(db):
           AND NOT EXISTS (SELECT 1 FROM operator_bans WHERE tenant_id=t.id AND lifted_at IS NULL
                           AND subject_kind='user' AND subject_id=u.id)
     """), dict(control_values(), uid=CONTROL_SUBJECT)))
+
+
+def prepare_obligations(db):
+    """Record zero-value TEST history without creating transfers or payable leases."""
+    for rail, lease in zip(("usd", "usdc"), OBLIGATION_LEASES.split(","), strict=True):
+        params = dict(
+            tenant=UUID(TENANT), payer=UUID(PAYER), org=UUID(PRIMARY), lease=UUID(lease),
+            billing=uuid5(UUID(lease), "billing"), event=uuid5(UUID(lease), "source"),
+            rail=rail, wallet=None if rail == "usd" else "unregistered",
+            atoms=None if rail == "usd" else 0,
+            meta=json.dumps(dict(lease_id=lease, organization_id=PRIMARY, actor_sub=PAYER, test=True)),
+        )
+        created = db.execute(text("""
+            INSERT INTO billing_records
+                (id, tenant_id, scope, actor, user_id, payment_type, currency, amount, status, metadata)
+            VALUES (:billing,:tenant,'lease','user',:payer,'test_internal','usd',0,'recorded',CAST(:meta AS jsonb))
+            ON CONFLICT (id) DO NOTHING RETURNING id
+        """), params).scalar()
+        if created:
+            db.execute(text("""
+                INSERT INTO payment_allocations
+                    (tenant_id,lease_id,billing_record_id,host_org_id,host_wallet,kind,gross_cents,
+                     processing_fee_cents,platform_take_cents,take_bps,net_cents,net_usdc_atoms,refunded,payout_rail)
+                VALUES (:tenant,:lease,:billing,:org,:wallet,'p1_hardware',0,0,0,0,0,:atoms,false,:rail)
+            """), params)
+            db.execute(text("""
+                INSERT INTO payment_obligations
+                    (tenant_id,lease_id,billing_record_id,host_org_id,host_wallet,kind,gross_cents,
+                     take_bps,net_cents,net_usdc_atoms,source_event_id,observed_at,payout_rail)
+                VALUES (:tenant,:lease,:billing,:org,:wallet,'p1_hardware',0,0,0,:atoms,:event,now(),:rail)
+            """), params)
+        if not db.execute(text("""
+            SELECT 1 FROM payment_obligations o
+            JOIN payment_allocations a USING (tenant_id,lease_id,billing_record_id,host_org_id,kind,
+                                               gross_cents,take_bps,net_cents,payout_rail)
+            JOIN billing_records b ON b.tenant_id=o.tenant_id AND b.id=o.billing_record_id
+            WHERE o.tenant_id=:tenant AND o.lease_id=:lease AND o.billing_record_id=:billing
+              AND o.host_org_id=:org AND o.source_event_id=:event AND o.payout_rail=:rail
+              AND o.kind='p1_hardware' AND o.gross_cents=0 AND o.take_bps=0 AND o.net_cents=0
+              AND o.host_wallet IS NOT DISTINCT FROM :wallet AND o.net_usdc_atoms IS NOT DISTINCT FROM :atoms
+              AND a.host_wallet IS NOT DISTINCT FROM o.host_wallet
+              AND a.net_usdc_atoms IS NOT DISTINCT FROM o.net_usdc_atoms AND NOT a.refunded
+              AND b.scope='lease' AND b.actor='user' AND b.user_id=:payer AND b.payment_type='test_internal'
+              AND b.currency='usd' AND b.amount=0 AND b.status='recorded' AND b.metadata=CAST(:meta AS jsonb)
+              AND b.customer_reference IS NULL AND b.subscription_reference IS NULL AND b.checkout_reference IS NULL
+            FOR SHARE OF b,a,o
+        """), params).scalar():
+            raise ValueError("Conflicting TEST obligation")
