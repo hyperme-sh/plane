@@ -3371,3 +3371,52 @@ def test_host_tenant_status(operator_tenant, monkeypatch):
             db.execute(text("UPDATE tenants SET is_active=false WHERE id=:tenant"), ids)
         check(False)
         check(False, scoped=False)
+
+
+def test_payment_payouts_postgres(journal_record, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import payment_payouts as api
+    from hypermesh_service.data_credentials import TRANSFER_JOURNAL
+
+    engine, tenant, billing, seed = journal_record
+    org = str(uuid.uuid4())
+    transfer = dict(host_org_id=org, tenant_id=tenant, billing_record_id=billing, lease_id=str(uuid.uuid4()),
+                    account_id="private", owner_dispatch={"secret": True}, status="pending", attempts=2)
+    seed(dict(stripe_connect_transfer=transfer))
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.PAYOUTS, token)
+    monkeypatch.setenv(TRANSFER_JOURNAL, token_hex(32))
+    with TestClient(app) as client:
+        def page(target=tenant, **changes):
+            return client.post(f"/hypermesh/internal/payments/{target}/payouts",
+                               json={"host_org_id": org, **changes})
+
+        assert page().status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        assert page(limit=501).status_code == 422
+        assert page(offset=-1).status_code == 422
+        assert page(str(uuid.uuid4())).json()["items"] == []
+        assert page(host_org_id=str(uuid.uuid4())).json()["items"] == []
+        assert page(offset=1).json()["items"] == []
+        reply = page(limit=1)
+        assert reply.headers["cache-control"] == "no-store"
+        assert reply.json()["host_org_id"] == org
+        item, = reply.json()["items"]
+        assert item["billing_record_id"] == billing and item["attempts"] == 2
+        assert "private" not in reply.text and "owner_dispatch" not in reply.text
+        seed(dict(stripe_connect_transfer=dict(transfer, tenant_id=str(uuid.uuid4()))))
+        assert page().status_code == 409
+        for key in ("tenant_id", "billing_record_id"):
+            state = {"tenant_id": tenant, "billing_record_id": billing, key: str(uuid.uuid4())}
+            dispatch = {"prepared": {"state": state}}
+            seed(dict(stripe_connect_transfer=dict(transfer, owner_dispatch=dispatch)))
+            assert page().status_code == 409
+        monkeypatch.setenv(TRANSFER_JOURNAL, token)
+        assert page().status_code == 503

@@ -97,3 +97,13 @@ calculation. Missing deposits return a scoped null. Mismatched identities,
 checkout records and inconsistent frozen tax return 409. The payment rail selects the stored processor_reference, which must match the deposit. Payment validates
 the original settlement before returning a snapshot. No tax address, unrelated
 journal, or full billing record leaves Plane.
+
+## Host payouts
+
+POST /api/v1/hypermesh/internal/payments/{tenant}/payouts requires
+PLANE_PAYMENT_PAYOUTS_TOKEN. Payment supplies the host_org_id from the
+current host-management decision. Plane filters by tenant and organization
+before applying limit (1 to 500, default 100) and offset in billing ID order.
+The response echoes the scope and pagination and includes payout summaries
+only. Dispatch plans, account details and unrelated metadata stay private.
+Contradictory stored identities return 409. The operation cannot send funds.
