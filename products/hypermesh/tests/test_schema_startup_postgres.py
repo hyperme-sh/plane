@@ -3485,6 +3485,21 @@ def test_capture_journal_postgres(journal_record, monkeypatch):
         assert result.json()["journal"]["metadata"]["stripe_tax_payable"] == payable
 
 
+@pytest.mark.parametrize("change", [
+    "UPDATE authority_networks SET enabled=false WHERE id='hyperme.sh'",
+    "UPDATE authority_tenants SET network_id='one' WHERE network_id='hyperme.sh'",
+])
+def test_marketplace_network_preserves_conflicts(operator_tenant, change):
+    from hypermesh_service import marketplace_fixture as fixture
+
+    engine, _ = operator_tenant
+    fixture.reconcile(engine, prepare_network=True)
+    with engine.begin() as db:
+        assert db.exec_driver_sql(change).rowcount == 1
+    with pytest.raises(ValueError, match="marketplace network"):
+        fixture.reconcile(engine, prepare_network=True)
+
+
 def test_host_tenant_status(operator_tenant, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
@@ -3513,6 +3528,11 @@ def test_host_tenant_status(operator_tenant, monkeypatch):
         check(None, credential=bans, status=403)
         check(None, header=ids["other"], status=403)
         check(None, scoped=1, status=422)
+        from hypermesh_service import marketplace_fixture
+
+        marketplace_fixture.reconcile(engine, prepare_network=True)
+        marketplace_fixture.reconcile(engine, prepare_network=True)
+        check(True, tenant=marketplace_fixture.TENANT)
         check(True)
         check(False, tenant=ids["other"])
         check(True, tenant=ids["other"], scoped=False)

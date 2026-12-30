@@ -52,12 +52,12 @@ def _prepare_marketplace(engine, fixture):
     if commitment is not None:
         if commitment != USAGE_COMMITMENT or payer != PAYER:
             raise ValueError("Unexpected TEST usage commitment")
-        reconcile(engine, payer=payer, commitment=commitment, control=control is not None)
+        reconcile(engine, payer=payer, commitment=commitment, control=control is not None, prepare_network=True)
     else:
-        reconcile(engine, payer=payer, control=control is not None)
+        reconcile(engine, payer=payer, control=control is not None, prepare_network=True)
 
 
-def reconcile(engine, *, payer=None, commitment=None, control=False):
+def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_network=False):
     params = dict(tenant=TENANT, name="hyperme.sh TEST", org=PRIMARY, legal="Primary TEST organization")
     with engine.begin() as db:
         if control:
@@ -67,9 +67,29 @@ def reconcile(engine, *, payer=None, commitment=None, control=False):
                 prepare_control(db)
         # Restore marketplace scope before any payer or usage work.
         ensure_organization(db, params)
+        if prepare_network:
+            ensure_marketplace_network(db)
         if payer is not None:
             if prepare_payer(db, params) and commitment:
                 prepare_usage(db, commitment)
+
+
+def ensure_marketplace_network(db):
+    # ensure_organization has already selected the marketplace tenant for RLS.
+    db.execute(text("SELECT set_config('app.current_network_id', 'hyperme.sh', true)"))
+    db.execute(text("""
+        INSERT INTO authority_networks (id, enabled) VALUES ('hyperme.sh', true)
+        ON CONFLICT DO NOTHING
+    """))
+    db.execute(text("""
+        INSERT INTO authority_tenants (tenant_id, network_id) VALUES (:tenant, 'hyperme.sh')
+        ON CONFLICT DO NOTHING
+    """), {"tenant": TENANT})
+    if not db.scalar(text("""
+        SELECT n.enabled FROM authority_tenants t JOIN authority_networks n ON n.id=t.network_id
+        WHERE t.tenant_id=:tenant AND n.id='hyperme.sh' FOR SHARE
+    """), {"tenant": TENANT}):
+        raise ValueError("Conflicting or disabled TEST marketplace network")
 
 
 def ensure_organization(db, params):

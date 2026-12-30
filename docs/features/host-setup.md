@@ -49,6 +49,11 @@ the TEST fixture declaration and type `assign TEST host-owner to primary` at
 the prompt to confirm. Piped input is refused. Keep this command out of
 startup, deployment and scheduled workflows.
 
+At TEST startup, Plane prepares the declared marketplace tenant and its
+`hyperme.sh` network together. User checks both through the scoped tenant
+lookup. A disabled network or a different tenant assignment stops startup
+without changing that state.
+
 The command requires the TEST tier, issuer and Compose database, the exact
 `PLANE_TEST_MARKETPLACE_FIXTURE` pair and an active marketplace with the
 declared primary organization. The existing user's issuer subject and email
