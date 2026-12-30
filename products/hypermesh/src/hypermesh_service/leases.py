@@ -419,6 +419,7 @@ def to_renter_host(
 
 
 def to_public_node(device: Device) -> PublicNode:
+    from hypermesh_service.host_certification import device_available_to_schedule
     from hypermesh_service.recertification import certification_current
 
     certified = device.path_b_state is PathBState.GREEN and certification_current(device)

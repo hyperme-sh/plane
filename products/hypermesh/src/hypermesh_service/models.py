@@ -1222,6 +1222,14 @@ class HypermeshOnboardingRun(Base):
     approved_by: Mapped[str | None] = mapped_column(String(512), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    @classmethod
+    def reserves_host(cls):
+        """Only lab qualification waits for an explicit agent claim."""
+        from sqlalchemy import or_
+
+        return or_(cls.agent_claim_id.is_not(None),
+                   cls.manifest["purpose"].as_string().is_distinct_from("lab-qualification-v1"))
+
 
 class HypermeshModelRevision(Base):
     """Private upload session and immutable storage-version manifest."""

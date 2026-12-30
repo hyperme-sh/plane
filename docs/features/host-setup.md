@@ -272,6 +272,9 @@ environment and job pins must still match. No other Host inherits approval.
 In every environment Plane treats `n/a` and `selling` alike for placement.
 Released installers still receive the original `n/a` during onboarding.
 An idle Host can complete onboarding and certification in either state.
+A manual certification plan reserves the device against competing leases
+and fleet benchmarks until completion or expiry. Lab qualification reserves
+the device when its agent claims the plan.
 Once certified, it can take a lease without a resume command. Placement
 still checks freshness, workload fit, maintenance, holds and reservations.
 Paused, draining and off Hosts remain unavailable. The fleet's selling

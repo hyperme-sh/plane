@@ -634,6 +634,11 @@ async def test_onboarding_certificate_is_atomic_immutable_and_owner_bound(plane,
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="https://plane.test") as client:
         plans = await asyncio.gather(*[client.post(prefix+"/plan",headers=hdr,json=query) for _ in range(3)])
         assert all(r.status_code==200 for r in plans), [r.text for r in plans]
+        from hypermesh_service.persist import SqlPersistSession
+
+        reserved = SqlPersistSession._claimed_benchmarks(person["tenant_id"], device_id)
+        async with maker() as session:
+            assert await session.scalar(reserved) == device_id
         digest = plans[0].json()["manifest_sha256"]
         assert {r.json()["manifest_sha256"] for r in plans} == {digest}
         query["manifest_sha256"] = digest
@@ -660,6 +665,7 @@ async def test_onboarding_certificate_is_atomic_immutable_and_owner_bound(plane,
         async with maker() as session:
             device = await session.get(HypermeshDevice,device_id)
             assert device.path_b_state=="green" and device.sell_state=="n/a"
+            assert await session.scalar(reserved) is None
             # Carry the enrolled, certified row into marketplace placement without a resume.
             from hypermesh_service.domain.models import Device, LeaseCreate
             from hypermesh_service.leases import pick_device_with_grace
@@ -669,7 +675,6 @@ async def test_onboarding_certificate_is_atomic_immutable_and_owner_bound(plane,
             enrolled = Device.model_validate(device, from_attributes=True)
             tenant = enrolled.tenant_id
             slots = store.devices_for(tenant)
-            slots.clear()
             slots[device_id] = enrolled.model_copy(update={"last_heartbeat_at": datetime.now(UTC)})
             request = LeaseCreate(request_id=uuid.uuid4(), kind="p1_hardware", class_id=enrolled.class_id)
             selected = await pick_device_with_grace(store, tenant, request)
