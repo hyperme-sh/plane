@@ -289,6 +289,9 @@ def publish(session, job):
     envelope = {key: sample[key] for key in ("backend", "runner_version", "runtime_sha256", "metric",
                                              "rate", "samples", "collector_commit")}
     envelope.update(sample_ms=evidence["sample_ms"], measured_at=evidence["measured_at"])
+    # Only a verified job can mark the observed executable as channel evidence.
+    if job.runtime == "metal" and "runtime_sha256" not in binding["approval"]:
+        envelope["metal_channel"] = True
     published = session.execute(update(Catalog).where(
         current, Catalog.tenant_id == job.tenant_id, Catalog.catalog_id == job.catalog_id,
         Catalog.benchmark_revision == UUID(binding["model_revision"]),

@@ -104,7 +104,12 @@ def visible_catalog_row(row):
     if not row.certified or not row.benchmark_envelope:
         return False
     try:
-        checked_image(row.runtime, row.image_ref, row.benchmark_envelope)
+        terms = row.benchmark_envelope
+        if row.runtime == "metal" and terms.get("metal_channel") is True:
+            if not terms.get("runtime_sha256") or not terms.get("collector_commit"):
+                return False
+            terms = {"runner_version": terms.get("runner_version")}
+        checked_image(row.runtime, row.image_ref, terms)
     except (HTTPException, ValueError):
         return False
     return True
