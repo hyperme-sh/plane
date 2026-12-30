@@ -266,6 +266,24 @@ async def test_duplicate_begin_attempt_conflicts(review_engine, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_finish_rejects_unmeasured_begun_attempt(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"unmeasured").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
+    with pytest.raises(ReviewError, match="conflict"):
+        await journal.finish(
+            tenant, request_id, status="ok", reason=None, attempts=1, model_used="m",
+            usage={"input_tokens": 1, "output_tokens": 1},
+        )
+
+
+@pytest.mark.asyncio
 async def test_failed_first_attempt_platform_only_customer_cost(review_engine, monkeypatch):
     _engine, dsn = review_engine
     monkeypatch.setenv(

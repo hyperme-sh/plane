@@ -409,7 +409,10 @@ class PostgresReviewJournal:
             review_class = row.get("review_class")
             if review_class not in REVIEW_CLASSES:
                 raise ReviewError("conflict")
+            begun = list(row.get("begun_attempts") or [])
             measurements = dict(row.get("measurements") or {})
+            if any(str(attempt) not in measurements for attempt in begun):
+                raise ReviewError("conflict")
             input_tokens = int(usage.get("input_tokens") or 0)
             output_tokens = int(usage.get("output_tokens") or 0)
             customer_cost = Decimal(0)
