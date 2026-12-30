@@ -87,6 +87,7 @@ jobs:
           products/hypermesh/tests/test_startup_lease.py
           products/hypermesh/tests/test_startup_owners.py
           products/hypermesh/tests/test_startup_capacity.py
+          products/hypermesh/tests/test_startup_delegation.py
           products/hypermesh/tests/test_certification_shape.py
           products/hypermesh/tests/test_s3rch_forum_test_catalog.py
           products/hypermesh/tests/test_ticket_key_custody.py::test_production_marketplace_selects_the_declared_gateway

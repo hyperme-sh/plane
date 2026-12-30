@@ -119,7 +119,7 @@ def resume_on_poll(store, device, job):
         return job
     if job is None and (os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test"
                         or not os.getenv("PLANE_TEST_MANAGED_LABS")
-                        or device.sell_state != SellState.NA):
+                        or device.sell_state != SellState.NA or not matches(device)):
         return None
     tenant = device.tenant_id
     lock = f"managed-resume-{device.id}"
@@ -142,7 +142,8 @@ def _resume_locked(store, device, job, marker):
     jobs = store.jobs_for(tenant)
     if job is not None:
         job = jobs.get(job.id)
-        if not job or job.status != JobStatus.PENDING or job.lab_binding != marker:
+        if (not job or job.status != JobStatus.PENDING or job.lab_binding != marker
+                or job.device_id != device.id or job.kind != JobKind.SELL_PAUSE):
             return None
     now = datetime.now(UTC)
     if (not current or current.role != PlaneRole.HOST

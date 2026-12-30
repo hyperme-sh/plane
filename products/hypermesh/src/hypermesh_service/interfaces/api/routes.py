@@ -2138,6 +2138,7 @@ async def agent_pull_job(request: Request, device_id: uuid.UUID) -> AgentJob | R
 
 
 async def _agent_pull_selected(request, store, device):
+    from hypermesh_service.managed_lab_fixture import resume_on_poll
     from hypermesh_service.fleet_benchmarks import claim_next, dispatchable
     from hypermesh_service.persist import MemoryPersistSession
 
@@ -2165,7 +2166,6 @@ async def _agent_pull_selected(request, store, device):
         job = next_agent_job(store, device)
         if job is None and persistent:
             job = await claim_next(device, capacity=store.shared_capacity)
-        from hypermesh_service.managed_lab_fixture import resume_on_poll
         job = resume_on_poll(store, device, job)
         if job is None or (persistent and not await dispatchable(device, job, capacity=store.shared_capacity)):
             return Response(status_code=status.HTTP_204_NO_CONTENT)
