@@ -369,3 +369,12 @@ AIuditor calls per Plane worker. Only GET on the configuration route
 uses this path. It keeps tenant validation and the database durability
 guard, but needs no SQL transaction while it waits for AIuditor. Enrollment
 and credential changes continue through normal database admission.
+
+## TEST agent releases
+
+In the test deployment tier, HYPERMESH_TEST_HOST_ARCHIVE selects a read-only
+JSON file containing the Host channel index and the archive publication time.
+Plane reads the current file on each request. The existing authenticated
+agent endpoint returns HTTPS links under the build-specific GitHub release.
+Agents verify the signed checksums, release metadata and executable before
+installation. The production channel retains its existing store.
