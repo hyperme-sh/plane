@@ -127,3 +127,11 @@ explicit usd or usdc value per item. The default response stays unchanged.
 A refunded obligation has zero net value and must match a retained refund,
 its original allocation and a refunded zero-amount bill. Conflicting or
 missing bindings fail the whole read. No money moves during this lookup.
+
+### Filter obligations by payout method
+
+Payment can send `payout_rail` set to `usd` or `usdc` on its internal obligations
+request. Plane filters by tenant and payout method in the same query and
+returns both values even for an empty list. The existing `include_payout_rail`
+option still controls the field on individual items. Omitting the filter
+preserves the combined response.

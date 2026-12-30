@@ -2859,6 +2859,13 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
         def rails():
             return client.post(path, json={"include_payout_rail": True})
 
+        def filtered(rail, target=tenant):
+            return client.post(path.replace(tenant, target), json={"include_payout_rail": True, "payout_rail": rail})
+
+        assert filtered("wire").status_code == 422
+        assert filtered("usdc", foreign).json() == dict(tenant_id=foreign, payout_rail="usdc", items=[])
+        assert filtered("usd").json() == dict(tenant_id=tenant, payout_rail="usd", items=[])
+        assert filtered("usdc").json() == dict(rails().json(), payout_rail="usdc")
         assert rails().json()["items"][0]["payout_rail"] == "usdc"
         assert client.post(path, json={"include_payout_rail": "yes"}).status_code == 422
         with engine.begin() as db:
@@ -2873,6 +2880,8 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
             db.execute(text("UPDATE payment_obligations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
         usd, = rails().json()["items"]
+        assert filtered("usd").json() == dict(tenant_id=tenant, payout_rail="usd", items=[usd])
+        assert filtered("usdc").json() == dict(tenant_id=tenant, payout_rail="usdc", items=[])
         assert usd == dict(reply.json()["items"][0], payout_rail="usd", host_pubkey=None, net_usdc_atoms=None)
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
