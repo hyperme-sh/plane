@@ -1850,6 +1850,54 @@ def directory_membership(owner_schema):
     return engine, ids
 
 
+def test_tenant_users(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import tenant_directory as api
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.USER_TENANT_DIRECTORY, token)
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,first_name,last_name,email,gender,is_active,deleted_at)
+            VALUES (:a,:tenant,'Alex','West','a@example.org','unknown',false,NULL),
+                   (:b,:other,'Alex','West','b@example.org','unknown',true,NULL),
+                   (:c,:tenant,'Alex','West','c@example.org','unknown',true,now())
+        """), dict(ids, a=uuid.uuid4(), b=uuid.uuid4(), c=uuid.uuid4()))
+    tenant = str(ids["tenant"])
+    with TestClient(app) as client:
+        def read(status=200, header=tenant, secret=token, **changes):
+            query = dict(tenant_id=tenant, **changes)
+            response = client.post("/hypermesh/internal/user/tenant-users", json=query, headers={
+                "Authorization": "Bearer " + secret, "X-Tenant-ID": header})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                assert all(response.json()[key] == value for key, value in query.items())
+                return response.json()
+
+        read(403, header=str(ids["other"]))
+        read(403, secret=token_hex(32))
+        read(422, limit=True)
+        read(422, limit=501)
+        page = read(limit=0)
+        assert page["total"] == 2 and page["items"] == []
+        for term in (" alex ", "WEST", "a@"):
+            page = read(q=term)
+            assert page["total"] == 1 and page["items"][0]["is_active"] is False
+        page = read(offset=1, limit=1)
+        assert page["total"] == 2
+        assert page["items"] == [dict(id=str(ids["person"]), tenant_id=tenant, email="member@example.org",
+                                      first_name="A", last_name="B", gender="unknown", is_active=True,
+                                      deleted_at=None, sociacl_attributes=None, role_id=None)]
+
+
 def test_user_group_membership(directory_membership, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
