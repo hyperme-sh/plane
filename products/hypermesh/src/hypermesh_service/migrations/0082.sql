@@ -18,7 +18,7 @@ CREATE TABLE conversation_messages (
     author jsonb NOT NULL CHECK (jsonb_typeof(author) = 'object'),
     reply_to uuid,
     mentions jsonb NOT NULL CHECK (jsonb_typeof(mentions) = 'array'),
-    body text NOT NULL CHECK (length(body) BETWEEN 1 AND 65536 AND position(E'\x00' in body) = 0),
+    body text NOT NULL CHECK (length(body) BETWEEN 1 AND 65536),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (tenant_id, conversation_id, position),
     UNIQUE (tenant_id, conversation_id, message_id),
