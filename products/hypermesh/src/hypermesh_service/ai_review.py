@@ -217,8 +217,7 @@ class PostgresReviewJournal:
     ) -> dict[str, Any]:
         if review_class not in REVIEW_CLASSES:
             raise ReviewError("invalid_request")
-        if not _funding_enabled() and review_class == "aiuditor.review":
-            raise ReviewError("review_funding_exhausted")
+        funding_exhausted = not _funding_enabled() and review_class == "aiuditor.review"
         initial = {
             "stage": "prepared",
             "input_fingerprint": input_fingerprint,
@@ -247,7 +246,10 @@ class PostgresReviewJournal:
                 row.clear()
                 row.update(initial)
             row["prepared_at"] = _now()
-            return {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
+            prepared = {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
+        if funding_exhausted:
+            raise ReviewError("review_funding_exhausted")
+        return prepared
 
     async def begin_attempt(
         self,

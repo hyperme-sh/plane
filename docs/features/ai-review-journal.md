@@ -33,7 +33,8 @@ and [ai-service platform review API](https://github.com/hyperme-sh/ai-service/bl
 
 Per-attempt rows in `plane_ai_review_attempts` retain full calibration detail (including
 platform-only spend). Operators configure token rates with `AI_REVIEW_MODEL_COSTS_JSON` and
-may disable customer review funding with `AI_REVIEW_FUNDING_ENABLED=false` (`review_funding_exhausted` on `prepare`).
+may disable customer review funding with `AI_REVIEW_FUNDING_ENABLED=false` (`review_funding_exhausted` on `prepare` after
+the session row is persisted so ai-service can `finish` a rules-only result).
 
 Sessions left in `prepared` or `running` longer than `AI_REVIEW_SESSION_STALE_SECONDS`
 (default 900) are dropped on the next locked access so abandoned prepares do not block retries.

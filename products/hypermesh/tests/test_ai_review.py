@@ -196,6 +196,35 @@ async def test_stale_prepared_session_expires(review_engine, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_funding_disabled_prepare_persists_session_for_finish(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv("AI_REVIEW_FUNDING_ENABLED", "false")
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"rules-only").hexdigest()
+    with pytest.raises(ReviewError, match="review_funding_exhausted"):
+        await journal.prepare(
+            tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+        )
+    row = await journal.read(tenant, request_id)
+    assert row["stage"] == "prepared"
+    assert row["input_fingerprint"] == fp
+    finished = await journal.finish(
+        tenant,
+        request_id,
+        status="deterministic_only",
+        reason="review_funding_exhausted",
+        attempts=0,
+        model_used=None,
+        usage={"input_tokens": 0, "output_tokens": 0},
+    )
+    assert finished["stage"] == "complete"
+    assert finished["status"] == "deterministic_only"
+    assert finished["reason"] == "review_funding_exhausted"
+
+
+@pytest.mark.asyncio
 async def test_input_fingerprint_conflict(review_engine, monkeypatch):
     _engine, dsn = review_engine
     monkeypatch.setenv("AI_REVIEW_FUNDING_ENABLED", "true")
