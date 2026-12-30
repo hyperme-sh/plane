@@ -2808,6 +2808,7 @@ def test_bank_journal_postgres(journal_record, monkeypatch):
 
 def test_obligation_read_postgres(owner_schema, monkeypatch):
     import json
+    from sqlalchemy.exc import IntegrityError
     from secrets import token_hex
     from types import SimpleNamespace
 
@@ -2837,6 +2838,7 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
             INSERT INTO payment_obligations VALUES
             (:tenant,:lease,:billing,:host,'wallet','p1_hardware',100,1000,90,900000,:event,now())
         """), params)
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0080.sql").read_text())
     app = FastAPI()
     app.state.hm_persist = SimpleNamespace(engine=engine)
     app.include_router(api.router)
@@ -2854,6 +2856,38 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
             tenant_id=tenant, lease_id=lease, host_org_id=host, kind="p1_hardware", host_pubkey="wallet",
             gross_cents=100, processing_fee_cents=0, platform_take_cents=10, take_bps=1000,
             net_cents=90, net_usdc_atoms=900000, refunded=False, host_paid=True)])
+        def rails():
+            return client.post(path, json={"include_payout_rail": True})
+
+        assert rails().json()["items"][0]["payout_rail"] == "usdc"
+        assert client.post(path, json={"include_payout_rail": "yes"}).status_code == 422
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            with pytest.raises(IntegrityError), db.begin_nested():
+                db.execute(text("UPDATE payment_obligations SET payout_rail='usd'"))
+            with pytest.raises(IntegrityError), db.begin_nested():
+                db.execute(text("UPDATE payment_allocations SET host_wallet=NULL"))
+            db.execute(text("UPDATE payment_allocations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
+        assert rails().status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_obligations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
+        usd, = rails().json()["items"]
+        assert usd == dict(reply.json()["items"][0], payout_rail="usd", host_pubkey=None, net_usdc_atoms=None)
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_allocations SET refunded=true"))
+            db.execute(text("UPDATE payment_obligations SET net_cents=0"))
+            db.execute(text("UPDATE billing_records SET status='refunded', amount=0"))
+        assert rails().status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO payment_allocation_refunds
+                (tenant_id, lease_id, billing_record_id, operation_id, payout_rail, original_net_usdc_atoms)
+                VALUES (:tenant,:lease,:billing,:event,'usd',NULL)
+            """), params)
+        assert rails().json()["items"] == [dict(usd, refunded=True, net_cents=0)]
         other = str(uuid.uuid4())
         for conflict in ({"lease_id": other}, {"usdc_create_request_id": other},
                          {"stripe_deposit": {"lease_id": other}}):
