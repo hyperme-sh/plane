@@ -3304,7 +3304,7 @@ def test_capture_journal_postgres(journal_record, monkeypatch):
         assert read().status_code == 409
         seed(dict(meta, stripe_payment_intent_id="pi_other"))
         assert read().status_code == 409
-        seed(dict(meta, stripe_payment_intent_id="pi_test"))
+        seed(dict(meta, usd_paid_at="2026-12-30T00:00:00Z"))
         assert read(str(uuid.uuid4())).json()["journal"] is None
         response = read()
         assert response.headers["cache-control"] == "no-store"
@@ -3478,7 +3478,7 @@ def test_payment_usd_status_postgres(journal_record, monkeypatch):
                         'private',false,1,'pi_test')
             """), dict(tenant=tenant, billing=billing, ctx=json.dumps(context), address='{"street":"private"}',
                        tax=json.dumps(dict(total_cents=220, tax_cents=20, platform_fee_cents=10, id="private"))))
-        seed(dict(meta, stripe_payment_intent_id="pi_test"))
+        seed(dict(meta, usd_paid_at="2026-12-30T00:00:00Z"))
         reply = status()
         assert reply.headers["cache-control"] == "no-store" and "private" not in reply.text
         assert reply.json()["payment"] == dict(billing_record_id=billing, currency="usd", amount_cents=200,

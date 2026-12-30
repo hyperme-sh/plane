@@ -33,7 +33,7 @@ def project(row, tenant, body):
                         actor_sub=body.subject, payment_rail="fiat_usd", lease_id=row["lease"])
         if not row["lease"] or not isinstance(context, dict) or not expected.items() <= context.items():
             raise conflict
-    if row["paid_intent"] and row["paid_intent"] != row["intent_id"]:
+    if row["paid_at"] and (not row["intent_id"] or row["tax"] is None):
         raise conflict
     summary = dict(billing_record_id=str(body.billing_record_id), currency="usd", status=row["status"],
                    amount_cents=row["amount"], payment_intent_id=row["intent_id"])
@@ -47,7 +47,7 @@ def project(row, tenant, body):
             if type(tax.get(key)) is not int:
                 raise conflict
             summary[key] = tax[key]
-        if row["paid_intent"]:
+        if row["paid_at"]:
             summary["paid_total_cents"] = tax["total_cents"]
     return summary
 
@@ -65,7 +65,7 @@ def lookup(tenant: UUID, body: Lookup, request: Request):
             row = db.execute(text("""
                 SELECT b.user_id, b.status, b.amount, b.metadata->>'organization_id' AS org,
                        b.metadata->>'actor_sub' AS subject, b.metadata->>'lease_id' AS lease,
-                       b.metadata->>'stripe_payment_intent_id' AS paid_intent,
+                       b.metadata->>'usd_paid_at' AS paid_at,
                        a.billing_record_id AS attempt, a.context, a.intent_id, a.tax
                 FROM billing_records b LEFT JOIN payment_card_attempts a
                   ON a.tenant_id=b.tenant_id AND a.billing_record_id=b.id
