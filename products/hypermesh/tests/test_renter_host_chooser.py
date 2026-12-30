@@ -827,3 +827,21 @@ async def test_payment_sees_a_sibling_lease_paid_on_another_replica():
     assert result.status is LeaseStatus.REFUNDED
     assert [row["billing_record_id"] for row in payment.uncharges] == [second.billing_record_id]
     assert store.leases_for(MARKETPLACE_TENANT_ID)[first.id].status is LeaseStatus.STARTING
+
+
+def test_private_choice_only_allows_bound_self_use():
+    store = new_seeded_store()
+    _mark_store(store)
+    tenant = MARKETPLACE_TENANT_ID
+    device = store.devices_for(tenant)[FYBER_AGX_DEVICE_ID]
+    args = store, tenant, CATALOG_LLAMA_8B
+    store._persist.host_privacy(tenant, device.id, device.host_org_id, True)
+    assert not list_renter_host_devices(*args)
+    assert not list_renter_host_devices(*args, self_use_device_id=uuid.uuid4())
+    assert [d.id for d in list_renter_host_devices(*args, self_use_device_id=device.id)] == [device.id]
+    _mark_store(store, sell_state=SellState.PAUSED)
+    assert not list_renter_host_devices(*args, self_use_device_id=device.id)
+    _mark_store(store)
+    assert not list_renter_host_devices(*args)
+    store._persist.host_privacy(tenant, device.id, device.host_org_id, False)
+    assert [d.id for d in list_renter_host_devices(*args)] == [device.id]

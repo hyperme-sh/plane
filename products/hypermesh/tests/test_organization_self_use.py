@@ -52,6 +52,7 @@ async def test_ordinary_self_use_respects_host_posture(
         http_client, app, tenant_headers, payment_client, contract_client, member_check, posture, status):
     devices = app.state.hm_store.devices_for(MARKETPLACE_TENANT_ID)
     device = devices[FYBER_AGX_DEVICE_ID]
+    app.state.hm_store._persist.host_privacy(MARKETPLACE_TENANT_ID, device.id, device.host_org_id, True)
     devices[device.id] = device.model_copy(update={"sell_state": posture})
     result = await http_client.post(URL, headers=tenant_headers, json=body())
     assert result.status_code == status, result.text

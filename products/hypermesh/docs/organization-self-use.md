@@ -114,3 +114,16 @@ Regression tests cover request limits, actual owner contracts, zero payment,
 activation/close, retries, service-key refusal, occupied paid hosts, durable
 owner grants/revocation, inactive users, cross-tenant and email impersonation,
 and database mode/money/extension guards.
+
+## Private hosting
+
+The human owner reads `GET /api/v1/hypermesh/devices/{device_id}/private`
+and sets `PUT /api/v1/hypermesh/devices/{device_id}/private/{true|false}`.
+Both return a JSON object with a boolean `private` field. The default is false.
+An enrolled host reporting `n/a` has made no privacy choice.
+
+Private hosts are excluded from new marketplace allocations. A running
+lease finishes under its existing contract. The owner and approved members
+can still request a device-bound self-use lease with normal health,
+certification, maintenance, pause and capacity checks. Disabling privacy
+restores normal marketplace eligibility without clearing a hold.

@@ -542,21 +542,46 @@ def _public_class_ids(store: HypermeshStore, tenant_id: uuid.UUID) -> set[str]:
     return {row.id for row in store.classes_for(tenant_id).values() if row.public_sku}
 
 
+async def _human_host_owner(request, store, device_id):
+    from hypermesh_service.device_access import caller_host_org, require_device_owner
+
+    tenant, writer, device = await require_device_owner(request, store, device_id)
+    if not writer.human:
+        raise HTTPException(403, "A human tenant session is required")
+    if await caller_host_org(request, tenant, writer) != device.host_org_id:
+        raise HTTPException(403, "Host organization membership required")
+    return tenant, device
+
+
+async def _host_privacy(request, device_id, private=None):
+    store = _store(request)
+    tenant, device = await _human_host_owner(request, store, device_id)
+    value = store._persist.host_privacy(tenant, device_id, device.host_org_id, private)
+    if value is None:
+        raise HTTPException(404, "Device not found")
+    return {"private": value}
+
+
+@router.get("/devices/{device_id}/private")
+async def host_privacy(request: Request, device_id: uuid.UUID) -> dict[str, bool]:
+    return await _host_privacy(request, device_id)
+
+
+@router.put("/devices/{device_id}/private/{private}")
+async def set_host_privacy(request: Request, device_id: uuid.UUID, private: bool) -> dict[str, bool]:
+    return await _host_privacy(request, device_id, private)
+
+
 @router.put("/devices/{device_id}/selling-holds/{authority}/{held}")
 async def set_selling_hold(request: Request, device_id: uuid.UUID,
                            authority: Literal["leaser", "admin"], held: bool) -> dict:
-    from hypermesh_service.device_access import caller_host_org, require_device_owner
     from hypermesh_service.operator_auth import require_resolve_actor
 
     store = _store(request)
     if authority == "admin":
         tenant = require_resolve_actor(request, human_only=True)
     else:
-        tenant, writer, device = await require_device_owner(request, store, device_id)
-        if not writer.human:
-            raise HTTPException(403, "A human tenant session is required")
-        if await caller_host_org(request, tenant, writer) != device.host_org_id:
-            raise HTTPException(403, "Host organization membership required")
+        tenant, _ = await _human_host_owner(request, store, device_id)
     result = store._persist.set_selling_hold(tenant, device_id, authority, held)
     if result is None:
         raise HTTPException(404, "Device not found")
