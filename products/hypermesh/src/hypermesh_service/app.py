@@ -554,6 +554,7 @@ def create_app(
     from hypermesh_service.credential_source import router as credential_source_router
     from hypermesh_service.acl_journals import router as acl_journals_router
     from hypermesh_service.room_webhooks import router as room_webhooks_router
+    from hypermesh_service.conversation_messages import router as conversation_messages_router
     from hypermesh_service.payment_history import router as history_router
     from hypermesh_service.payment_payouts import router as payout_list_router
     from hypermesh_service.payment_usd_status import router as usd_status_router
@@ -586,6 +587,7 @@ def create_app(
     app.include_router(credential_source_router, prefix="/api/v1")
     app.include_router(acl_journals_router, prefix="/api/v1")
     app.include_router(room_webhooks_router, prefix="/api/v1")
+    app.include_router(conversation_messages_router, prefix="/api/v1")
     app.include_router(bot_router, prefix="/api/v1")
     app.include_router(squad_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")

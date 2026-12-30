@@ -1252,6 +1252,82 @@ def test_stream_reservations_postgres(disable, owner_schema, monkeypatch):
                 reader["reserved_bytes"] + row["reserved_bytes"])
 
 
+def test_conversation_messages_postgres(owner_schema, monkeypatch):
+    from current_schema import migration_sql
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import conversation_messages as convo
+
+    engine, _ = owner_schema
+    tenant = str(uuid.uuid4())
+    monkeypatch.setenv("PLANE_CONVERSATION_MESSAGES_TENANT_ID", tenant)
+    monkeypatch.setenv(convo.CONVERSATION_MESSAGES, "conversation-service")
+    with engine.begin() as db:
+        db.exec_driver_sql("CREATE TABLE tenants(id uuid PRIMARY KEY, is_active boolean)")
+        db.execute(text("INSERT INTO tenants VALUES (:id,true)"), {"id": tenant})
+        db.exec_driver_sql(migration_sql("0082.sql"))
+    app = FastAPI()
+    app.include_router(convo.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    author = dict(
+        person=dict(principal="a" * 64),
+        assurance="owner-fallback",
+        origin=dict(kind="sea", network="s3r.ch"),
+    )
+    principal_a = "f" * 64 + "." + "e" * 64
+    principal_b = "a" * 64 + "." + "b" * 64
+    scope = dict(tenant=tenant, conversation_id="squad-forum")
+    append = dict(
+        scope,
+        author=author,
+        text="first",
+        mentions=[],
+        client_message_id="cm-1",
+        idempotency_principal=principal_a,
+    )
+    fallback_author = dict(
+        bot_pair=dict(owner_principal="d" * 64, bot_name="helper"),
+        assurance="owner-fallback",
+        origin=dict(kind="sea", network="s3r.ch"),
+    )
+    with TestClient(app, base_url="https://plane.example/hypermesh/internal/conversation-messages/") as client:
+        client.headers["Authorization"] = "Bearer conversation-service"
+        empty_forum = "empty-squad-forum"
+        client.post("register", json=dict(tenant=tenant, conversation_id=empty_forum))
+        first = client.post("append", json=append).json()
+        assert first["replay"] is False
+        assert first["message"]["cursor"]
+        replay = client.post("append", json=append).json()
+        assert replay["replay"] is True
+        assert replay["message"]["message_id"] == first["message"]["message_id"]
+        conflict = append | {"text": "changed"}
+        assert client.post("append", json=conflict).status_code == 409
+        other_caller = append | {"idempotency_principal": principal_b}
+        assert client.post("append", json=other_caller).json()["replay"] is False
+        fallback = client.post(
+            "append",
+            json=dict(scope, author=fallback_author, text="via-bot", mentions=[]),
+        ).json()["message"]
+        assert fallback["author"]["assurance"] == "owner-fallback"
+        second = client.post(
+            "append",
+            json=dict(scope, author=author, text="second", mentions=[]),
+        ).json()["message"]
+        page = client.post("read", json=dict(scope, limit=1)).json()
+        assert len(page["messages"]) == 1
+        assert page["messages"][0]["message_id"] == first["message"]["message_id"]
+        assert page["next_cursor"] == first["message"]["cursor"]
+        tail = client.post("read", json=dict(scope, after_cursor=page["next_cursor"], limit=50)).json()
+        tail_ids = [row["message_id"] for row in tail["messages"]]
+        assert second["message_id"] in tail_ids
+        listed = client.post(
+            "list",
+            json=dict(tenant=tenant, conversation_ids=["missing", "squad-forum", empty_forum]),
+        ).json()
+        assert listed["conversations"] == [empty_forum, "squad-forum"]
+
+
 def test_room_inbox_postgres(owner_schema, monkeypatch):
     from current_schema import migration_sql
     from types import SimpleNamespace
