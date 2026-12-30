@@ -47,6 +47,7 @@ async def hosts(session, tenant, now, *, public_only=False):
             Device.lab.is_(False),
             Device.leaser_selling_hold.is_(False),
             Device.admin_selling_hold.is_(False),
+            Device.private_host.is_(False),
             Device.owner_close_requested_at.is_(None),
             Device.reboot_required.is_(False),
         ))

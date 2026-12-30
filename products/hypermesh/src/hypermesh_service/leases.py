@@ -444,7 +444,7 @@ def list_public_nodes(store: HypermeshStore, tenant_id: uuid.UUID) -> list[Publi
     }
     out: list[PublicNode] = []
     for device in store.devices_for(tenant_id).values():
-        if device.role is not PlaneRole.HOST:
+        if device.role is not PlaneRole.HOST or device.private_host:
             continue
         if not offers_model_lease(getattr(device, "host_type", None)):
             continue

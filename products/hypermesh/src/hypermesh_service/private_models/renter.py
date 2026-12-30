@@ -149,6 +149,7 @@ async def approved_authority(tenant, row):
 def host_ready(device, target, *, already_claimed=False):
     if (
         device is None
+        or (device.private_host and not already_claimed)
         or device.archived_at is not None
         or not device.enrolled
         or device.lab

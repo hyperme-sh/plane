@@ -108,10 +108,9 @@ There is no separate resume job kind; a new kind would change the published job 
 
 ## Default selling and private hosting
 
-After device certification, an eligible idle Host still reporting `n/a`
-receives the ordinary resume command on a fully authenticated poll.
-Plane waits for Host confirmation before reporting selling. Updates,
-reboots, pauses, retirement and selling holds still take precedence.
+The default privacy choice is off. A Host reporting `n/a` has made no
+privacy choice. Plane preserves the reported value for existing installers.
+Marketplace placement still requires certification and current health.
 
 The [owner privacy choice](organization-self-use.md#private-hosting)
 is stored separately. Heartbeats, software changes and pause or resume

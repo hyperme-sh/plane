@@ -1166,7 +1166,9 @@ def _selling_box(device: Device, class_id: str, now: datetime, stale_s: int) -> 
         return False
     if not device.enrolled or device.lab or placement_blocked(device) or device.reboot_required or device.selling_held:
         return False
-    if device.private_host or device.sell_state is not SellState.SELLING:
+    if device.private_host:
+        return False
+    if device.sell_state is not SellState.SELLING:
         return False
     if device.path_b_state is not PathBState.GREEN:
         return False
