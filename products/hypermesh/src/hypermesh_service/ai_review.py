@@ -111,7 +111,7 @@ def _stale(row: dict[str, Any]) -> bool:
     marker = row.get("running_at") if stage == "running" else row.get("prepared_at")
     if type(marker) is not int:
         return False
-    return _now() - marker > _stale_seconds()
+    return _now() - marker >= _stale_seconds()
 
 
 def _read_row(row: dict[str, Any]) -> dict[str, Any]:
