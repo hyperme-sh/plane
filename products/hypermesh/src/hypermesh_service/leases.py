@@ -323,11 +323,11 @@ def list_renter_host_devices(
     tenant_id: uuid.UUID,
     catalog_id: str | None = None,
     *,
+    exclusion_report: dict[str, str] | None = None,
     include_stale: bool = False,
     include_leased: bool = False,
     allow_halo_vulkan: bool = False,
     private_owner_device: uuid.UUID | None = None,
-    exclusion_report: dict[str, str] | None = None,
 ) -> list[Device]:
     """Host-role boxes a renter may choose.
 
