@@ -537,9 +537,16 @@ def resolve_artifact_store(settings: UpdateSettings | None = None) -> ArtifactSt
 
 def resolve_agent_updates(settings: UpdateSettings | None = None) -> AgentUpdateRuntime:
     cfg = settings if settings is not None else load_update_settings()
+    store = resolve_artifact_store(cfg)
+    archive = os.environ.get("HYPERMESH_TEST_HOST_ARCHIVE")
+    if archive and os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test":
+        from pathlib import Path
+        from .github_test import GitHubTestStore
+
+        store = GitHubTestStore(Path(archive), store)
     return AgentUpdateRuntime(
         source=UpdateSource(
-            resolve_artifact_store(cfg),
+            store,
             sas_ttl=timedelta(seconds=cfg.sas_ttl_s),
         ),
         limiter=DeviceUpdateLimiter(limit=cfg.rate_limit, window_s=cfg.rate_window_s),
