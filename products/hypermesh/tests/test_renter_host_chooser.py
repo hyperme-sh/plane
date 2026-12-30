@@ -825,10 +825,10 @@ def test_private_choice_only_allows_bound_self_use():
     args = store, tenant, CATALOG_LLAMA_8B
     store._persist.host_privacy(tenant, device.id, device.host_org_id, True)
     assert not list_renter_host_devices(*args)
-    assert not list_renter_host_devices(*args, private_owner_device=uuid.uuid4())
-    assert [d.id for d in list_renter_host_devices(*args, private_owner_device=device.id)] == [device.id]
+    assert not list_renter_host_devices(*args, self_use_device_id=uuid.uuid4())
+    assert [d.id for d in list_renter_host_devices(*args, self_use_device_id=device.id)] == [device.id]
     _mark_store(store, sell_state=SellState.PAUSED)
-    assert not list_renter_host_devices(*args, private_owner_device=device.id)
+    assert not list_renter_host_devices(*args, self_use_device_id=device.id)
     _mark_store(store)
     assert not list_renter_host_devices(*args)
     store._persist.host_privacy(tenant, device.id, device.host_org_id, False)

@@ -1047,7 +1047,8 @@ class MemoryPersistSession:
                 if activating and device.get("reboot_required"):
                     return False
                 if starting and (
-                    device.get("owner_close_requested_at")
+                    (device.get("private_host") and not row.get("self_use"))
+                    or device.get("owner_close_requested_at")
                     or (device.get("lab") and self.has_pending_catalog_lab(tenant_id, row.get("device_id")))
                 ):
                     return False
@@ -2438,7 +2439,7 @@ class SqlPersistSession:
                 # Host closure, lease starts and heartbeat changes serialize
                 # on this device row. A start already claimed may activate.
                 host = session.execute(text("""
-                    SELECT device.reboot_required, device.owner_close_requested_at, device.enrolled, device.lab, device.id
+                    SELECT device.private_host, lease.self_use, device.reboot_required, device.owner_close_requested_at, device.enrolled, device.lab, device.id
                     FROM hypermesh_devices AS device
                     JOIN hypermesh_leases AS lease
                       ON lease.tenant_id = device.tenant_id AND lease.device_id = device.id
@@ -2447,7 +2448,8 @@ class SqlPersistSession:
                 """), {"id": lease_id, "tenant_id": tenant_id}).one_or_none()
                 if host is not None and (
                     (activating and host.reboot_required)
-                    or (starting and (host.owner_close_requested_at is not None or not host.enrolled
+                    or (starting and ((host.private_host and not host.self_use)
+                        or host.owner_close_requested_at is not None or not host.enrolled
                         or (host.lab and session.scalar(pending_catalog_lab_jobs(tenant_id, host.id)) is not None)))
                 ):
                     return False

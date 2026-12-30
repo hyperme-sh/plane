@@ -323,6 +323,7 @@ def list_renter_host_devices(
     tenant_id: uuid.UUID,
     catalog_id: str | None = None,
     *,
+    self_use_device_id: uuid.UUID | None = None,
     include_stale: bool = False,
     include_leased: bool = False,
     allow_halo_vulkan: bool = False,
@@ -362,7 +363,7 @@ def list_renter_host_devices(
             reason = "not_host_role"
         elif device.reboot_required:
             reason = "reboot_required"
-        elif device.private_host and device.id != private_owner_device:
+        elif device.private_host and device.id != self_use_device_id:
             reason = "private_host"
         elif device.selling_held:
             reason = "selling_hold"
@@ -486,6 +487,7 @@ def _placement_matches(
                 store,
                 tenant_id,
                 body.catalog_id,
+                self_use_device_id=body.device_id if body.self_use else None,
                 include_stale=True,
                 include_leased=True,
                 allow_halo_vulkan=body.self_use,
