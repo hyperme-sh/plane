@@ -158,28 +158,35 @@ async def maintain(store, lease, bound, certified, now):
         await maybe_activate_lease(store, TENANT, lease.id)
 
 
-async def reconcile(store):
+async def reconcile(store, *, on_demand=False):
     if os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "test" or not os.getenv("PLANE_TEST_MARKETPLACE_FIXTURE"):
         return
     if not store.try_tenant_job_lock(TENANT, RULE):
         return
     try:
         bound = recipients(store) if enabled() else set()
+        if on_demand and (bound != set(SCOPES.values()) or store.shared_capacity is None):
+            raise RuntimeError("Both TEST recipients and shared capacity are required")
         store.reload_host_eligibility(TENANT)
         leases = store.leases_for(TENANT)
         certified = certified_catalog_ids_by_device(store, TENANT)
         now = datetime.now(UTC)
+        # Leave enough of this fixed UTC hour for activation and catalog polling.
+        if on_demand and now.minute >= 50:
+            raise RuntimeError("Insufficient time before TEST contract expiry")
         busy = set()
         for row in list(leases.values()):
             if row.ruleset_version == RULE and row.status in LIVE:
                 busy.add(row.catalog_id)
+                if on_demand:
+                    continue  # Only the running owner maintains or ends contracts.
                 try:
                     await maintain(store, row, bound, certified, now)
                 except Exception:
                     LOG.warning("TEST delegation reconciliation pending for %s", row.id)
         # Only the 06:11 UTC startup nightly needs both free delegations.
         # Existing commitments are always maintained above.
-        if now.hour != 6:
+        if not on_demand and now.hour != 6:
             return
         for name, scope in SCOPES.items():
             if scope not in bound or scope.catalog in busy or store.shared_capacity is None:
@@ -190,7 +197,9 @@ async def reconcile(store):
                 if row.id in leases or not store.shared_capacity.covers(row):
                     continue
                 if store.add_lease_unless_lab_reserved(row):
-                    await maintain(store, row, bound, certified, now)
+                    if not on_demand:
+                        await maintain(store, row, bound, certified, now)
                     break
+        return True
     finally:
         store.release_tenant_job_lock(TENANT, RULE)

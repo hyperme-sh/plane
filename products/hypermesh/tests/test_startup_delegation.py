@@ -103,3 +103,75 @@ def test_paid_checkout_turn(monkeypatch, hour, minute, expected):
     asyncio.run(delegation.reconcile(store))
     maintain.assert_awaited_once()
     assert placement.call_count == expected
+
+
+@pytest.mark.parametrize("blocked", ["none", "paid", "offer", "outside", "busy", "expiry", "unbound"])
+def test_on_demand_queues_only_fixed_idle_grants(monkeypatch, blocked):
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", "configured")
+    monkeypatch.setattr(delegation, "datetime", MagicMock())
+    delegation.datetime.now.return_value = NOW.replace(minute=50 if blocked == "expiry" else 13)
+    monkeypatch.setattr(delegation, "enabled", lambda: blocked != "unbound")
+    monkeypatch.setattr(delegation, "recipients", lambda _: set(delegation.SCOPES.values()))
+    monkeypatch.setattr(delegation, "certified_catalog_ids_by_device", lambda *_: {})
+    monkeypatch.setattr(delegation, "list_renter_host_devices", lambda *_: [])
+    devices = {scope: uuid4() for scope in delegation.SCOPES.values()}
+    monkeypatch.setattr(delegation, "delegated_candidates", lambda _, scope, *args: [devices[scope]])
+    maintain = AsyncMock()
+    monkeypatch.setattr(delegation, "maintain", maintain)
+    store = MagicMock()
+    store.try_tenant_job_lock.return_value = blocked != "busy"
+    store.shared_capacity.covers.return_value = blocked != "outside"
+    leases = {}
+    store.leases_for.return_value = leases
+
+    def locked_insert(row):
+        if blocked in {"paid", "offer"}:
+            return False
+        leases[row.id] = row
+        return True
+
+    store.add_lease_unless_lab_reserved.side_effect = locked_insert
+    if blocked in {"expiry", "unbound"}:
+        with pytest.raises(RuntimeError):
+            asyncio.run(delegation.reconcile(store, on_demand=True))
+        store.release_tenant_job_lock.assert_called_once()
+    else:
+        for _ in range(2):
+            asyncio.run(delegation.reconcile(store, on_demand=True))
+    assert len(leases) == (2 if blocked == "none" else 0)
+    for row in leases.values():
+        assert devices[delegation.beneficiary(row)] == row.device_id
+        assert row.contract_until == NOW.replace(hour=2, minute=0)
+    maintain.assert_not_awaited()
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("local", 202), ("remote", 404), ("forwarded", 404), ("production", 404),
+    ("busy", 409), ("missing", 503), ("denied", 401),
+])
+def test_qualification_requires_local_test_owner(monkeypatch, case, expected):
+    from hypermesh_service import capacity_readiness, internal_auth, lease_reconciliation
+
+    request = MagicMock()
+    request.client.host = "192.0.2.1" if case == "remote" else "127.0.0.1"
+    request.headers = {"host": "127.0.0.1:8000"}
+    if case == "forwarded":
+        request.headers["forwarded"] = "external"
+    auth = MagicMock(side_effect=HTTPException(401) if case == "denied" else None)
+    monkeypatch.setattr(internal_auth, "require_internal_settle", auth)
+    monkeypatch.setattr(delegation, "enabled", lambda: case != "production")
+    sweep = AsyncMock(return_value=case != "busy")
+    monkeypatch.setattr(delegation, "reconcile", sweep)
+    monkeypatch.setattr(lease_reconciliation, "refresh_participants", AsyncMock(return_value=case != "missing"))
+    try:
+        response = asyncio.run(capacity_readiness.qualify_gateway(request))
+    except HTTPException as exc:
+        assert case == "denied" and exc.status_code == expected
+    else:
+        assert response.status_code == expected
+    if case in {"local", "busy"}:
+        auth.assert_called_once_with(request)
+        sweep.assert_awaited_once_with(request.app.state.hm_store, on_demand=True)
+    else:
+        sweep.assert_not_awaited()
