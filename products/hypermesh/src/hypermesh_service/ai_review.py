@@ -1,0 +1,458 @@
+"""AIuditor review session journal and attempt metering for ai-service."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from contextlib import asynccontextmanager
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+from uuid import UUID
+
+REVIEW_CLASSES = frozenset({"aiuditor.review", "aiuditor.internal_evaluation"})
+STALE_SECONDS = int(os.getenv("AI_REVIEW_SESSION_STALE_SECONDS", "900"))
+
+
+class ReviewError(Exception):
+    _STATUS = {
+        "not_found": 404,
+        "input_conflict": 409,
+        "attempt_conflict": 409,
+        "conflict": 409,
+        "review_funding_exhausted": 409,
+        "invalid_request": 422,
+        "unavailable": 503,
+    }
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+    @property
+    def status_code(self) -> int:
+        return self._STATUS.get(self.code, 409)
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _quantize(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
+
+
+def _subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:
+    allowed = ("tenant_id", "organization_id", "lease_id", "task_id", "user_id", "local_only")
+    return {key: subject[key] for key in allowed if key in subject}
+
+
+def _cost_rates() -> dict[str, dict[str, Decimal]]:
+    raw = os.getenv("AI_REVIEW_MODEL_COSTS_JSON", "").strip()
+    if not raw:
+        return {
+            "default": {
+                "input_per_million": Decimal("1"),
+                "output_per_million": Decimal("2"),
+                "complete_flat_usd": Decimal("0"),
+            }
+        }
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid AI_REVIEW_MODEL_COSTS_JSON")
+    rates: dict[str, dict[str, Decimal]] = {}
+    for model, spec in data.items():
+        if not isinstance(spec, dict):
+            raise ValueError("Invalid AI_REVIEW_MODEL_COSTS_JSON")
+        rates[str(model)] = {
+            "input_per_million": Decimal(str(spec.get("input_per_million", 0))),
+            "output_per_million": Decimal(str(spec.get("output_per_million", 0))),
+            "complete_flat_usd": Decimal(str(spec.get("complete_flat_usd", 0))),
+        }
+    return rates
+
+
+def compute_attempt_cost(*, model: str, input_tokens: int, output_tokens: int, outcome: str) -> Decimal:
+    rates = _cost_rates().get(model) or _cost_rates().get("default")
+    if rates is None:
+        raise ReviewError("unavailable")
+    if outcome == "complete" and rates["complete_flat_usd"] > 0:
+        return _quantize(rates["complete_flat_usd"])
+    million = Decimal(1_000_000)
+    value = (
+        Decimal(input_tokens) * rates["input_per_million"] / million
+        + Decimal(output_tokens) * rates["output_per_million"] / million
+    )
+    return _quantize(value)
+
+
+def _funding_enabled() -> bool:
+    enabled = os.getenv("AI_REVIEW_FUNDING_ENABLED", "true").strip().lower()
+    return enabled not in ("0", "false", "no", "off")
+
+
+def _platform_only(review_class: str, client_flag: bool) -> bool:
+    if review_class == "aiuditor.internal_evaluation":
+        return True
+    return client_flag is True
+
+
+def _stale(row: dict[str, Any]) -> bool:
+    stage = row.get("stage")
+    if stage not in ("prepared", "running"):
+        return False
+    marker = row.get("running_at") if stage == "running" else row.get("prepared_at")
+    if type(marker) is not int:
+        return False
+    return _now() - marker > STALE_SECONDS
+
+
+def _read_row(row: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(row)
+    if payload.get("stage") == "complete":
+        return {
+            "stage": "complete",
+            "input_fingerprint": payload.get("input_fingerprint"),
+            "attempts_started": payload.get("attempts_started", 0),
+            "status": payload.get("status"),
+            "reason": payload.get("reason"),
+            "attempts": payload.get("attempts", 0),
+            "model_used": payload.get("model_used"),
+            "usage": payload.get("usage"),
+        }
+    return {
+        "stage": payload.get("stage"),
+        "input_fingerprint": payload.get("input_fingerprint"),
+        "attempts_started": payload.get("attempts_started", 0),
+    }
+
+
+class PostgresReviewJournal:
+    def __init__(self, dsn: str) -> None:
+        self.dsn = dsn
+
+    @asynccontextmanager
+    async def transaction(self, tenant_id: UUID, request_id: UUID, *, initial: dict[str, Any] | None = None):
+        import psycopg
+        from psycopg.types.json import Jsonb
+
+        key = (str(tenant_id), request_id)
+        try:
+            async with await psycopg.AsyncConnection.connect(self.dsn, connect_timeout=2) as conn:
+                await conn.execute("SET LOCAL statement_timeout = '10s'")
+                await conn.execute("SET LOCAL lock_timeout = '5s'")
+                await conn.execute(
+                    "SELECT set_config('app.current_tenant_id',%s,true)",
+                    (str(tenant_id),),
+                )
+                if initial is not None:
+                    await conn.execute(
+                        """INSERT INTO ai_review_requests (tenant_id, request_id, state)
+                           VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        (key[0], key[1], Jsonb(initial)),
+                    )
+                cursor = await conn.execute(
+                    """SELECT state FROM ai_review_requests
+                       WHERE tenant_id=%s AND request_id=%s FOR UPDATE""",
+                    key,
+                )
+                result = await cursor.fetchone()
+                if result is None:
+                    raise ReviewError("not_found")
+                row = dict(result[0])
+                if _stale(row):
+                    await conn.execute(
+                        "DELETE FROM ai_review_requests WHERE tenant_id=%s AND request_id=%s",
+                        key,
+                    )
+                    if initial is None:
+                        raise ReviewError("not_found")
+                    await conn.execute(
+                        """INSERT INTO ai_review_requests (tenant_id, request_id, state)
+                           VALUES (%s,%s,%s)""",
+                        (key[0], key[1], Jsonb(initial)),
+                    )
+                    row = dict(initial)
+                yield row, conn
+                await conn.execute(
+                    """UPDATE ai_review_requests SET state=%s, updated_at=now()
+                       WHERE tenant_id=%s AND request_id=%s""",
+                    (Jsonb(row), key[0], key[1]),
+                )
+        except psycopg.Error:
+            raise ReviewError("unavailable") from None
+
+    async def read(self, tenant_id: UUID, request_id: UUID) -> dict[str, Any]:
+        async with self.transaction(tenant_id, request_id) as (row, _conn):
+            return _read_row(row)
+
+    async def prepare(
+        self,
+        tenant_id: UUID,
+        request_id: UUID,
+        *,
+        input_fingerprint: str,
+        review_class: str,
+        subject: dict[str, Any],
+    ) -> dict[str, Any]:
+        if review_class not in REVIEW_CLASSES:
+            raise ReviewError("invalid_request")
+        if not _funding_enabled() and review_class == "aiuditor.review":
+            raise ReviewError("review_funding_exhausted")
+        initial = {
+            "stage": "prepared",
+            "input_fingerprint": input_fingerprint,
+            "review_class": review_class,
+            "subject": _subject_metadata(subject),
+            "attempts_started": 0,
+            "begun_attempts": [],
+            "measurements": {},
+            "prepared_at": _now(),
+        }
+        async with self.transaction(tenant_id, request_id, initial=initial) as (row, _conn):
+            if row.get("stage") == "complete":
+                return _read_row(row)
+            stored = row.get("input_fingerprint")
+            if stored is not None and stored != input_fingerprint:
+                raise ReviewError("input_conflict")
+            if row.get("stage") == "running":
+                raise ReviewError("conflict")
+            if row.get("stage") != "prepared":
+                row.clear()
+                row.update(initial)
+            row["prepared_at"] = _now()
+            return {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
+
+    async def begin_attempt(
+        self,
+        tenant_id: UUID,
+        request_id: UUID,
+        *,
+        attempt: int,
+        platform_only: bool,
+    ) -> dict[str, Any]:
+        if attempt not in (1, 2):
+            raise ReviewError("invalid_request")
+        async with self.transaction(tenant_id, request_id) as (row, _conn):
+            if row.get("stage") not in ("prepared", "running"):
+                raise ReviewError("conflict")
+            begun = list(row.get("begun_attempts") or [])
+            if attempt in begun:
+                raise ReviewError("attempt_conflict")
+            begun.append(attempt)
+            row["begun_attempts"] = begun
+            row["attempts_started"] = max(int(row.get("attempts_started") or 0), attempt)
+            row["stage"] = "running"
+            row["running_at"] = _now()
+            row["last_begin_platform_only"] = platform_only
+            return {"accepted": True}
+
+    async def measured(
+        self,
+        tenant_id: UUID,
+        request_id: UUID,
+        *,
+        attempt: int,
+        outcome: str,
+        model: str,
+        provider: str,
+        input_tokens: int,
+        output_tokens: int,
+        platform_only: bool,
+    ) -> dict[str, Any]:
+        if attempt not in (1, 2):
+            raise ReviewError("invalid_request")
+        if input_tokens < 0 or output_tokens < 0:
+            raise ReviewError("invalid_request")
+        async with self.transaction(tenant_id, request_id) as (row, conn):
+            if row.get("stage") != "running":
+                raise ReviewError("conflict")
+            begun = row.get("begun_attempts") or []
+            if attempt not in begun:
+                raise ReviewError("conflict")
+            review_class = row.get("review_class")
+            if review_class not in REVIEW_CLASSES:
+                raise ReviewError("conflict")
+            measurements: dict[str, Any] = dict(row.get("measurements") or {})
+            key = str(attempt)
+            if key in measurements:
+                prior = measurements[key]
+                same = (
+                    prior.get("outcome") == outcome
+                    and prior.get("model") == model
+                    and prior.get("provider") == provider
+                    and prior.get("input_tokens") == input_tokens
+                    and prior.get("output_tokens") == output_tokens
+                    and prior.get("platform_only") == _platform_only(review_class, platform_only)
+                )
+                if same:
+                    return {
+                        "cost_usd": str(prior["cost_usd"]),
+                        "platform_only": prior["platform_only"],
+                    }
+                raise ReviewError("conflict")
+            metered_platform_only = _platform_only(review_class, platform_only)
+            cost = compute_attempt_cost(
+                model=model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                outcome=outcome,
+            )
+            try:
+                await self._insert_attempt(
+                    conn,
+                    tenant_id,
+                    request_id,
+                    attempt=attempt,
+                    review_class=review_class,
+                    outcome=outcome,
+                    model=model,
+                    provider=provider,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cost_usd=cost,
+                    platform_only=metered_platform_only,
+                )
+            except Exception as exc:
+                import psycopg
+
+                if isinstance(exc, psycopg.errors.UniqueViolation):
+                    raise ReviewError("conflict") from None
+                raise
+            measured = {
+                "outcome": outcome,
+                "model": model,
+                "provider": provider,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "platform_only": metered_platform_only,
+                "cost_usd": str(cost),
+            }
+            measurements[key] = measured
+            row["measurements"] = measurements
+            return {"cost_usd": str(cost), "platform_only": metered_platform_only}
+
+    async def finish(
+        self,
+        tenant_id: UUID,
+        request_id: UUID,
+        *,
+        status: str,
+        reason: str | None,
+        attempts: int,
+        model_used: str | None,
+        usage: dict[str, Any],
+    ) -> dict[str, Any]:
+        async with self.transaction(tenant_id, request_id) as (row, conn):
+            if row.get("stage") == "complete":
+                return _read_row(row)
+            if row.get("stage") not in ("prepared", "running"):
+                raise ReviewError("conflict")
+            review_class = row.get("review_class")
+            if review_class not in REVIEW_CLASSES:
+                raise ReviewError("conflict")
+            measurements = dict(row.get("measurements") or {})
+            input_tokens = int(usage.get("input_tokens") or 0)
+            output_tokens = int(usage.get("output_tokens") or 0)
+            customer_cost = Decimal(0)
+            for entry in measurements.values():
+                if review_class == "aiuditor.review" and not entry.get("platform_only"):
+                    customer_cost += Decimal(str(entry["cost_usd"]))
+            customer_cost = _quantize(customer_cost)
+            if review_class == "aiuditor.review":
+                await self._insert_customer_usage(
+                    conn,
+                    tenant_id,
+                    request_id,
+                    review_class=review_class,
+                    status=status,
+                    subject=row.get("subject") or {},
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cost_usd=customer_cost,
+                )
+            row.update(
+                {
+                    "stage": "complete",
+                    "status": status,
+                    "reason": reason,
+                    "attempts": attempts,
+                    "model_used": model_used,
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "cost_usd": str(customer_cost if review_class == "aiuditor.review" else Decimal(0)),
+                    },
+                }
+            )
+            return _read_row(row)
+
+    @staticmethod
+    async def _insert_attempt(
+        conn,
+        tenant_id: UUID,
+        request_id: UUID,
+        *,
+        attempt: int,
+        review_class: str,
+        outcome: str,
+        model: str,
+        provider: str,
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: Decimal,
+        platform_only: bool,
+    ) -> None:
+        await conn.execute(
+            """INSERT INTO plane_ai_review_attempts
+               (tenant_id, request_id, attempt, review_class, outcome, model, provider,
+                input_tokens, output_tokens, cost_usd, platform_only)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                str(tenant_id),
+                request_id,
+                attempt,
+                review_class,
+                outcome,
+                model,
+                provider,
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                platform_only,
+            ),
+        )
+
+    @staticmethod
+    async def _insert_customer_usage(
+        conn,
+        tenant_id: UUID,
+        request_id: UUID,
+        *,
+        review_class: str,
+        status: str,
+        subject: dict[str, Any],
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: Decimal,
+    ) -> None:
+        organization_id = subject.get("organization_id")
+        user_id = subject.get("user_id")
+        await conn.execute(
+            """INSERT INTO plane_ai_review_usage
+               (tenant_id, request_id, review_class, status, organization_id, user_id,
+                input_tokens, output_tokens, cost_usd)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (tenant_id, request_id) DO NOTHING""",
+            (
+                str(tenant_id),
+                request_id,
+                review_class,
+                status,
+                organization_id,
+                user_id,
+                input_tokens,
+                output_tokens,
+                cost_usd,
+            ),
+        )
