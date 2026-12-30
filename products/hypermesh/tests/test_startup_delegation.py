@@ -146,11 +146,32 @@ def test_on_demand_queues_only_fixed_idle_grants(monkeypatch, blocked):
     maintain.assert_not_awaited()
 
 
-def test_qualification_cli_rejects_production_before_loading_store(monkeypatch):
-    from hypermesh_service import startup_qualification
-    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
-    create = MagicMock()
-    monkeypatch.setattr(startup_qualification.SqlPersistSession, "from_url", create)
-    with pytest.raises(RuntimeError):
-        asyncio.run(startup_qualification.request())
-    create.assert_not_called()
+@pytest.mark.parametrize("case,expected", [
+    ("local", 202), ("remote", 404), ("forwarded", 404), ("production", 404),
+    ("busy", 409), ("missing", 503), ("denied", 401),
+])
+def test_qualification_requires_local_test_owner(monkeypatch, case, expected):
+    from hypermesh_service import capacity_readiness, internal_auth, lease_reconciliation
+
+    request = MagicMock()
+    request.client.host = "192.0.2.1" if case == "remote" else "127.0.0.1"
+    request.headers = {"host": "127.0.0.1:8000"}
+    if case == "forwarded":
+        request.headers["forwarded"] = "external"
+    auth = MagicMock(side_effect=HTTPException(401) if case == "denied" else None)
+    monkeypatch.setattr(internal_auth, "require_internal_settle", auth)
+    monkeypatch.setattr(delegation, "enabled", lambda: case != "production")
+    sweep = AsyncMock(return_value=case != "busy")
+    monkeypatch.setattr(delegation, "reconcile", sweep)
+    monkeypatch.setattr(lease_reconciliation, "refresh_participants", AsyncMock(return_value=case != "missing"))
+    try:
+        response = asyncio.run(capacity_readiness.qualify_gateway(request))
+    except HTTPException as exc:
+        assert case == "denied" and exc.status_code == expected
+    else:
+        assert response.status_code == expected
+    if case in {"local", "busy"}:
+        auth.assert_called_once_with(request)
+        sweep.assert_awaited_once_with(request.app.state.hm_store, on_demand=True)
+    else:
+        sweep.assert_not_awaited()

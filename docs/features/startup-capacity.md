@@ -144,7 +144,10 @@ data. This check does not reserve slots or establish placement eligibility.
 ## On-demand TEST qualification
 
 The Infra TEST workflow can invoke `python -m hypermesh_service.startup_qualification`
-inside the running Plane container before minute 50 UTC. It requests the same
+inside the running Plane container before minute 50 UTC. The command calls
+POST `/api/v1/hypermesh/internal/test/qualify-gateway` on IPv4 loopback
+with the internal token. The TEST-only handler uses the running capacity
+pool. HTTP 202 confirms a sweep, not lease activation. It requests the same
 two grants under the sweep lock, with no caller-selected device or recipient.
 Both memberships and shared capacity must be present. An existing offer,
 paid lease, live workload or lab reservation prevents competing placement.

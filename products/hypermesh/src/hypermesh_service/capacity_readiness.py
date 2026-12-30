@@ -43,11 +43,15 @@ def verified(capacity):
             all(timedelta(0) <= now - seen <= timedelta(seconds=window) for _, seen, _ in labs.values()))
 
 
+def local_request(request):
+    return (request.client is not None and request.client.host == "127.0.0.1"
+            and request.headers.get("host") == "127.0.0.1:8000"
+            and not any(key in request.headers for key in ("forwarded", "x-forwarded-for", "x-forwarded-host")))
+
+
 @router.get("/hypermesh/internal/test/capacity-ready")
 def readiness(request: Request):
-    if (not request.client or request.client.host != "127.0.0.1"
-            or request.headers.get("host") != "127.0.0.1:8000"
-            or any(key in request.headers for key in ("forwarded", "x-forwarded-for", "x-forwarded-host"))):
+    if not local_request(request):
         return Response(status_code=404)
     try:
         ready = verified(request.app.state.hm_store.shared_capacity)
@@ -55,3 +59,22 @@ def readiness(request: Request):
         # Never expose identity, connection or inventory details in probe output.
         ready = False
     return Response(status_code=204 if ready else 503, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/hypermesh/internal/test/qualify-gateway")
+async def qualify_gateway(request: Request):
+    from hypermesh_service import startup_delegation
+    from hypermesh_service.internal_auth import require_internal_settle
+    from hypermesh_service.lease_reconciliation import refresh_participants
+
+    if not local_request(request) or not startup_delegation.enabled():
+        return Response(status_code=404)
+    require_internal_settle(request)
+    store = request.app.state.hm_store
+    try:
+        if not store.shared_capacity or not await refresh_participants(store):
+            return Response(status_code=503)
+        accepted = await startup_delegation.reconcile(store, on_demand=True)
+    except Exception:
+        return Response(status_code=503)
+    return Response(status_code=202 if accepted else 409)
