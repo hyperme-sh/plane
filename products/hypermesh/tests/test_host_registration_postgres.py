@@ -680,7 +680,9 @@ async def test_onboarding_certificate_is_atomic_immutable_and_owner_bound(plane,
             selected = await pick_device_with_grace(store, tenant, request)
             assert selected.id == device_id and selected.sell_state == "n/a"
             run = await session.get(HypermeshOnboardingRun,uuid.UUID(query["run_id"]))
-            assert run.evidence==evidence and run.approved_by==person["subject"]
+            stored = evidence.copy()
+            stored["image_digest"] = stored.pop("image_ref")
+            assert run.evidence == stored and run.approved_by == person["subject"]
             device.owner_close_requested_at = datetime.now(UTC)
             await session.commit()
         assert (await client.post(prefix+"/activation",headers=hdr,json=query)).status_code==409
