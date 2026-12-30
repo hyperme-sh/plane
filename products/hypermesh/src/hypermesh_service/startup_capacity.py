@@ -295,7 +295,7 @@ def delegated_candidates(store, scope, recipients, eligible, certified, now):
         if (device.tenant_id != TENANT or device.host_org_id != PRIMARY
                 or device.role != PlaneRole.HOST or device.archived_at is not None):
             continue
-        if assessment(store, [device], scope.catalog, eligible, certified, now) == "candidate":
+        if assessment(store, [device], scope.catalog, eligible, certified, now) in ("candidate", "tunnel_pending"):
             yield device.id
 
 

@@ -7,7 +7,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from hypermesh_service.domain.models import Lease, LeaseKind, LeaseStatus, PlaneRole, TunnelStatus
+from hypermesh_service.domain.models import Lease, LeaseKind, LeaseStatus, PlaneRole, SellState, TunnelStatus
 from hypermesh_service.startup_capacity import (
     HOST_SUBJECT, PRIMARY, SCOPES, TENANT, certified_catalog_ids_by_device,
     delegated_candidates, delegation_bindings, host_state, list_renter_host_devices,
@@ -85,11 +85,13 @@ def still_eligible(store, lease, bound, certified, now):
         return False
     device = store.devices_for(TENANT).get(lease.device_id)
     entry = store.catalog_for(TENANT).get(scope.catalog)
+    allowed = ("candidate", "tunnel_pending") if lease.status in (LeaseStatus.PAID, LeaseStatus.STARTING) else ("candidate",)
     return bool(device and device.tenant_id == TENANT and device.host_org_id == PRIMARY
                 and device.role == PlaneRole.HOST and not device.archived_at and not device.reboot_required and not device.selling_held
                 and device.class_id == scope.hardware and entry and entry.tenant_id == TENANT and entry.certified
                 and entry.class_id == scope.hardware and scope.catalog in certified.get(device.id, ())
-                and host_state(store, device, now, current=lease.id) == "candidate")
+                and device.sell_state == SellState.SELLING
+                and host_state(store, device, now, current=lease.id) in allowed)
 
 
 def recipient_keys(request, store, scope):
@@ -105,6 +107,9 @@ async def authorized(store, lease, now):
     if not enabled() or lease.status not in (LeaseStatus.STARTING, LeaseStatus.ACTIVE):
         return False
     if not still_eligible(store, lease, recipients(store), certified_catalog_ids_by_device(store, TENANT), now):
+        return False
+    device = store.devices_for(TENANT)[lease.device_id]
+    if host_state(store, device, now, current=lease.id) != "candidate":
         return False
     peer = store.tunnel_for_lease(TENANT, lease.id)
     gateway = store.primary_gateway(TENANT)
@@ -168,6 +173,10 @@ async def reconcile(store):
                     await maintain(store, row, bound, certified, now)
                 except Exception:
                     LOG.warning("TEST delegation reconciliation pending for %s", row.id)
+        # Leave the first five minutes of each hour for paid checkout.
+        # Existing commitments are always maintained above.
+        if now.minute < 5:
+            return
         for name, scope in SCOPES.items():
             if scope not in bound or scope.catalog in busy or store.shared_capacity is None:
                 continue
