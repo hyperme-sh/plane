@@ -11,7 +11,6 @@ from typing import Any
 from uuid import UUID
 
 REVIEW_CLASSES = frozenset({"aiuditor.review", "aiuditor.internal_evaluation"})
-STALE_SECONDS = int(os.getenv("AI_REVIEW_SESSION_STALE_SECONDS", "900"))
 
 
 class ReviewError(Exception):
@@ -40,6 +39,14 @@ def _now() -> int:
 
 def _quantize(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
+
+
+def _cost_str(value: Decimal) -> str:
+    return format(_quantize(value).normalize(), "f")
+
+
+def _stale_seconds() -> int:
+    return int(os.getenv("AI_REVIEW_SESSION_STALE_SECONDS", "900"))
 
 
 def _subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:
@@ -104,7 +111,7 @@ def _stale(row: dict[str, Any]) -> bool:
     marker = row.get("running_at") if stage == "running" else row.get("prepared_at")
     if type(marker) is not int:
         return False
-    return _now() - marker > STALE_SECONDS
+    return _now() - marker > _stale_seconds()
 
 
 def _read_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -326,11 +333,11 @@ class PostgresReviewJournal:
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "platform_only": metered_platform_only,
-                "cost_usd": str(cost),
+                "cost_usd": _cost_str(cost),
             }
             measurements[key] = measured
             row["measurements"] = measurements
-            return {"cost_usd": str(cost), "platform_only": metered_platform_only}
+            return {"cost_usd": _cost_str(cost), "platform_only": metered_platform_only}
 
     async def finish(
         self,
@@ -381,7 +388,7 @@ class PostgresReviewJournal:
                     "usage": {
                         "input_tokens": input_tokens,
                         "output_tokens": output_tokens,
-                        "cost_usd": str(customer_cost if review_class == "aiuditor.review" else Decimal(0)),
+                        "cost_usd": _cost_str(customer_cost if review_class == "aiuditor.review" else Decimal(0)),
                     },
                 }
             )
