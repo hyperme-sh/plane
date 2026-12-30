@@ -416,6 +416,54 @@ async def test_automatic_producer_uses_required_sustained_protocol(setup):
     assert job.suite_id == s.PROTOCOL and job.kind is JobKind.PATH_B
 
 
+def test_host_certification_schema_preserves_client_fields():
+    from hypermesh_service.domain.models import PathBDeviceRuns, PathBRun
+
+    history = PathBDeviceRuns.model_json_schema()
+    assert history["title"] == "Host certification history"
+    assert history["properties"]["path_b_state"]["title"] == "Host certification status"
+    assert history["properties"]["last_path_b_at"]["title"] == "Last Host certification time"
+    assert PathBRun.model_json_schema()["title"] == "Host certification run"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hardware", ["agx-large", "nx-volume"])
+async def test_unmanaged_jetson_with_signature_requires_matching_approval(setup, monkeypatch, hardware):
+    from hypermesh_service import certification_shape_registry as registry
+    from hypermesh_service.certification_shape import reconcile_shape_intake
+    from hypermesh_service.domain.models import HardwareClassId, PathBState
+    from hypermesh_service.seed import CATALOG_LLAMA_8B_NX
+
+    monkeypatch.delenv("PLANE_TEST_MANAGED_LABS", raising=False)
+    store, device, now, program = setup
+    device = device.model_copy(update={
+        "class_id": HardwareClassId(hardware), "hardware_shape_signature": A,
+        "last_path_b_at": None, "path_b_state": PathBState.UNCERTIFIED,
+        "sell_state": SellState.NA,
+        "path_a": device.path_a.model_copy(update={"approved_shape_signature": None}),
+    })
+    catalog = store.catalog_for(device.tenant_id)
+    target = CATALOG_LLAMA_8B_NX if hardware == "nx-volume" else CATALOG_LLAMA_8B
+    catalog[target] = catalog[CATALOG_LLAMA_8B].model_copy(update={
+        "id": target, "class_id": device.class_id, "certified": True,
+    })
+    devices = store.devices_for(device.tenant_id)
+    devices[device.id] = device
+    approval = AsyncMock(return_value=True)
+    monkeypatch.setattr(registry, "approved", approval)
+    assert await s.automatic_renew(store, device, now=now, program=program) is None
+    devices[device.id] = reconcile_shape_intake(device, True)
+    approval.return_value = False
+    assert await s.automatic_renew(store, devices[device.id], now=now, program=program) is None
+    approval.return_value = True
+    job = await s.automatic_renew(store, devices[device.id], now=now, program=program)
+    assert job.kind is JobKind.PATH_B
+    assert job.catalog_id == target
+    assert job.lab_binding["hardware_shape_signature"] == A
+    assert not certification_current(devices[device.id], now=now)
+    assert devices[device.id].sell_state is SellState.NA
+
+
 @pytest.mark.asyncio
 async def test_unpaused_matching_shape_can_establish_sustained_reference(setup, monkeypatch):
     from hypermesh_service import certification_shape_registry as registry

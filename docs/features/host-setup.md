@@ -24,7 +24,7 @@ The lookup never provisions accounts, bindings, roles or devices.
 
 ## Recovery after maintenance or failed activation
 
-A registered Host with green Path B may probe its existing idle WireGuard peer
+A registered Host with current Host certification may probe its existing idle WireGuard peer
 while draining after maintenance or reporting selling after a failed start.
 Plane rechecks identity, class, holds and loaded work under the allocation lock.
 Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
@@ -133,6 +133,22 @@ A newer scorecard wins, and the pair reader rejects a fleet scorecard for a
 superseded revision. This does not renew the device certificate, change selling
 or supply a reservation. Placement still requires a current device certificate,
 matching environment, class and sustained measurement.
+
+### Sustained Host certification
+
+Catalog benchmarks measure a model on a hardware class. Host certification
+checks one enrolled device in its current software environment. Each Jetson
+class needs its own initial measurement if it lacks a sustained reference.
+
+For an unmanaged Host reporting a hardware signature, Plane requires a
+matching intake signature and registry approval before establishing that
+reference. Managed TEST enrollment applies only to the declared device.
+A fresh heartbeat from an idle Host that supports the measurement protocol
+can trigger a sustained run. Queuing the run leaves the selling choice
+unchanged. The Host still needs to pass.
+
+Read results at `/devices/{id}/certification/runs`. Existing clients can
+continue reading `path_b_state` and `last_path_b_at`.
 
 ### Automatic fleet dispatch
 
