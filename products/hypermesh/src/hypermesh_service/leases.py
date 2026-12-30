@@ -324,6 +324,7 @@ def list_renter_host_devices(
     catalog_id: str | None = None,
     *,
     self_use_device_id: uuid.UUID | None = None,
+    exclusion_report: dict[str, str] | None = None,
     include_stale: bool = False,
     include_leased: bool = False,
     allow_halo_vulkan: bool = False,
@@ -364,7 +365,7 @@ def list_renter_host_devices(
         elif device.reboot_required:
             reason = "reboot_required"
         elif device.private_host and device.id != self_use_device_id:
-            reason = "private_host"
+            reason = "not_selling"  # Keep the owner choice out of renter diagnostics.
         elif device.selling_held:
             reason = "selling_hold"
         elif device.sell_state is not SellState.SELLING and not (
@@ -394,6 +395,8 @@ def list_renter_host_devices(
             excluded[str(device.id)] = reason
         else:
             out.append(device)
+    if exclusion_report is not None:
+        exclusion_report.update(excluded)
     if not out:
         logger.info(
             "renter host eligibility empty tenant=%s catalog=%s excluded=%s",
