@@ -21,10 +21,15 @@ class GitHubTestStore:
         if close:
             await close()
 
-    def snapshot(self) -> tuple[bytes, datetime]:
+    def snapshot(self, release_id: str | None = None) -> tuple[bytes, datetime]:
         try:
-            with self.path.open("rb") as stream:
+            path = self.path if release_id is None else self.path.with_name(release_id + ".json")
+            with path.open("rb") as stream:
                 raw = stream.read(MAX_MANIFEST_BYTES + 1)
+        except FileNotFoundError:
+            if release_id is not None:
+                raise
+            raise UpdateSourceUnavailable("storage_unreachable") from None
         except OSError:
             raise UpdateSourceUnavailable("storage_unreachable") from None
         if len(raw) > MAX_MANIFEST_BYTES:
@@ -39,7 +44,8 @@ class GitHubTestStore:
             raise ManifestRejected("clock")
         parsed = parse_manifest(index, "test")
         required = {"release.json", "checksums.txt", "checksums.txt.sig"}
-        required.update(f"hypermesh-agent_{parsed.version}_{platform}"
+        required.update(f"hypermesh-{kind}_{parsed.version}_{platform}"
+                        for kind in ("agent", "deploy")
                         for platform in ("linux_arm64", "linux_amd64", "darwin_arm64"))
         if not required.issubset({item.name for item in parsed.artifacts}):
             raise ManifestRejected("artifacts")
@@ -55,7 +61,13 @@ class GitHubTestStore:
         if name == "channels/test.json":
             return self.snapshot()[0]
         if name.startswith("test/"):
-            index, _ = self.snapshot()
+            parts = name.split("/")
+            if len(parts) != 3 or parts[2] != "release.json" or not public_release_id("test", parts[1]):
+                return None
+            try:
+                index, _ = self.snapshot(parts[1])
+            except FileNotFoundError:
+                return None
             release = parse_manifest(index, "test")
             return index if name == f"test/{release.release_id}/release.json" else None
         return await self.other.read_blob(name)

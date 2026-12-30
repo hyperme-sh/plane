@@ -784,7 +784,7 @@ async def test_update_rate_limit_is_per_device(http_client, app, tenant_headers,
 
 
 @pytest.mark.asyncio
-async def test_github_test_archive(monkeypatch, tmp_path, http_client, app, agent):
+async def test_github_test_archive(monkeypatch, tmp_path, http_client, app, agent, tenant_headers):
     from hypermesh_service.updates.source import resolve_agent_updates
 
     path = tmp_path / "test.json"
@@ -793,11 +793,16 @@ async def test_github_test_archive(monkeypatch, tmp_path, http_client, app, agen
     monkeypatch.delenv("HYPERMESH_UPDATE_STORAGE_ACCOUNT", raising=False)
     manifest = json.loads(release_manifest("test"))
     manifest["artifacts"].append(dict(manifest["artifacts"][-1], name="hypermesh-agent_0.0.0_darwin_arm64"))
+    for target in ("linux_arm64", "linux_amd64", "darwin_arm64"):
+        manifest["artifacts"].append(dict(manifest["artifacts"][-1], name=f"hypermesh-deploy_0.0.0_{target}"))
     record = {"published_at": FIXED.isoformat(), "channel": manifest}
+    (tmp_path / f"{TEST_RELEASE_ID}.json").write_text(json.dumps(record))
     path.write_text(json.dumps(record))
     runtime = resolve_agent_updates()
     monkeypatch.setattr(app.state, "agent_updates", runtime, raising=False)
-    assert (await http_client.get(f"{UPDATES}/test", params=device_query())).status_code == 401
+    missing = await http_client.get(f"{UPDATES}/test", params=device_query(),
+                                    headers={"X-Tenant-ID": tenant_headers["X-Tenant-ID"]})
+    assert missing.status_code == 401
     result = await http_client.get(f"{UPDATES}/test", headers=agent, params=device_query())
     assert result.status_code == 200
     for artifact in result.json()["artifacts"]:
@@ -806,6 +811,7 @@ async def test_github_test_archive(monkeypatch, tmp_path, http_client, app, agen
     assert await runtime.source.channel_build("test") == (TEST_BUILD, FIXED)
     with pytest.raises(UpdateSourceUnavailable):
         await runtime.source.release("prod")
+    await runtime.source.public_index("test")
     manifest["build"] += 1
     with pytest.raises(ManifestRejected):
         path.write_text(json.dumps(record))
@@ -813,6 +819,8 @@ async def test_github_test_archive(monkeypatch, tmp_path, http_client, app, agen
     manifest["release_id"] = f"{TEST_BUILD+1}-{COMMIT[:12]}"
     path.write_text(json.dumps(record))
     assert (await runtime.source.release("test")).build == TEST_BUILD + 1
+    old = await runtime.source.public_artifact("test", TEST_RELEASE_ID, "release.json")
+    assert old.endswith(f"/test-{TEST_RELEASE_ID}/release.json")
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "prod")
     with pytest.raises(UpdateSourceUnavailable):
         await resolve_agent_updates().source.release("test")
