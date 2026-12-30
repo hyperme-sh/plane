@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import text
 
 from hypermesh_service import lab_heartbeat_windows
+from hypermesh_service.maintenance_readiness import MAINTENANCE
 from hypermesh_service.managed_lab_fixture import CLASSES, aliases
 from hypermesh_service.startup_capacity import TENANT
 
@@ -24,7 +25,7 @@ SCOPE = text("""
 """)
 
 
-def verified(capacity):
+def verified(capacity, *, maintenance=False):
     if not capacity or not capacity.database_source or len(CLASSES) != 5 or set(aliases()) != set(CLASSES):
         return False
     _, window, labs = lab_heartbeat_windows.sample()
@@ -36,6 +37,8 @@ def verified(capacity):
     with capacity.engine.begin() as db:
         db.execute(text("SET TRANSACTION READ ONLY"))
         if db.scalar(SCOPE) is not True:
+            return False
+        if maintenance and db.scalar(text(MAINTENANCE)) is not True:
             return False
         rows = db.execute(text("SELECT tenant_id, device_id FROM host_capacity.my_devices() LIMIT 6")).all()
     now = datetime.now(UTC)
@@ -51,10 +54,19 @@ def local_request(request):
 
 @router.get("/hypermesh/internal/test/capacity-ready")
 def readiness(request: Request):
+    return _probe(request, maintenance=False)
+
+
+@router.get("/hypermesh/internal/test/maintenance-ready")
+def maintenance_readiness(request: Request):
+    return _probe(request, maintenance=True)
+
+
+def _probe(request, *, maintenance):
     if not local_request(request):
         return Response(status_code=404)
     try:
-        ready = verified(request.app.state.hm_store.shared_capacity)
+        ready = verified(request.app.state.hm_store.shared_capacity, maintenance=maintenance)
     except Exception:
         # Never expose identity, connection or inventory details in probe output.
         ready = False

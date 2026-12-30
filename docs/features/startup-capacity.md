@@ -158,3 +158,13 @@ activation, ticket delivery and cleanup. A retry in the same hour reuses the
 contract identity and cannot extend the hour. Already active commitments
 are left alone. The workflow checks both Gateway model lists independently.
 A successful sweep alone does not establish visibility or tenant isolation.
+
+### TEST maintenance readiness
+
+On the Plane loopback interface, GET `/api/v1/hypermesh/internal/test/maintenance-ready`
+requires the same scoped login and five fresh participant pairs as `capacity-ready`.
+In that read-only transaction it also checks that the TEST role can execute
+`host_capacity.maintenance(uuid,uuid,uuid,text)`. A 204 confirms readiness.
+If discovery passes but this check returns 503, verify the maintenance migration
+and TEST grant. The probe never calls the function or reserves a slot.
+Ordinary placement and the existing discovery probe are unchanged.

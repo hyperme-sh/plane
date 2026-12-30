@@ -453,6 +453,10 @@ def test_capacity_probe_requires_exact_fresh_scoped_discovery(monkeypatch):
     query = db.execute.return_value.all
     query.return_value = rows[::-1]
     assert probe.verified(pool)
+    db.scalar.side_effect = [True, False, True, True]
+    assert not probe.verified(pool, maintenance=True)
+    assert probe.verified(pool, maintenance=True)
+    db.scalar.side_effect = None
     assert str(db.execute.call_args_list[0].args[0]) == "SET TRANSACTION READ ONLY"
     for invalid in (rows[:-1], rows + rows[:1], rows[1:] + rows[1:2], [(uuid4(), rows[0][1]), *rows[1:]]):
         query.return_value = invalid
@@ -483,3 +487,19 @@ def test_capacity_probe_local_only(monkeypatch):
     request.client.host = "192.0.2.1"
     assert probe.readiness(request).status_code == 404
     assert check.call_count == 2
+
+def test_maintenance_probe_is_separate_and_local(monkeypatch):
+    from hypermesh_service import capacity_readiness as probe
+
+    request = MagicMock()
+    request.client.host = "127.0.0.1"
+    request.headers = {"host": "127.0.0.1:8000"}
+    check = MagicMock(side_effect=[False, True, RuntimeError("private")])
+    monkeypatch.setattr(probe, "verified", check)
+    assert probe.maintenance_readiness(request).status_code == 503
+    check.assert_called_once_with(request.app.state.hm_store.shared_capacity, maintenance=True)
+    assert probe.maintenance_readiness(request).status_code == 204
+    assert probe.maintenance_readiness(request).body == b""
+    request.headers["forwarded"] = "external"
+    assert probe.maintenance_readiness(request).status_code == 404
+    assert check.call_count == 3
