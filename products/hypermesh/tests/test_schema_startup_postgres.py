@@ -1270,24 +1270,29 @@ def test_conversation_messages_postgres(owner_schema, monkeypatch):
     app = FastAPI()
     app.include_router(convo.router)
     app.state.hm_persist = SimpleNamespace(engine=engine)
-    author = dict(
-        person=dict(principal="a" * 64),
-        assurance="owner-fallback",
+    dotted = "f" * 64 + "." + "e" * 64
+    principal_a = dotted
+    principal_b = "a" * 64 + "." + "b" * 64
+    person_author = dict(
+        person=dict(principal=dotted),
+        assurance="bound",
         origin=dict(kind="sea", network="s3r.ch"),
     )
-    principal_a = "f" * 64 + "." + "e" * 64
-    principal_b = "a" * 64 + "." + "b" * 64
     scope = dict(tenant=tenant, conversation_id="squad-forum")
+    mention_targets = [
+        dict(principal=principal_b),
+        dict(owner_principal=principal_a, bot_name="ally"),
+    ]
     append = dict(
         scope,
-        author=author,
+        author=person_author,
         text="first",
-        mentions=[],
+        mentions=mention_targets,
         client_message_id="cm-1",
         idempotency_principal=principal_a,
     )
     fallback_author = dict(
-        bot_pair=dict(owner_principal="d" * 64, bot_name="helper"),
+        bot_pair=dict(owner_principal=dotted, bot_name="helper"),
         assurance="owner-fallback",
         origin=dict(kind="sea", network="s3r.ch"),
     )
@@ -1303,6 +1308,20 @@ def test_conversation_messages_postgres(owner_schema, monkeypatch):
         assert replay["message"]["message_id"] == first["message"]["message_id"]
         conflict = append | {"text": "changed"}
         assert client.post("append", json=conflict).status_code == 409
+        bot_conflict = append | {"author": fallback_author}
+        assert client.post("append", json=bot_conflict).status_code == 409
+        name_conflict = append | {
+            "author": dict(
+                fallback_author,
+                bot_pair=dict(owner_principal=dotted, bot_name="other-bot"),
+            )
+        }
+        assert client.post("append", json=name_conflict).status_code == 409
+        assert client.post("append", json=append).json()["replay"] is True
+        unknown_cursor = convo.encode_cursor(99)
+        assert (
+            client.post("read", json=dict(scope, after_cursor=unknown_cursor)).status_code == 422
+        )
         other_caller = append | {"idempotency_principal": principal_b}
         assert client.post("append", json=other_caller).json()["replay"] is False
         fallback = client.post(
@@ -1312,7 +1331,7 @@ def test_conversation_messages_postgres(owner_schema, monkeypatch):
         assert fallback["author"]["assurance"] == "owner-fallback"
         second = client.post(
             "append",
-            json=dict(scope, author=author, text="second", mentions=[]),
+            json=dict(scope, author=person_author, text="second", mentions=[]),
         ).json()["message"]
         page = client.post("read", json=dict(scope, limit=1)).json()
         assert len(page["messages"]) == 1

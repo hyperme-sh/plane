@@ -10,24 +10,40 @@ from pydantic import ValidationError
 from hypermesh_service import conversation_messages as messages
 
 DOTTED = "a" * 64 + "." + "b" * 64
+OTHER = "c" * 64 + "." + "d" * 64
 
 
 def _person_author(**changes):
     base = dict(
-        person=dict(principal="c" * 64),
+        person=dict(principal=DOTTED),
         assurance="bound",
         origin=dict(kind="sea", network="s3r.ch"),
     )
     return base | changes
 
 
-def _fallback_bot(**changes):
+def _fallback_bot(bot_name="cursor-worker", owner=None, **changes):
     base = dict(
-        bot_pair=dict(owner_principal="d" * 64, bot_name="cursor-worker"),
+        bot_pair=dict(owner_principal=owner or OTHER, bot_name=bot_name),
         assurance="owner-fallback",
         origin=dict(kind="sea", network="s3r.ch"),
     )
     return base | changes
+
+
+def test_dotted_sea_principal_is_accepted():
+    tenant = uuid4()
+    scope = dict(tenant=tenant, conversation_id="forum-one", text="hello", mentions=[])
+    messages.Append(**scope, author=_person_author())
+    messages.Append(
+        tenant=tenant,
+        conversation_id="forum-one",
+        text="hello",
+        author=_fallback_bot(),
+        mentions=[dict(principal=OTHER)],
+    )
+    with pytest.raises(ValidationError):
+        messages.Append(**scope, author=_person_author(person=dict(principal="c" * 64)))
 
 
 def test_append_schema_requires_xor_author():
@@ -56,7 +72,7 @@ def test_owner_fallback_requires_bot_pair():
     messages.Append(
         **scope,
         author=dict(
-            bot_pair=dict(owner_principal="e" * 64, bot_name="x"),
+            bot_pair=dict(owner_principal=OTHER, bot_name="x"),
             assurance="bound",
             origin=dict(kind="oauth", issuer="https://issuer.example", subject="sub"),
         ),
@@ -75,11 +91,54 @@ def test_client_message_id_requires_caller_principal():
 
 def test_mention_shape_is_exclusive():
     with pytest.raises(ValidationError):
-        messages.Mention(principal="a" * 64, owner_principal="b" * 64, bot_name="x")
+        messages.Mention(principal=DOTTED, owner_principal=OTHER, bot_name="x")
     with pytest.raises(ValidationError):
-        messages.Mention(owner_principal="b" * 64)
-    messages.Mention(principal="a" * 64)
-    messages.Mention(owner_principal="b" * 64, bot_name="worker")
+        messages.Mention(owner_principal=OTHER)
+    messages.Mention(principal=DOTTED)
+    messages.Mention(owner_principal=OTHER, bot_name="worker")
+
+
+def test_mentions_match_handles_multiple_mentions():
+    stored = [
+        {"principal": OTHER},
+        {"principal": DOTTED},
+    ]
+    expected = messages.canonical_mentions(
+        [messages.Mention(principal=OTHER), messages.Mention(principal=DOTTED)]
+    )
+    assert messages.mentions_match(stored, expected)
+    assert messages.mentions_match(list(reversed(stored)), expected)
+
+
+def test_payload_idempotency_includes_author():
+    row = SimpleNamespace(
+        body="hello",
+        reply_to=None,
+        mentions=[],
+        author=_person_author(),
+    )
+    assert messages.payload_matches(
+        row,
+        text="hello",
+        reply_to=None,
+        mentions=[],
+        author=messages.canonical_author(messages.Author(**_person_author())),
+    )
+    assert not messages.payload_matches(
+        row,
+        text="hello",
+        reply_to=None,
+        mentions=[],
+        author=messages.canonical_author(messages.Author(**_fallback_bot())),
+    )
+    row.author = _fallback_bot(bot_name="first")
+    assert not messages.payload_matches(
+        row,
+        text="hello",
+        reply_to=None,
+        mentions=[],
+        author=messages.canonical_author(messages.Author(**_fallback_bot(bot_name="second"))),
+    )
 
 
 def test_cursor_round_trip_and_invalid():

@@ -41,9 +41,13 @@ start at the oldest retained message.
 When `client_message_id` is present, `idempotency_principal` is required and
 scopes the key per caller principal as the public contract defines. The same
 tenant, conversation, principal and `client_message_id` returns the original row
-when `text`, `reply_to` and the sorted mention list match. A reuse with a
-different payload returns 409 `idempotency_conflict`. Different principals may
-reuse the same `client_message_id` without collision.
+when `text`, `reply_to`, the stored `author` (including `fallback_bot_name` via
+`bot_pair.bot_name` on `owner-fallback` posts), and the sorted mention list
+match. A reuse with a different payload returns 409 `idempotency_conflict`.
+Different principals may reuse the same `client_message_id` without collision.
+
+`read` rejects syntactically valid cursors that do not identify an existing
+message position in the requested conversation with 422 `invalid_cursor`.
 
 ## Limits and failures
 

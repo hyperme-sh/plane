@@ -23,7 +23,7 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
 CursorStr = Annotated[str, Field(min_length=1, max_length=24)]
 ConversationId = Annotated[str, Field(pattern=r"^[!-~]{1,256}$")]
-Principal = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{64}$")]
+SeaPrincipal = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{64}[.][A-Za-z0-9_-]{64}$")]
 CallerPrincipal = Annotated[str, Field(min_length=64, max_length=129, pattern=r"^[^\x00]+$")]
 BotName = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\x00]+$")]
 
@@ -35,12 +35,12 @@ class Scope(BaseModel):
 
 class Person(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    principal: Principal
+    principal: SeaPrincipal
 
 
 class BotPair(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    owner_principal: Principal
+    owner_principal: SeaPrincipal
     bot_name: BotName
 
 
@@ -77,8 +77,8 @@ class Author(BaseModel):
 
 class Mention(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    principal: Principal | None = None
-    owner_principal: Principal | None = None
+    principal: SeaPrincipal | None = None
+    owner_principal: SeaPrincipal | None = None
     bot_name: BotName | None = None
 
     @model_validator(mode="after")
@@ -140,23 +140,52 @@ def decode_cursor(value: str) -> int:
         raise HTTPException(422, "invalid_cursor") from exc
 
 
+def mention_sort_key(row: dict) -> str:
+    return json.dumps(row, sort_keys=True)
+
+
 def canonical_mentions(mentions: list[Mention]) -> list[dict]:
     rows = [mention.model_dump(exclude_none=True) for mention in mentions]
-    return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True))
+    return sorted(rows, key=mention_sort_key)
 
 
-def mentions_match(stored, expected: list[dict]) -> bool:
+def normalize_mentions(stored) -> list[dict]:
     if not isinstance(stored, list):
-        return False
-    normalized = sorted(
+        return []
+    rows = [
         {key: value for key, value in item.items() if value is not None}
         for item in stored
         if isinstance(item, dict)
-    )
-    return normalized == expected
+    ]
+    return sorted(rows, key=mention_sort_key)
 
 
-def payload_matches(existing, *, text: str, reply_to: UUID | None, mentions: list[dict]) -> bool:
+def mentions_match(stored, expected: list[dict]) -> bool:
+    return normalize_mentions(stored) == expected
+
+
+def canonical_author(author: Author) -> dict:
+    return author.model_dump(exclude_none=True)
+
+
+def author_match(stored, expected: dict) -> bool:
+    if not isinstance(stored, dict):
+        return False
+    try:
+        stored_canon = canonical_author(Author.model_validate(stored))
+    except Exception:
+        return False
+    return json.dumps(stored_canon, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def payload_matches(
+    existing,
+    *,
+    text: str,
+    reply_to: UUID | None,
+    mentions: list[dict],
+    author: dict,
+) -> bool:
     stored_reply = existing.reply_to
     if stored_reply is not None and not isinstance(stored_reply, UUID):
         stored_reply = UUID(str(stored_reply))
@@ -164,7 +193,21 @@ def payload_matches(existing, *, text: str, reply_to: UUID | None, mentions: lis
         existing.body == text
         and stored_reply == reply_to
         and mentions_match(existing.mentions, mentions)
+        and author_match(existing.author, author)
     )
+
+
+def require_known_cursor(db, tenant: str, conversation_id: str, position: int) -> None:
+    if position == 0:
+        return
+    if not db.scalar(
+        text("""
+            SELECT 1 FROM conversation_messages
+            WHERE tenant_id=:tenant AND conversation_id=:conversation_id AND position=:position
+        """),
+        {"tenant": tenant, "conversation_id": conversation_id, "position": position},
+    ):
+        raise HTTPException(422, "invalid_cursor")
 
 
 def author_message(existing) -> dict:
@@ -243,6 +286,7 @@ def register(request: Request, body: Register):
 @router.post("/append")
 def append(request: Request, body: Append):
     expected_mentions = canonical_mentions(body.mentions)
+    expected_author = canonical_author(body.author)
     with tenant_transaction(request, body) as db:
         tenant = str(body.tenant)
         ensure_registered(db, tenant, body.conversation_id)
@@ -260,6 +304,7 @@ def append(request: Request, body: Append):
                     text=body.text,
                     reply_to=body.reply_to,
                     mentions=expected_mentions,
+                    author=expected_author,
                 ):
                     raise HTTPException(409, "idempotency_conflict")
                 return result(message=author_message(existing), replay=True)
@@ -274,7 +319,7 @@ def append(request: Request, body: Append):
         insert = params | {
             "position": position,
             "message_id": str(message_id),
-            "author": json.dumps(body.author.model_dump()),
+            "author": json.dumps(expected_author),
             "reply_to": str(body.reply_to) if body.reply_to else None,
             "mentions": json.dumps(expected_mentions),
             "body": body.text,
@@ -303,6 +348,7 @@ def append(request: Request, body: Append):
                 text=body.text,
                 reply_to=body.reply_to,
                 mentions=expected_mentions,
+                author=expected_author,
             ):
                 raise HTTPException(409, "idempotency_conflict")
             return result(message=author_message(existing), replay=True)
@@ -323,8 +369,10 @@ def read(request: Request, body: Read):
         raise HTTPException(422, "page_too_large")
     after = decode_cursor(body.after_cursor) if body.after_cursor else 0
     with tenant_transaction(request, body) as db:
+        tenant = str(body.tenant)
+        require_known_cursor(db, tenant, body.conversation_id, after)
         params = {
-            "tenant": str(body.tenant),
+            "tenant": tenant,
             "conversation_id": body.conversation_id,
             "after": after,
             "limit": body.limit + 1,
