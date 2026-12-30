@@ -71,3 +71,5 @@ Both operations refuse malformed input with 422, invalid service or domain
 authorization with 403, stale or inconsistent state and contention with
 409, and unavailable configuration or persistence with 503. After any
 failure or lost response, discard the result and start a fresh evaluation.
+
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.

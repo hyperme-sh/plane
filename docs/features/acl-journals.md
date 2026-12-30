@@ -150,3 +150,5 @@ digest and objectId. Repeating it returns the same pointer. On conflict (409)
 read again under fresh authority. Only published pointers authorize candidate
 lookup. ACL verifies the selected ciphertext against the returned digest.
 Rejected uploads can leave unreferenced data in Storage.
+
+See [Squad decision deadlines](https://github.com/hyperme-sh/docs/blob/main/design/squad-agent-workers.md#squad-decision-deadlines) for the shared timing and commit rules.
