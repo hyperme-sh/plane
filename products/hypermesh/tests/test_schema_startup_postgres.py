@@ -3678,9 +3678,9 @@ def test_obligation_fixture_postgres(owner_schema, monkeypatch):
         db.exec_driver_sql(ddl[ddl.index("CREATE TABLE payment_obligation_handoffs"):
                                ddl.index("CREATE TABLE payment_settlement_intents")])
         db.exec_driver_sql((migrations / "0080.sql").read_text())
-        db.execute(scope, {"tenant": fixture.TENANT})
-        fixture.prepare_obligations(db)
-        fixture.prepare_obligations(db)
+        db.exec_driver_sql((migrations / "0053.sql").read_text())
+    for _ in range(2):
+        fixture.reconcile(engine, payer=fixture.PAYER, commitment=fixture.USAGE_COMMITMENT)
     app = FastAPI()
     app.state.hm_persist = SimpleNamespace(engine=engine)
     app.include_router(api.router)
@@ -3688,7 +3688,7 @@ def test_obligation_fixture_postgres(owner_schema, monkeypatch):
     monkeypatch.setenv(api.OBLIGATIONS_READ, token)
     path = f"/hypermesh/internal/payments/{fixture.TENANT}/obligations"
     with TestClient(app) as client:
-        for rail, lease in zip(("usd", "usdc"), fixture.OBLIGATION_LEASES.split(","), strict=True):
+        for rail, lease in fixture.OBLIGATION_LEASES.items():
             body = {"include_payout_rail": True, "payout_rail": rail}
             assert client.post(path, json=body).status_code == 403
             reply = client.post(path, json=body, headers={"Authorization": "Bearer " + token})

@@ -136,4 +136,4 @@ returns both values even for an empty list. The existing `include_payout_rail`
 option still controls the field on individual items. Omitting the filter
 preserves the combined response.
 
-With PLANE_TEST_OBLIGATION_LEASES configured, TEST marketplace startup prepares one zero-value USD and one USDC obligation for the primary payer. Repeated prep checks both records and stops on a conflict. Neither record creates a transfer or a usable wallet.
+TEST marketplace startup prepares the usage commitment alongside one zero-value USD and one USDC obligation for the primary payer. Repeated prep checks both records and stops on a conflict. Neither record creates a transfer or a usable wallet.

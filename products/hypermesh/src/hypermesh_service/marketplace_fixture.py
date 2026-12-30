@@ -16,7 +16,10 @@ CONTROL_ORG = "d7413821-719a-56e3-a95c-cd7abf4ee8be"
 PAYER = "305c5037-e850-5069-a782-b65ff6320d80"
 USAGE_COMMITMENT = "eac34891-0f81-4c04-9247-ebd5b9ad1c60"
 PRIMARY = "6e5ea9b8-0a17-56a2-8b33-ef4797ca2b04"
-OBLIGATION_LEASES = "cfc8d7e7-3fde-5e2a-abf4-197510a7d523,fe586d2b-efb7-5621-816b-71b7ffdac3fd"
+OBLIGATION_LEASES = {
+    "usd": "cfc8d7e7-3fde-5e2a-abf4-197510a7d523",
+    "usdc": "fe586d2b-efb7-5621-816b-71b7ffdac3fd",
+}
 
 
 def ensure(engine):
@@ -52,19 +55,15 @@ def _prepare_marketplace(engine, fixture):
     if payer is not None and payer != PAYER:
         raise ValueError("Unexpected TEST primary payer")
     commitment = os.environ.get("PLANE_TEST_USAGE_COMMITMENT")
-    leases = os.environ.get("PLANE_TEST_OBLIGATION_LEASES")
-    if leases is not None and (leases != OBLIGATION_LEASES or not commitment):
-        raise ValueError("Unexpected TEST obligation leases")
     if commitment is not None:
         if commitment != USAGE_COMMITMENT or payer != PAYER:
             raise ValueError("Unexpected TEST usage commitment")
-        reconcile(engine, payer=payer, commitment=commitment, control=control is not None,
-                  prepare_network=True, obligations=leases is not None)
+        reconcile(engine, payer=payer, commitment=commitment, control=control is not None, prepare_network=True)
     else:
         reconcile(engine, payer=payer, control=control is not None, prepare_network=True)
 
 
-def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_network=False, obligations=False):
+def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_network=False):
     params = dict(tenant=TENANT, name="hyperme.sh TEST", org=PRIMARY, legal="Primary TEST organization")
     with engine.begin() as db:
         if control:
@@ -79,8 +78,7 @@ def reconcile(engine, *, payer=None, commitment=None, control=False, prepare_net
         if payer is not None:
             if prepare_payer(db, params) and commitment:
                 prepare_usage(db, commitment)
-                if obligations:
-                    prepare_obligations(db)
+                prepare_obligations(db)
 
 
 def ensure_marketplace_network(db):
@@ -214,7 +212,7 @@ def current_control(db):
 
 def prepare_obligations(db):
     """Record zero-value TEST history without creating transfers or payable leases."""
-    for rail, lease in zip(("usd", "usdc"), OBLIGATION_LEASES.split(","), strict=True):
+    for rail, lease in OBLIGATION_LEASES.items():
         params = dict(
             tenant=UUID(TENANT), payer=UUID(PAYER), org=UUID(PRIMARY), lease=UUID(lease),
             billing=uuid5(UUID(lease), "billing"), event=uuid5(UUID(lease), "source"),
