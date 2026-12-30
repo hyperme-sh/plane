@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 REVIEW_CLASSES = frozenset({"aiuditor.review", "aiuditor.internal_evaluation"})
+_COST_SETTING = "AI_REVIEW_MODEL_COSTS_JSON"
 
 
 class ReviewError(Exception):
@@ -24,13 +25,18 @@ class ReviewError(Exception):
         "unavailable": 503,
     }
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, detail: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self._detail = detail
 
     @property
     def status_code(self) -> int:
         return self._STATUS.get(self.code, 409)
+
+    @property
+    def http_detail(self) -> str:
+        return self._detail if self._detail is not None else self.code
 
 
 def _now() -> int:
@@ -55,23 +61,20 @@ def _subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:
 
 
 def _cost_rates() -> dict[str, dict[str, Decimal]]:
-    raw = os.getenv("AI_REVIEW_MODEL_COSTS_JSON", "").strip()
+    raw = os.getenv(_COST_SETTING, "").strip()
     if not raw:
-        return {
-            "default": {
-                "input_per_million": Decimal("1"),
-                "output_per_million": Decimal("2"),
-                "complete_flat_usd": Decimal("0"),
-            }
-        }
-    data = json.loads(raw)
+        raise ReviewError("unavailable", detail=f"{_COST_SETTING} is not configured")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid") from None
     if not isinstance(data, dict):
-        raise ValueError("Invalid AI_REVIEW_MODEL_COSTS_JSON")
+        raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid")
     rates: dict[str, dict[str, Decimal]] = {}
-    for model, spec in data.items():
+    for name, spec in data.items():
         if not isinstance(spec, dict):
-            raise ValueError("Invalid AI_REVIEW_MODEL_COSTS_JSON")
-        rates[str(model)] = {
+            raise ReviewError("unavailable", detail=f"{_COST_SETTING} is invalid")
+        rates[str(name)] = {
             "input_per_million": Decimal(str(spec.get("input_per_million", 0))),
             "output_per_million": Decimal(str(spec.get("output_per_million", 0))),
             "complete_flat_usd": Decimal(str(spec.get("complete_flat_usd", 0))),
@@ -79,10 +82,23 @@ def _cost_rates() -> dict[str, dict[str, Decimal]]:
     return rates
 
 
+def _model_rates(model: str) -> dict[str, Decimal]:
+    rates = _cost_rates()
+    spec = rates.get(model)
+    if spec is None:
+        spec = rates.get("default")
+    if spec is None:
+        raise ReviewError(
+            "unavailable",
+            detail=(
+                f"model {model!r} has no rate in {_COST_SETTING} and no default entry"
+            ),
+        )
+    return spec
+
+
 def compute_attempt_cost(*, model: str, input_tokens: int, output_tokens: int, outcome: str) -> Decimal:
-    rates = _cost_rates().get(model) or _cost_rates().get("default")
-    if rates is None:
-        raise ReviewError("unavailable")
+    rates = _model_rates(model)
     if outcome == "complete" and rates["complete_flat_usd"] > 0:
         return _quantize(rates["complete_flat_usd"])
     million = Decimal(1_000_000)
@@ -260,10 +276,14 @@ class PostgresReviewJournal:
         request_id: UUID,
         *,
         attempt: int,
+        model: str,
         platform_only: bool,
     ) -> dict[str, Any]:
         if attempt not in (1, 2):
             raise ReviewError("invalid_request")
+        if not model:
+            raise ReviewError("invalid_request")
+        _model_rates(model)
         async with self.transaction(tenant_id, request_id) as (row, _conn):
             if row.get("stage") not in ("prepared", "running"):
                 raise ReviewError("conflict")
