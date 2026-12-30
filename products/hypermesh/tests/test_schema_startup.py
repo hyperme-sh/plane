@@ -574,7 +574,11 @@ def test_marketplace_requires_test_fixture_issuer_and_database(monkeypatch):
     url = "postgresql+psycopg://plane_runtime:fixture@postgres:5432/plane"
     engine = SimpleNamespace(url=make_url(url))
     calls = []
-    monkeypatch.setattr(fixture, "reconcile", lambda db, *, payer, control=False: calls.append((db, payer, control)))
+    def record(db, *, payer, control, prepare_network):
+        assert prepare_network is True
+        calls.append((db, payer, control))
+
+    monkeypatch.setattr(fixture, "reconcile", record)
     monkeypatch.delenv("PLANE_TEST_PRIMARY_PAYER", raising=False)
     monkeypatch.delenv("PLANE_TEST_MARKETPLACE_FIXTURE", raising=False)
     fixture.ensure(engine)
