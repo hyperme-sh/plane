@@ -147,8 +147,11 @@ async def approved_authority(tenant, row):
 
 
 def host_ready(device, target, *, already_claimed=False):
+    from hypermesh_service.domain.models import MARKETPLACE_SELL_STATES
+
     if (
         device is None
+        or (device.private_host and not already_claimed)
         or device.archived_at is not None
         or not device.enrolled
         or device.lab
@@ -159,7 +162,7 @@ def host_ready(device, target, *, already_claimed=False):
         or not certification_current(device)
         or device.path_a.get("intake_result") != "accepted"
         or device.class_id != target["class_id"]
-        or device.sell_state != "selling"
+        or device.sell_state not in MARKETPLACE_SELL_STATES
         or device.last_heartbeat_at is None
         or device.last_heartbeat_at < datetime.now(UTC) - timedelta(seconds=90)
     ):

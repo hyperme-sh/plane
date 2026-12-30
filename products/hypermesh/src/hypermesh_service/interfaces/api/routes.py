@@ -542,21 +542,46 @@ def _public_class_ids(store: HypermeshStore, tenant_id: uuid.UUID) -> set[str]:
     return {row.id for row in store.classes_for(tenant_id).values() if row.public_sku}
 
 
+async def _human_host_owner(request, store, device_id):
+    from hypermesh_service.device_access import caller_host_org, require_device_owner
+
+    tenant, writer, device = await require_device_owner(request, store, device_id)
+    if not writer.human:
+        raise HTTPException(403, "A human tenant session is required")
+    if await caller_host_org(request, tenant, writer) != device.host_org_id:
+        raise HTTPException(403, "Host organization membership required")
+    return tenant, device
+
+
+async def _host_privacy(request, device_id, private=None):
+    store = _store(request)
+    tenant, device = await _human_host_owner(request, store, device_id)
+    value = store._persist.host_privacy(tenant, device_id, device.host_org_id, private)
+    if value is None:
+        raise HTTPException(404, "Device not found")
+    return {"private": value}
+
+
+@router.get("/devices/{device_id}/private")
+async def host_privacy(request: Request, device_id: uuid.UUID) -> dict[str, bool]:
+    return await _host_privacy(request, device_id)
+
+
+@router.put("/devices/{device_id}/private/{private}")
+async def set_host_privacy(request: Request, device_id: uuid.UUID, private: bool) -> dict[str, bool]:
+    return await _host_privacy(request, device_id, private)
+
+
 @router.put("/devices/{device_id}/selling-holds/{authority}/{held}")
 async def set_selling_hold(request: Request, device_id: uuid.UUID,
                            authority: Literal["leaser", "admin"], held: bool) -> dict:
-    from hypermesh_service.device_access import caller_host_org, require_device_owner
     from hypermesh_service.operator_auth import require_resolve_actor
 
     store = _store(request)
     if authority == "admin":
         tenant = require_resolve_actor(request, human_only=True)
     else:
-        tenant, writer, device = await require_device_owner(request, store, device_id)
-        if not writer.human:
-            raise HTTPException(403, "A human tenant session is required")
-        if await caller_host_org(request, tenant, writer) != device.host_org_id:
-            raise HTTPException(403, "Host organization membership required")
+        tenant, _ = await _human_host_owner(request, store, device_id)
     result = store._persist.set_selling_hold(tenant, device_id, authority, held)
     if result is None:
         raise HTTPException(404, "Device not found")
@@ -913,11 +938,12 @@ async def get_device(request: Request, device_id: uuid.UUID) -> Device:
     return _readable_device(_store(request), tenant_id, reader, device_id)
 
 
-@router.get("/devices/{id}/path-b/runs", response_model=PathBDeviceRuns, deprecated=True)
+@router.get("/devices/{id}/path-b/runs", response_model=PathBDeviceRuns, deprecated=True,
+            summary="List Host certification runs (legacy route)")
 @router.get(
     "/devices/{id}/certification/runs",
     response_model=PathBDeviceRuns,
-    summary="List host certification runs",
+    summary="List Host certification runs",
 )
 async def list_device_path_b_runs(request: Request, id: uuid.UUID) -> PathBDeviceRuns:
     tenant_id, reader = await require_device_writer(request)
@@ -926,11 +952,12 @@ async def list_device_path_b_runs(request: Request, id: uuid.UUID) -> PathBDevic
     return path_b_device_runs(device, store.path_b_jobs_for_device(tenant_id, device.id))
 
 
-@router.get("/path-b/runs/{run_id}", response_model=PathBRun, deprecated=True)
+@router.get("/path-b/runs/{run_id}", response_model=PathBRun, deprecated=True,
+            summary="Read a Host certification run (legacy route)")
 @router.get(
     "/certification/runs/{run_id}",
     response_model=PathBRun,
-    summary="Read a host certification run",
+    summary="Read a Host certification run",
 )
 async def get_path_b_run(request: Request, run_id: uuid.UUID) -> PathBRun:
     tenant_id, reader = await require_device_writer(request)
@@ -1686,7 +1713,7 @@ async def schedule_job(request: Request, body: JobCreate) -> CertJob | JSONRespo
     description=(
         "Control-plane intake after metadata crawl + fit-filter. Picks one "
         "ready lab=true host for class_id. Optionally enqueues lab_pull "
-        "(host would fetch weights; plane never downloads). Then path_b soak. "
+        "(host would fetch weights; plane never downloads). Then sustained Host certification. "
         "Catalog tagging stays on the lab scorecard path. Internal token only: "
         "this hop has no lease renter."
     ),
@@ -2110,8 +2137,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
         native_due = bool(
             certifications_enabled and shape_signature and updated.observed_environment_hash
             and (updated.class_id == DARWIN_LAB_CLASS_ID or updated.class_id in VULKAN_CLASSES)
-            and (updated.sell_state in ("paused", "n/a") or updated.reboot_required
-                 or (updated.sell_state == "selling" and updated.path_b_state is not PathBState.GREEN))
+            and (updated.sell_state in ("paused", "n/a", "selling") or updated.reboot_required)
             and not placement_blocked(updated)
             and not certification_current(updated, now=now)
             and not occupied_for_certification(store, updated)

@@ -167,10 +167,10 @@ async def test_endpoint_rechecks_authority_before_commit_and_never_updates_devic
     monkeypatch.setattr(onboarding, "authenticated_snapshot", auth)
     monkeypatch.setattr(onboarding, "get_session_maker", lambda: Session)
     monkeypatch.setattr(onboarding, "set_current_tenant_id_guc", guc)
-    if failure not in ("none", "green", "draining", "selling", "production", "production-reuse"):
+    if failure not in ("none", "green", "draining", "selling", "uncertified", "production", "production-reuse"):
         with pytest.raises(HTTPException) as caught:
             await onboarding.prepare_onboarding_tunnel(request,body,Response())
-        assert caught.value.status_code == {"missing":409,"loaded":409,"uncertified":409,"busy":409,"hold":409,"retired":410,"program":409,"commit":503}[failure]
+        assert caught.value.status_code == {"missing":409,"loaded":409,"busy":409,"hold":409,"retired":410,"program":409,"commit":503}[failure]
         assert "private error" not in str(caught.value.detail)
         if failure != "commit": assert "peer" not in calls and "commit" not in calls
     else:

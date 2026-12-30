@@ -110,7 +110,7 @@ async def prepare_onboarding_tunnel(request: Request, body: OnboardingCheck, res
                 recovery = device.sell_state in ("draining", "selling") and device.path_b_state == "green"
                 if (not current["class_available"] or current["class_id"] != checked["class_id"]
                         or current["path_a_state"] not in ("pending", "accepted")
-                        or (not recovery and device.sell_state not in ("paused", "n/a"))
+                        or (not recovery and device.sell_state not in ("paused", "n/a", "selling"))
                         or device.path_b_state not in ("uncertified", "green")
                         or device.loaded_instance_state != "none" or device.loaded_catalog_id
                         or device.lab or placement_blocked(device)):

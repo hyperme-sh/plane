@@ -179,7 +179,7 @@ def claim_payment_host(engine, tenant_id, billing_id, lease_id, *, release=False
             lease.status = "offered"
             session.commit()
             return True
-        if device is None or not device.enrolled or placement_blocked(device) or device.admin_selling_hold or device.leaser_selling_hold or lease.status not in ("offered", "paid"):
+        if device is None or not device.enrolled or placement_blocked(device) or device.private_host or device.admin_selling_hold or device.leaser_selling_hold or lease.status not in ("offered", "paid"):
             return False
         if device.lab and session.scalar(pending_catalog_lab_jobs(tenant_id, device_id)) is not None:
             return False

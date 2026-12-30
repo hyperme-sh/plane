@@ -42,11 +42,14 @@ async def hosts(session, tenant, now, *, public_only=False):
     roster = [Device.tenant_id == tenant, Device.role == "host",
               Device.enrolled.is_(True), Device.archived_at.is_(None)]
     if public_only:
+        from hypermesh_service.recertification import certified_seller_filter
+
         roster.extend((
-            Device.sell_state == "selling",
+            certified_seller_filter(Device, now),
             Device.lab.is_(False),
             Device.leaser_selling_hold.is_(False),
             Device.admin_selling_hold.is_(False),
+            Device.private_host.is_(False),
             Device.owner_close_requested_at.is_(None),
             Device.reboot_required.is_(False),
         ))

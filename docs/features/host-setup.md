@@ -24,7 +24,7 @@ The lookup never provisions accounts, bindings, roles or devices.
 
 ## Recovery after maintenance or failed activation
 
-A registered Host with green Path B may probe its existing idle WireGuard peer
+A registered Host with current Host certification may probe its existing idle WireGuard peer
 while draining after maintenance or reporting selling after a failed start.
 Plane rechecks identity, class, holds and loaded work under the allocation lock.
 Recovery cannot allocate a new peer, reuse a leased peer, authorize selling,
@@ -133,6 +133,22 @@ A newer scorecard wins, and the pair reader rejects a fleet scorecard for a
 superseded revision. This does not renew the device certificate, change selling
 or supply a reservation. Placement still requires a current device certificate,
 matching environment, class and sustained measurement.
+
+### Sustained Host certification
+
+Catalog benchmarks measure a model on a hardware class. Host certification
+checks one enrolled device in its current software environment. Each Jetson
+class needs its own initial measurement if it lacks a sustained reference.
+
+For an unmanaged Host reporting a hardware signature, Plane requires a
+matching intake signature and registry approval before establishing that
+reference. Managed TEST enrollment applies only to the declared device.
+A fresh heartbeat from an idle Host that supports the measurement protocol
+can trigger a sustained run. Queuing the run leaves the selling choice
+unchanged. The Host still needs to pass.
+
+Read results at `/devices/{id}/certification/runs`. Existing clients can
+continue reading `path_b_state` and `last_path_b_at`.
 
 ### Automatic fleet dispatch
 
@@ -255,6 +271,31 @@ for a replacement UUID. Reconcile shared physical capacity with the current
 device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
+
+#### First sustained reference and marketplace placement
+
+For the [startup scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md),
+Plane can establish a missing sustained class reference from a managed TEST
+lab without approving its hardware shape. Both PLANE_TEST_MANAGED_LABS and
+the shared fleet binding must match the enrolled, unarchived primary
+marketplace slot, including serial, alias and class. The model Host needs
+an active lab designation, accepted intake, an observed shape and either
+`n/a` or `selling`. An owner closure, reboot requirement or selling hold
+blocks this authority. Plane checks eligibility when assigning the first
+measurement and again before accepting a successful result. The measured
+environment and job pins must still match. No other Host inherits approval.
+
+In every environment Plane treats `n/a` and `selling` alike for placement.
+Released installers still receive the original `n/a` during onboarding.
+An idle Host can complete onboarding and certification in either state.
+A manual certification plan reserves the device against competing leases
+and fleet benchmarks until completion or expiry. Lab qualification reserves
+the device when its agent claims the plan.
+Once certified, it can take a lease without a resume command. Placement
+still checks freshness, workload fit, maintenance, holds and reservations.
+Paused, draining and off Hosts remain unavailable. The fleet's selling
+count includes certified legacy Hosts, so it can overlap the raw `n/a` count.
+See [delegated capacity](startup-capacity.md#test-delegation-eligibility).
 
 For each declared class the read-only fleet inventory emits
 `TEST shape <class> absent|observed|approved`. Absent means no registry row
@@ -398,3 +439,7 @@ Install the capacity migration before enabling the owner job. An interrupted
 owner retains its reservation. Never release based on elapsed time. See
 [shared capacity](../../deployment/shared-host-capacity.md) and
 [host-health #28](https://github.com/FyberLabs/host-health/issues/28).
+
+## Private hosting
+
+See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).

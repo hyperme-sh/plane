@@ -278,12 +278,16 @@ def test_delegation_bindings_only_declared_active_organizations():
         {"tenant": scope.tenant, "org": scope.organization} for scope in (renter, control)]
 
 
-@pytest.mark.parametrize("condition", ["ready", "held", "different_org", "inactive", "wrong_catalog"])
+@pytest.mark.parametrize("condition", ["ready", "first", "legacy", "held", "different_org", "inactive", "wrong_catalog"])
 def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
     from dataclasses import replace
 
     renter, control = capacity.SCOPES.values()
     host = rows["devices"]["host"]
+    if condition == "legacy":
+        host["sell_state"] = "n/a"
+    if condition == "first":
+        rows["tunnels"].clear()
     if condition != "different_org":
         host["host_org_id"] = capacity.PRIMARY
     reserved = {host["id"]} if condition == "held" else set()
@@ -293,7 +297,12 @@ def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
         recipients = {replace(control, catalog=renter.catalog, hardware=renter.hardware)}
     states = dict(marketplace="active", startup="active", recipients=recipients)
     output = capacity.report(store, states, fleet=True)
-    assert ("TEST delegation renter candidate" in output) == (condition == "ready")
+    assert ("TEST delegation renter candidate" in output) == (condition in ("ready", "legacy"))
+    if condition == "first":
+        assert "TEST delegation renter unavailable" in output
+        assert list(capacity.delegated_candidates(
+            store, renter, recipients, {host["id"]}, {host["id"]: {renter.catalog}}, datetime.now(UTC),
+        )) == [host["id"]]
     assert "TEST delegation control candidate" not in output
     assert str(host["id"]) not in output and str(renter.tenant) not in output
     assert "private" not in output
@@ -404,3 +413,27 @@ def test_sustained_lab_heartbeats(rows, monkeypatch, capsys, failure):
         assert f"window 2 macmini-1 {failure or 'current'}" in output
     assert ("windows complete" in output) == (failure is None)
     assert all(str(host["id"]) not in output for host in rows["devices"].values())
+
+
+def test_first_lease_waits_for_tunnel_before_activation(rows, monkeypatch):
+    import asyncio
+    from hypermesh_service import startup_delegation as delegation
+    from hypermesh_service.domain.models import LeaseStatus
+
+    host = rows["devices"]["host"]
+    host["host_org_id"] = capacity.PRIMARY
+    rows["tunnels"].clear()
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    now = datetime.now(UTC)
+    row = delegation.contract("renter", host["id"], now)
+    bound = {capacity.SCOPES["renter"]}
+    certified = {host["id"]: {row.catalog_id}}
+    monkeypatch.setattr(delegation, "enabled", lambda: True)
+    monkeypatch.setattr(delegation, "recipients", lambda _: bound)
+    monkeypatch.setattr(delegation, "certified_catalog_ids_by_device", lambda *_: certified)
+    assert delegation.still_eligible(store, row, bound, certified, now)
+    starting = row.model_copy(update={"status": LeaseStatus.STARTING})
+    assert delegation.still_eligible(store, starting, bound, certified, now)
+    assert not asyncio.run(delegation.authorized(store, starting, now))
+    active = row.model_copy(update={"status": LeaseStatus.ACTIVE})
+    assert not delegation.still_eligible(store, active, bound, certified, now)

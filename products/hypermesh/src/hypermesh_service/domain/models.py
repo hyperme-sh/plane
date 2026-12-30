@@ -53,6 +53,10 @@ class PathBState(StrEnum):
         return None
 
 
+HostCertificationState = Annotated[PathBState, Field(title="Host certification status")]
+HostCertificationTime = Annotated[datetime | None, Field(title="Last Host certification time")]
+
+
 def owner_closure_pending(device) -> bool:
     return getattr(device, "owner_close_requested_at", None) is not None
 
@@ -69,6 +73,10 @@ class SellState(StrEnum):
     DRAINING = "draining"
     OFF = "off"
     NA = "n/a"
+
+
+# Legacy installers require the original n/a value in onboarding responses.
+MARKETPLACE_SELL_STATES = (SellState.SELLING, SellState.NA)
 
 
 class LoadedInstanceState(StrEnum):
@@ -284,14 +292,14 @@ class HostStatus(BaseModel):
     serial: str
     host_name: str | None = None
     archived_at: datetime | None = None
-    path_b_state: PathBState
+    path_b_state: HostCertificationState
     sell_state: SellState = SellState.NA
     reboot_required: bool = False
     lab: bool = False
     site_id: str | None = None
     enrolled: bool
     last_heartbeat_at: datetime | None = None
-    last_path_b_at: datetime | None = None
+    last_path_b_at: HostCertificationTime = None
     environment_changed_at: datetime | None = None
     observed_environment_hash: str | None = None
     certified_environment_hash: str | None = None
@@ -334,19 +342,16 @@ class HostStatus(BaseModel):
 
 
 class PathBRun(BaseModel):
-    """Portal-safe Path B / AGX bench run.
+    """Host certification run. Measurements remain null until persisted."""
 
-    Identity comes from an existing ``path_b`` job plus device ``path_b_state``.
-    There is no llama-bench / tegrastats store yet. Measured fields stay null
-    until a writer persists them. Raw ops dumps stay off this model.
-    """
+    model_config = ConfigDict(title="Host certification run")
 
     run_id: uuid.UUID
     device_id: uuid.UUID
     class_id: str
     suite_id: str | None = None
     status: JobStatus
-    path_b_state: PathBState
+    path_b_state: HostCertificationState
     created_at: datetime
     completed_at: datetime | None = None
     tokens_per_sec: float | None = None
@@ -355,12 +360,14 @@ class PathBRun(BaseModel):
 
 
 class PathBDeviceRuns(BaseModel):
-    """Device-scoped Path B run list. Empty ``runs`` when no path_b job exists."""
+    """Host certification history for one device. An empty list means no runs."""
+
+    model_config = ConfigDict(title="Host certification history")
 
     device_id: uuid.UUID
     class_id: str
-    path_b_state: PathBState
-    last_path_b_at: datetime | None = None
+    path_b_state: HostCertificationState
+    last_path_b_at: HostCertificationTime = None
     runs: list[PathBRun]
 
 
@@ -499,7 +506,7 @@ class Device(BaseModel):
     host_name: str | None = None
     archived_at: datetime | None = None
     path_a: PathAAttest
-    path_b_state: PathBState = PathBState.UNCERTIFIED
+    path_b_state: HostCertificationState = PathBState.UNCERTIFIED
     sell_state: SellState = SellState.NA
     loaded_instance_state: LoadedInstanceState = LoadedInstanceState.NONE
     loaded_catalog_id: str | None = None
@@ -510,7 +517,7 @@ class Device(BaseModel):
     credential_prefix: str | None = None
     enrolled: bool = False
     last_heartbeat_at: datetime | None = None
-    last_path_b_at: datetime | None = None
+    last_path_b_at: HostCertificationTime = None
     environment_changed_at: datetime | None = None
     observed_environment_hash: str | None = None
     certified_environment_hash: str | None = None
@@ -523,6 +530,7 @@ class Device(BaseModel):
     site_id: str | None = None
     role: PlaneRole = PlaneRole.HOST
     host_type: HostType | None = HostType.MODEL
+    private_host: bool = False
     leaser_selling_hold: bool = False
     admin_selling_hold: bool = False
 
@@ -1275,7 +1283,7 @@ class AgentHeartbeatResponse(BaseModel):
     hardware_shape_signature: str | None = None
     hardware_shape_approved: bool | None = None
     device_id: uuid.UUID
-    path_b_state: PathBState
+    path_b_state: HostCertificationState
     sell_state: SellState = SellState.NA
     accepted_at: datetime
     certification_block_category: str | None = None
@@ -1877,7 +1885,7 @@ class GatewayTicketRow(BaseModel):
     status: Literal["active"] = "active"
     exp: datetime
     ticket: str
-    path_b_state: PathBState = PathBState.UNCERTIFIED
+    path_b_state: HostCertificationState = PathBState.UNCERTIFIED
     purpose: TicketPurpose = TicketPurpose.RENTER
     catalog_id: str | None = None
     catalog_origin: CatalogOrigin | None = None

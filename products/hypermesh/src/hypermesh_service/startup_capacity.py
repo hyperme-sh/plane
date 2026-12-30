@@ -370,7 +370,7 @@ def catalog_state(entry, expected_class):
     return "certified" if entry.certified else "uncertified"
 
 
-def delegated_candidates(store, scope, recipients, eligible, certified, now):
+def delegated_candidates(store, scope, recipients, eligible, certified, now, *, require_tunnel=False):
     """Read-only marketplace placement for one fixed TEST beneficiary."""
     if scope not in SCOPES.values() or scope not in recipients or MARKETPLACE_TENANT_ID != TENANT:
         return
@@ -381,7 +381,8 @@ def delegated_candidates(store, scope, recipients, eligible, certified, now):
         if (device.tenant_id != TENANT or device.host_org_id != PRIMARY
                 or device.role != PlaneRole.HOST or device.archived_at is not None):
             continue
-        if assessment(store, [device], scope.catalog, eligible, certified, now) == "candidate":
+        state = assessment(store, [device], scope.catalog, eligible, certified, now)
+        if state == "candidate" or (state == "tunnel_pending" and not require_tunnel):
             yield device.id
 
 
@@ -389,7 +390,8 @@ def delegation_report(store, marketplace, recipients, eligible, certified, now):
     for name, scope in SCOPES.items():
         if marketplace != "active" or scope not in recipients:
             status = "unbound"
-        elif any(delegated_candidates(store, scope, recipients, eligible[scope.catalog], certified, now)):
+        elif any(delegated_candidates(store, scope, recipients, eligible[scope.catalog], certified, now,
+                                      require_tunnel=True)):
             status = "candidate"
         else:
             status = "unavailable"

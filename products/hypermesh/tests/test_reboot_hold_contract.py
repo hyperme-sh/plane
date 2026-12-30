@@ -88,7 +88,16 @@ async def test_reboot_hold_blocks_atomic_offer_and_survives_stale_writes(plane, 
         assert observer.lease_by_id(tenant, offer.id) is None
         writer.observe_reboot_health(stale, AgentHealth(reboot_required=False, post_reboot_ready=True))
         assert observer.add_lease_unless_lab_reserved(offer)
-        observer.leases_for(tenant)[offer.id] = offer.model_copy(update={"status": LeaseStatus.STARTING})
+        observer.leases_for(tenant)[offer.id] = offer.model_copy(update={"status": LeaseStatus.PAID})
+        assert writer._persist.host_privacy(tenant, device_id, owner["org_id"], True)
+        assert not observer.claim_lease_transition(
+            tenant, offer.id, expect_status=LeaseStatus.PAID, status=LeaseStatus.STARTING,
+        )
+        assert writer._persist.host_privacy(tenant, device_id, owner["org_id"], False) is False
+        assert observer.claim_lease_transition(
+            tenant, offer.id, expect_status=LeaseStatus.PAID, status=LeaseStatus.STARTING,
+        )
+        assert writer._persist.host_privacy(tenant, device_id, owner["org_id"], True)
         writer.observe_reboot_health(stale, AgentHealth(reboot_required=True))
 
         def claim_activation():

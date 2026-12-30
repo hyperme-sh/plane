@@ -59,7 +59,7 @@ async def already_occupied(session, tenant, device, now):
     run = HypermeshOnboardingRun
     if await session.scalar(select(run.id).where(
         run.tenant_id == tenant, run.device_id == device,
-        run.state == "planned", run.agent_claim_id.is_not(None), run.expires_at > now,
+        run.state == "planned", run.reserves_host(), run.expires_at > now,
     ).limit(1)) is not None:
         return True
     validation = HypermeshModelValidation

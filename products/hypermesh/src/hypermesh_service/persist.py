@@ -250,6 +250,9 @@ class PersistSession(Protocol):
     def set_reboot_hold(self, tenant_id, device_id, held):
         raise NotImplementedError
 
+    def host_privacy(self, tenant_id, device_id, owner_org, private=None):
+        ...
+
     def set_selling_hold(self, tenant_id, device_id, authority, held):
         ...
 
@@ -454,7 +457,7 @@ class MemoryPersistSession:
                 bucket = self.rows.setdefault(table, {}).setdefault(str(tenant_id), {})
                 existing = bucket.get(str(key), {})
                 bucket[str(key)] = dict(payload, **{
-                    name: existing.get(name, False) for name in ("leaser_selling_hold", "admin_selling_hold", "reboot_required")
+                    name: existing.get(name, False) for name in ("leaser_selling_hold", "admin_selling_hold", "private_host", "reboot_required")
                 })
             self._commit_event(event)
             return
@@ -793,6 +796,15 @@ class MemoryPersistSession:
             if row is not None:
                 row["reboot_required"] = held
 
+    def host_privacy(self, tenant_id, device_id, owner_org, private=None):
+        with self._lease_claim_mu, self._device_write_mu:
+            row = self.rows["devices"].get(str(tenant_id), {}).get(str(device_id))
+            if row is None or str(row["host_org_id"]) != str(owner_org) or row.get("archived_at"):
+                return None
+            if private is not None:
+                row["private_host"] = private
+            return bool(row.get("private_host", False))
+
     def set_selling_hold(self, tenant_id, device_id, authority, held):
         if authority not in ("admin", "leaser"):
             raise ValueError("Unknown selling authority")
@@ -856,7 +868,8 @@ class MemoryPersistSession:
                     and str(key) in self.rows.get("leases", {}).get(str(tenant_id), {})):
                 return False
             target = self.rows["devices"].get(str(tenant_id), {}).get(str(device_id), {})
-            if (target.get("admin_selling_hold") or target.get("leaser_selling_hold")
+            if ((target.get("private_host") and not payload.get("self_use"))
+                    or target.get("admin_selling_hold") or target.get("leaser_selling_hold")
                     or target.get("reboot_required") or target.get("owner_close_requested_at")
                     or (target.get("lab") and self.has_pending_catalog_lab(tenant_id, device_id))):
                 return False
@@ -1034,7 +1047,8 @@ class MemoryPersistSession:
                 if activating and device.get("reboot_required"):
                     return False
                 if starting and (
-                    device.get("owner_close_requested_at")
+                    (device.get("private_host") and not row.get("self_use"))
+                    or device.get("owner_close_requested_at")
                     or (device.get("lab") and self.has_pending_catalog_lab(tenant_id, row.get("device_id")))
                 ):
                     return False
@@ -2000,6 +2014,22 @@ class SqlPersistSession:
                 HypermeshDevice.tenant_id == tenant_id, HypermeshDevice.id == device_id,
             ).values(reboot_required=held))
 
+    def host_privacy(self, tenant_id, device_id, owner_org, private=None):
+        from sqlalchemy import select, text
+        from hypermesh_service.models import HypermeshDevice
+        with self._session_factory() as session, session.begin():
+            session.execute(text(OWNER_TENANT_SQL), {"tid": str(tenant_id)})
+            query = select(HypermeshDevice).where(
+                HypermeshDevice.tenant_id == tenant_id, HypermeshDevice.id == device_id,
+                HypermeshDevice.host_org_id == owner_org, HypermeshDevice.archived_at.is_(None),
+            )
+            device = session.scalar(query if private is None else query.with_for_update())
+            if device is None:
+                return None
+            if private is not None:
+                device.private_host = private
+            return device.private_host
+
     def set_selling_hold(self, tenant_id, device_id, authority, held):
         if authority not in ("admin", "leaser"):
             raise ValueError("Unknown selling authority")
@@ -2064,7 +2094,8 @@ class SqlPersistSession:
             row.tenant_id == tenant_id,
             row.state == "planned",
             row.expires_at > func.now(),
-            row.agent_claim_id.is_not(None),
+            # Manual certification starts at plan time, without an agent claim.
+            row.reserves_host(),
         )
         from hypermesh_service.fleet_benchmarks import claim_query
 
@@ -2105,6 +2136,8 @@ class SqlPersistSession:
                     HypermeshDevice.tenant_id == tenant_id, HypermeshDevice.id == device_id,
                 ).with_for_update())
                 if session.scalar(self._claimed_benchmarks(tenant_id, device_id).limit(1)) is not None:
+                    return False
+                if locked and locked.private_host and not payload.get("self_use"):
                     return False
                 if locked and (locked.reboot_required or placement_blocked(locked) or not locked.enrolled):
                     return False
@@ -2407,7 +2440,7 @@ class SqlPersistSession:
                 # Host closure, lease starts and heartbeat changes serialize
                 # on this device row. A start already claimed may activate.
                 host = session.execute(text("""
-                    SELECT device.reboot_required, device.owner_close_requested_at, device.enrolled, device.lab, device.id
+                    SELECT device.private_host, lease.self_use, device.reboot_required, device.owner_close_requested_at, device.enrolled, device.lab, device.id
                     FROM hypermesh_devices AS device
                     JOIN hypermesh_leases AS lease
                       ON lease.tenant_id = device.tenant_id AND lease.device_id = device.id
@@ -2416,7 +2449,8 @@ class SqlPersistSession:
                 """), {"id": lease_id, "tenant_id": tenant_id}).one_or_none()
                 if host is not None and (
                     (activating and host.reboot_required)
-                    or (starting and (host.owner_close_requested_at is not None or not host.enrolled
+                    or (starting and ((host.private_host and not host.self_use)
+                        or host.owner_close_requested_at is not None or not host.enrolled
                         or (host.lab and session.scalar(pending_catalog_lab_jobs(tenant_id, host.id)) is not None)))
                 ):
                     return False

@@ -105,3 +105,13 @@ There is no separate resume job kind; a new kind would change the published job 
 - During a Host maintenance hold the resume is refused with `passed=false` and `sell_state=paused`.
 - The latest request wins. A request whose `until` (including none) differs from a pending `sell_pause` for the device closes that job (`failed`, `dispatch_skip_reason` set) and creates a new one, so pause, resume and pause again while the Host is offline ends paused. A request with the same `until` returns the pending job. The Host may already have pulled the closed job; its late result is ignored and does not change the device's `sell_state`.
 - Hosts start selling as soon as certification passes. The owner pauses and resumes from the dashboard, the local owner console or `sudo hypermesh-deploy sell pause` / `sell resume` on the Host.
+
+## Default selling and private hosting
+
+The default privacy choice is off. A Host reporting `n/a` has made no
+privacy choice. Plane preserves the reported value for existing installers.
+Marketplace placement still requires certification and current health.
+
+The [owner privacy choice](organization-self-use.md#private-hosting)
+is stored separately. Heartbeats, software changes and pause or resume
+commands cannot overwrite it. Existing hosts start with privacy off.
