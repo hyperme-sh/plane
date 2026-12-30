@@ -236,16 +236,15 @@ class PostgresReviewJournal:
             if row.get("stage") == "complete":
                 result = _read_row(row)
             elif row.get("stage") == "running":
-                if row.get("measurements"):
-                    if not funding_exhausted:
-                        result = {
-                            "stage": "running",
-                            "input_fingerprint": row["input_fingerprint"],
-                            "attempts_started": row.get("attempts_started", 0),
-                        }
-                else:
+                if not row.get("measurements"):
                     raise ReviewError("conflict")
-            if result is None and row.get("stage") != "running":
+                if not funding_exhausted:
+                    result = {
+                        "stage": "running",
+                        "input_fingerprint": row["input_fingerprint"],
+                        "attempts_started": row.get("attempts_started", 0),
+                    }
+            else:
                 if row.get("stage") != "prepared":
                     row.clear()
                     row.update(initial)
@@ -253,8 +252,6 @@ class PostgresReviewJournal:
                 result = {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
         if funding_exhausted and (result is None or result.get("stage") != "complete"):
             raise ReviewError("review_funding_exhausted")
-        if result is None:
-            raise ReviewError("conflict")
         return result
 
     async def begin_attempt(
@@ -268,9 +265,6 @@ class PostgresReviewJournal:
         if attempt not in (1, 2):
             raise ReviewError("invalid_request")
         async with self.transaction(tenant_id, request_id) as (row, _conn):
-            review_class = row.get("review_class")
-            if review_class == "aiuditor.review" and not _funding_enabled():
-                raise ReviewError("review_funding_exhausted")
             if row.get("stage") not in ("prepared", "running"):
                 raise ReviewError("conflict")
             begun = list(row.get("begun_attempts") or [])
