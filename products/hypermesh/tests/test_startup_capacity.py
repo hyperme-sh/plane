@@ -398,3 +398,9 @@ def test_reference_stage_only_uses_matching_sustained_assignments(kind, status, 
     assert capacity.reference_stage(store, host, CATALOG) == stage
     job.environment_hash = "old"
     assert capacity.reference_stage(store, host, CATALOG) == "unobserved"
+
+
+def test_disk_rejection_drops_raw_capacity_values():
+    assert capacity.renter_reason("lab_pull skipped: host disk free space 123 bytes") == "disk_insufficient"
+    assert capacity.renter_reason("lab_pull skipped: health.disk_free_bytes is absent") == "disk_unknown"
+    assert capacity.renter_reason("private detail") == "other_exclusion"

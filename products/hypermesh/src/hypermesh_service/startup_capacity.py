@@ -304,8 +304,18 @@ RENTER_REASONS = frozenset({
     "private_lab_reserved", "reboot_required", "selling_hold", "not_selling",
     "owner_closure_draining", "not_model_host", "heartbeat_stale", "host_update_overdue",
     "compact_cert_pending", "live_lease", "certification_not_green", "catalog_size_missing",
-    "hardware_class_missing", "class_memory_insufficient",
+    "hardware_class_missing", "class_memory_insufficient", "model_cache_quota_insufficient",
 })
+
+
+def renter_reason(reason):
+    if reason in RENTER_REASONS:
+        return reason
+    if reason and reason.startswith("lab_pull skipped: host disk free space "):
+        return "disk_insufficient"
+    if reason == "lab_pull skipped: health.disk_free_bytes is absent":
+        return "disk_unknown"
+    return "other_exclusion"
 
 
 def placement_details(store, devices, declared, eligible, certified, exclusions, now):
@@ -328,12 +338,11 @@ def placement_details(store, devices, declared, eligible, certified, exclusions,
             if catalog_state(store.catalog_for(TENANT).get(catalog), hardware) != "certified":
                 result = "catalog_unavailable"
             reason = exclusions[catalog].get(str(device.id))
-            renter = "eligible" if device.id in eligible[catalog] else (
-                reason if reason in RENTER_REASONS else "other_exclusion")
+            renter = "eligible" if device.id in eligible[catalog] else renter_reason(reason)
             status = host_status(store, device, now)
             fields = (
                 result, "current" if status.certification_fresh else "uncertified",
-                reference_stage(store, device, catalog), device.sell_state.value,
+                reference_stage(store, device, catalog), status.sell_state.value,
                 "held" if device.selling_held else "clear",
                 "paired" if catalog in certified.get(device.id, ()) else "unpaired",
                 "occupied" if occupied(store, device) else "idle",
