@@ -117,3 +117,13 @@ means the record is missing or outside the USD lease scope. Principal mismatch
 returns 403 and inconsistent frozen bindings return 409. Only status, IDs and
 cent amounts leave Plane. Migration 0079 provisions tenant-bound card attempts.
 It does not import legacy Payment data, open cards or contact a provider.
+
+### USD and USDC obligations
+
+Migration 0080 retains existing rows as USDC. USD allocations and obligations
+carry net cents with null wallet and token amounts. A USD refund also has no
+original token amount. Payment can request include_payout_rail=true for an
+explicit usd or usdc value per item. The default response stays unchanged.
+A refunded obligation has zero net value and must match a retained refund,
+its original allocation and a refunded zero-amount bill. Conflicting or
+missing bindings fail the whole read. No money moves during this lookup.
