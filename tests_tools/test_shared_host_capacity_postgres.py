@@ -211,3 +211,44 @@ def test_inventory_diagnostics(monkeypatch):
     with pytest.raises(SystemExit, match="OperationalError, SQLSTATE") as failure:
         installer.run()
     assert "private details" not in str(failure.value)
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="isolated PostgreSQL fixture required")
+def test_five_slot_discovery_through_separate_logins():
+    """A TEST-only replay preserves the other login's view of the same slots."""
+    import secrets
+
+    import psycopg
+    from sqlalchemy.engine import make_url
+
+    from deployment.capacity_participants import ROLES, install
+
+    url = make_url(os.environ["TEST_DATABASE_URL"]).set(drivername="postgresql")
+    slots = [uuid4() for _ in range(5)]
+    tenants = {role: uuid4() for role in ROLES.values()}
+    rows = {(role, tenant, uuid4(), slot) for role, tenant in tenants.items() for slot in slots}
+    with psycopg.connect(url.render_as_string(hide_password=False), autocommit=True) as admin:
+        created = []
+        try:
+            for role in tenants:
+                password = secrets.token_urlsafe(32)
+                admin.execute(psycopg.sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    psycopg.sql.Identifier(role), psycopg.sql.Literal(password)))
+                created.append(url.set(username=role, password=password))
+            install(admin, rows)
+            install(admin, {row for row in rows if row[0] == ROLES["test"]})
+            for login in created:
+                expected = {(tenant, device) for role, tenant, device, _ in rows if role == login.username}
+                with psycopg.connect(login.render_as_string(hide_password=False), autocommit=True) as conn:
+                    assert conn.execute("SELECT session_user, current_user").fetchone() == (
+                        login.username, login.username)
+                    visible = conn.execute("SELECT tenant_id, device_id FROM host_capacity.my_devices()").fetchall()
+                    assert len(visible) == 5
+                    assert set(visible) == expected
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        conn.execute("SELECT 1 FROM host_capacity.participant LIMIT 1")
+        finally:
+            if len(created) == len(tenants):
+                admin.execute("DROP SCHEMA IF EXISTS host_capacity CASCADE")
+            for login in created:
+                admin.execute(psycopg.sql.SQL("DROP ROLE {}").format(psycopg.sql.Identifier(login.username)))
