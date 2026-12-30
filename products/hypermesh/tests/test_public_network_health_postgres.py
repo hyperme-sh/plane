@@ -30,7 +30,7 @@ async def test_public_network_health_scope_and_reporting_quorum(plane, monkeypat
         return HypermeshDevice(
             id=identifier, tenant_id=person["tenant_id"], host_org_id=person["org_id"],
             class_id="agx-large", serial=str(identifier), path_a={}, created_at=old,
-            enrolled=True, last_heartbeat_at=heartbeat, path_b_state="uncertified",
+            enrolled=True, last_heartbeat_at=heartbeat, path_b_state=overrides.pop("path_b_state", "uncertified"),
             loaded_instance_state="none", **({"sell_state": "selling"} | overrides),
         )
 
@@ -40,7 +40,10 @@ async def test_public_network_health_scope_and_reporting_quorum(plane, monkeypat
             host(marketplace, None),
             host(marketplace, now + timedelta(hours=1)),
             host(marketplace, now, sell_state="n/a"),
-            host(marketplace, now, sell_state="paused"),
+            host(marketplace, now, sell_state="selling", path_b_state="green",
+                 observed_environment_hash="sha256:" + "a" * 64,
+                 certified_environment_hash="sha256:" + "b" * 64, last_path_b_at=now),
+            host(marketplace, now, sell_state="paused", path_b_state="green"),
             host(marketplace, now, archived_at=now),
             host(marketplace, now, admin_selling_hold=True),
             host(marketplace, now, lab=True),

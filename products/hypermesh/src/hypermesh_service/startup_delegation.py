@@ -80,6 +80,9 @@ def beneficiary(lease):
 
 
 def still_eligible(store, lease, bound, certified, now):
+    from hypermesh_service.host_certification import device_available_to_schedule
+    from hypermesh_service.updates.freshness import host_update_overdue
+
     scope = beneficiary(lease)
     if scope is None or scope not in bound or lease.contract_until <= now or lease.failed_at or lease.close_requested_at:
         return False
@@ -91,6 +94,7 @@ def still_eligible(store, lease, bound, certified, now):
                 and device.class_id == scope.hardware and entry and entry.tenant_id == TENANT and entry.certified
                 and entry.class_id == scope.hardware and scope.catalog in certified.get(device.id, ())
                 and device.sell_state in MARKETPLACE_SELL_STATES
+                and device_available_to_schedule(device) and not host_update_overdue(store, device)
                 and host_state(store, device, now, current=lease.id) in allowed)
 
 

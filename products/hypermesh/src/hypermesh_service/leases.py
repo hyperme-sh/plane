@@ -419,12 +419,16 @@ def to_renter_host(
 
 
 def to_public_node(device: Device) -> PublicNode:
+    from hypermesh_service.recertification import certification_current
+
+    certified = device.path_b_state is PathBState.GREEN and certification_current(device)
     return PublicNode(
         public_label=renter_public_label(device),
         class_id=device.class_id,
-        certified=device.path_b_state is PathBState.GREEN,
+        certified=certified,
         online=device.enrolled and device.last_heartbeat_at is not None,
-        selling=device.sell_state in MARKETPLACE_SELL_STATES,
+        selling=certified and device.sell_state in MARKETPLACE_SELL_STATES
+        and not device.selling_held and device_available_to_schedule(device),
     )
 
 

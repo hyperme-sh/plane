@@ -217,6 +217,8 @@ def last_result(tenant, devices):
 
 
 def fleet_count_query(tenant, now):
+    from hypermesh_service.recertification import certified_seller_filter
+
     device = HypermeshDevice
     online = and_(device.last_heartbeat_at >= now - timedelta(minutes=2),
                   device.last_heartbeat_at <= now)
@@ -230,7 +232,7 @@ def fleet_count_query(tenant, now):
           for state in ("paused", "draining", "off", "n/a")),
         func.count().filter(online, device.id.in_(failures)),
         func.count().filter(online).label("online"),
-        func.count().filter(online, device.sell_state.in_(("selling", "n/a")), device.path_b_state == "green").label("selling"),
+        func.count().filter(online, certified_seller_filter(device, now)).label("selling"),
     ).where(device.tenant_id == tenant, device.enrolled.is_(True),
             device.archived_at.is_(None))
 

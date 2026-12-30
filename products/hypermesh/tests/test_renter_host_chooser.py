@@ -162,7 +162,13 @@ def test_legacy_placement_requires_current_certification_and_no_holds(change):
     available, = list_renter_host_devices(*args)
     assert available.id == FYBER_AGX_DEVICE_ID
     assert available.sell_state == SellState.NA
-    store.devices_for(MARKETPLACE_TENANT_ID)[available.id] = available.model_copy(update=change)
+    if "reboot_required" in change:
+        store._persist.set_reboot_hold(MARKETPLACE_TENANT_ID, available.id, True)
+    elif "admin_selling_hold" in change or "leaser_selling_hold" in change:
+        authority = "admin" if "admin_selling_hold" in change else "leaser"
+        store._persist.set_selling_hold(MARKETPLACE_TENANT_ID, available.id, authority, True)
+    else:
+        store.devices_for(MARKETPLACE_TENANT_ID)[available.id] = available.model_copy(update=change)
     assert list_renter_host_devices(*args) == []
 
 
@@ -170,6 +176,7 @@ def test_legacy_placement_requires_current_certification_and_no_holds(change):
 async def test_renter_hosts_lists_selling_host_without_console_fields(
     http_client, tenant_headers, app
 ):
+    _mark_seed(app, sell_state=SellState.PAUSED)
     empty = await http_client.get(
         "/api/v1/hypermesh/renter/hosts", headers=tenant_headers
     )

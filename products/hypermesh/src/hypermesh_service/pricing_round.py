@@ -1168,7 +1168,8 @@ def _selling_box(device: Device, class_id: str, now: datetime, stale_s: int) -> 
         return False
     if device.sell_state not in MARKETPLACE_SELL_STATES:
         return False
-    if device.path_b_state is not PathBState.GREEN:
+    from hypermesh_service.recertification import certification_current
+    if device.path_b_state is not PathBState.GREEN or not certification_current(device, now=now):
         return False
     if device.last_heartbeat_at is None:
         return False

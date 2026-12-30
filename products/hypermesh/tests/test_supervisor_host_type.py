@@ -334,6 +334,7 @@ def test_pending_compact_cert_hides_a_green_model_until_it_passes():
 
 
 @pytest.mark.asyncio
+@pytest.mark.production_seed
 async def test_heartbeat_host_type_switch_updates_offers_and_cert(
     http_client, app, tenant_headers
 ):

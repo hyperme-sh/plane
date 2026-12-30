@@ -29,6 +29,23 @@ def certification_current(device, *, now=None):
     )
 
 
+def certified_seller_filter(device, now):
+    """SQL counterpart of green status plus certification_current for fleet counts."""
+    from sqlalchemy import and_, or_
+    from hypermesh_service.domain.models import MARKETPLACE_SELL_STATES
+
+    inventory = and_(
+        device.observed_environment_hash.is_not(None),
+        device.observed_environment_hash != "",
+        device.certified_environment_hash == device.observed_environment_hash,
+        device.last_path_b_at <= now,
+    )
+    if os.environ.get("HYPERMESH_REQUIRE_ENVIRONMENT_CERTIFICATION") != "1":
+        inventory = or_(device.observed_environment_hash.is_(None), inventory)
+    return and_(device.sell_state.in_(MARKETPLACE_SELL_STATES),
+                device.path_b_state == PathBState.GREEN, inventory)
+
+
 def observe_environment(device, reported, *, now=None):
     if reported is None and device.observed_environment_hash is None:
         return device
