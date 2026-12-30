@@ -3420,3 +3420,22 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
             assert page().status_code == 409
         monkeypatch.setenv(TRANSFER_JOURNAL, token)
         assert page().status_code == 503
+
+
+@pytest.mark.parametrize("status", ["applied", "rejected"])
+def test_wallet_command_outcome_survives_startup(owner_schema, status):
+    engine, bundle = owner_schema
+    provision(engine, bundle)
+    assert schema_startup.main() == 0
+    command = uuid.uuid4()
+    with engine.begin() as db:
+        db.execute(text("""INSERT INTO user_wallet_commands(id, payload_hash, result)
+            VALUES (:id, :digest, jsonb_build_object('status', CAST(:status AS text)))"""),
+            {"id": command, "digest": "a" * 64, "status": status})
+    assert schema_startup.main() == 0
+    with engine.connect() as db:
+        row = db.execute(text("""SELECT payload_hash, result, created_at
+            FROM user_wallet_commands WHERE id = :id"""), {"id": command}).one()
+        assert row.payload_hash == "a" * 64
+        assert row.result == {"status": status}
+        assert row.created_at is not None
