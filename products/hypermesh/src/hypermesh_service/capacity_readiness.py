@@ -1,0 +1,57 @@
+"""On-demand TEST handoff check using the running Plane's capacity pool."""
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Request, Response
+from sqlalchemy import text
+
+from hypermesh_service import lab_heartbeat_windows
+from hypermesh_service.managed_lab_fixture import CLASSES, aliases
+from hypermesh_service.startup_capacity import TENANT
+
+router = APIRouter(include_in_schema=False)
+
+SCOPE = text("""
+    SELECT session_user = 'plane_capacity_test'
+       AND current_user = session_user
+       AND current_database() = 'host_capacity'
+       AND NOT has_database_privilege(current_database(), 'CREATE')
+       AND NOT has_schema_privilege('public', 'CREATE')
+       AND NOT has_schema_privilege('host_capacity', 'CREATE')
+       AND NOT has_any_column_privilege('host_capacity.participant', 'SELECT')
+       AND NOT has_table_privilege('host_capacity.reservation', 'UPDATE')
+       AND NOT pg_has_role('plane_capacity_production', 'MEMBER')
+       AND NOT pg_has_role('plane_capacity_migration', 'MEMBER')
+""")
+
+
+def verified(capacity):
+    if not capacity or not capacity.database_source or len(CLASSES) != 5 or set(aliases()) != set(CLASSES):
+        return False
+    _, window, labs = lab_heartbeat_windows.sample()
+    if set(labs) != set(CLASSES) or not 0 < window <= 180:
+        return False
+    expected = {(TENANT, device) for device, _, status in labs.values() if status == "current"}
+    if len(expected) != 5:
+        return False
+    with capacity.engine.begin() as db:
+        db.execute(text("SET TRANSACTION READ ONLY"))
+        if db.scalar(SCOPE) is not True:
+            return False
+        rows = db.execute(text("SELECT tenant_id, device_id FROM host_capacity.my_devices() LIMIT 6")).all()
+    now = datetime.now(UTC)
+    return (len(rows) == 5 and set(rows) == expected and
+            all(timedelta(0) <= now - seen <= timedelta(seconds=window) for _, seen, _ in labs.values()))
+
+
+@router.get("/hypermesh/internal/test/capacity-ready")
+def readiness(request: Request):
+    if (not request.client or request.client.host != "127.0.0.1"
+            or request.headers.get("host") != "127.0.0.1:8000"
+            or any(key in request.headers for key in ("forwarded", "x-forwarded-for", "x-forwarded-host"))):
+        return Response(status_code=404)
+    try:
+        ready = verified(request.app.state.hm_store.shared_capacity)
+    except Exception:
+        # Never expose identity, connection or inventory details in probe output.
+        ready = False
+    return Response(status_code=204 if ready else 503, headers={"Cache-Control": "no-store"})
