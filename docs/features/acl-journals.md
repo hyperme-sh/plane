@@ -17,6 +17,14 @@ Enable only with complete protected data and all writers using Plane.
 Every request includes `tenant`, `source` and `evaluatedAt` (current integer
 Unix second). Add the resource selector for each pair of operations.
 
+Only statements/read, statements/delegation-read, statements/commit and statements/initialize accept the optional decision deadline. Plane also caps it at the journal policyUntil inside the transaction.
+
+With a decision deadline, Plane requires `evaluatedAt <= now < deadline <= evaluatedAt + 10`
+in Unix seconds at entry and immediately before commit. Reads check again
+before returning. A committed write stays successful if the deadline passes
+after commit. Without `deadline`, the original exact-second checks apply.
+Response fields are unchanged. See [Squad freshness](https://github.com/hyperme-sh/acl-service/issues/362).
+
 | Operations | Selector | Raw document bound |
 | --- | --- | --- |
 | contacts/read, contacts/commit | principal, kind (descriptor or vault) | 8 KiB descriptor or 28 bytes to 1 MiB vault |
