@@ -82,7 +82,7 @@ A synthetic zero-cost contract uses the existing funded state (paid) without
 a payment record or checkout. Its ID binds the hourly lease to the device.
 Retries retain the same scope and UTC hour. A new hour requires new placement
 and a new contract. Plane only creates free grants during the 06:00 UTC
-hour for the [06:11 startup nightly](https://github.com/FyberLabs/infra/blob/main/docs/spanopticon-test-handoff.md).
+hour for the 06:11 startup nightly.
 The 05:27 nightly and hourly integration runs outside this hour have no
 competing free grants. The 06:07 integration run shares the startup hour.
 Existing contracts still reconcile at all times. Paid reservations and
