@@ -54,6 +54,53 @@ def rows():
     return data
 
 
+def test_declared_slot_exclusion_survives_another_candidate(rows, monkeypatch):
+    from hypermesh_service import managed_lab_fixture
+
+    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", "enabled")
+    monkeypatch.setattr(managed_lab_fixture, "aliases", lambda: ["agx64-1", "j4012-1"])
+    host = rows["devices"]["host"]
+    host["host_name"] = "another"
+    slot = dict(host, id=uuid4(), lab=True, host_org_id=capacity.PRIMARY, host_name="agx64-1",
+                serial="managed-fleet:shared:agx64-1", sell_state="off", path_b_state="uncertified",
+                last_path_b_at=None, certified_environment_hash=None)
+    rows["devices"]["slot"] = slot
+    rows["device_health"]["slot"] = dict(rows["device_health"]["host"], device_id=slot["id"])
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    output = capacity.report(store, STATES, fleet=True)
+    assert f"TEST capacity fleet {CATALOG} candidate" in output
+    assert f"TEST placement nx-volume {capacity.CATALOGS[1]} missing" in output
+    assert (f"TEST placement agx-large {CATALOG} uncertified uncertified unobserved "
+            "off clear unpaired idle pending not_selling") in output
+    for value in ("private", str(slot["id"]), slot["serial"], slot["observed_environment_hash"]):
+        assert value not in output
+    assert "TEST placement" not in capacity.report(store, STATES)
+
+
+@pytest.mark.parametrize("kind,status,stage", [
+    ("PATH_B", "PENDING", "first_pending"), ("PATH_B", "FAILED", "first_failed"),
+    ("PATH_B", "PASSED", "first_passed"), ("COMPACT_CERT", "PENDING", "reference_bound"),
+])
+def test_reference_stage_only_uses_matching_sustained_assignments(kind, status, stage):
+    from hypermesh_service.domain.models import JobKind, JobStatus
+
+    store = MagicMock()
+    host = SimpleNamespace(id=uuid4(), observed_environment_hash="current")
+    job = SimpleNamespace(device_id=host.id, catalog_id=CATALOG, suite_id="sustained-decode-v3",
+                          environment_hash="current", created_at=datetime.now(UTC),
+                          kind=JobKind[kind], status=JobStatus[status])
+    store.jobs_for.return_value = {"job": job}
+    assert capacity.reference_stage(store, host, CATALOG) == stage
+    job.environment_hash = "old"
+    assert capacity.reference_stage(store, host, CATALOG) == "unobserved"
+
+
+def test_disk_rejection_drops_raw_capacity_values():
+    assert capacity.renter_reason("lab_pull skipped: host disk free space 123 bytes") == "disk_insufficient"
+    assert capacity.renter_reason("lab_pull skipped: health.disk_free_bytes is absent") == "disk_unknown"
+    assert capacity.renter_reason("private detail") == "other_exclusion"
+
+
 def observe(rows, reserved=()):
     store = capacity.HypermeshStore(capacity.Inventory(rows, set(reserved)))
     return capacity.report(store, STATES).splitlines()[0].split()[-1]
@@ -250,7 +297,12 @@ def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
         recipients = {replace(control, catalog=renter.catalog, hardware=renter.hardware)}
     states = dict(marketplace="active", startup="active", recipients=recipients)
     output = capacity.report(store, states, fleet=True)
-    assert ("TEST delegation renter candidate" in output) == (condition in ("ready", "first", "legacy"))
+    assert ("TEST delegation renter candidate" in output) == (condition in ("ready", "legacy"))
+    if condition == "first":
+        assert "TEST delegation renter unavailable" in output
+        assert list(capacity.delegated_candidates(
+            store, renter, recipients, {host["id"]}, {host["id"]: {renter.catalog}}, datetime.now(UTC),
+        )) == [host["id"]]
     assert "TEST delegation control candidate" not in output
     assert str(host["id"]) not in output and str(renter.tenant) not in output
     assert "private" not in output

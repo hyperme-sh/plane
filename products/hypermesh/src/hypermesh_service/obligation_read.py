@@ -1,4 +1,5 @@
 """Read scoped ledger evidence for Payment without exposing transfer identifiers."""
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -16,6 +17,7 @@ router = APIRouter()
 class Lookup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     include_payout_rail: StrictBool = False
+    payout_rail: Literal["usd", "usdc"] | None = None
 
 
 def projection(row, include_payout_rail):
@@ -71,9 +73,13 @@ def obligations(tenant: UUID, body: Lookup, request: Request):
                   ON a.tenant_id=o.tenant_id AND a.lease_id=o.lease_id
                 LEFT JOIN payment_allocation_refunds r ON r.tenant_id=o.tenant_id AND r.lease_id=o.lease_id
                 LEFT JOIN billing_records b ON b.tenant_id=o.tenant_id AND b.id=o.billing_record_id
-                WHERE o.tenant_id=:tenant ORDER BY o.observed_at,o.lease_id
-            """), {"tenant": tenant}).mappings()
+                WHERE o.tenant_id=:tenant
+                  AND (CAST(:rail AS text) IS NULL OR o.payout_rail=:rail)
+                ORDER BY o.observed_at,o.lease_id
+            """), {"tenant": tenant, "rail": body.payout_rail}).mappings()
             items = [projection(dict(row), body.include_payout_rail) for row in rows]
     except SQLAlchemyError:
         raise HTTPException(503, "Obligation read unavailable") from None
+    if body.payout_rail is not None:
+        return result(tenant_id=str(tenant), payout_rail=body.payout_rail, items=items)
     return result(tenant_id=str(tenant), items=items)

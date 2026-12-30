@@ -63,7 +63,8 @@ An absent or mismatched binding reports `unbound`. An active binding with no
 eligible device reports `unavailable`. A `candidate` must pass normal placement,
 [device certification and selling](host-setup.md#first-sustained-reference-and-marketplace-placement),
 reservation and heartbeat checks in the marketplace. A pending tunnel
-permits initial placement because the lease allocates the peer. Activation
+permits initial placement because the lease allocates the peer. The delegation
+report counts only hosts with a ready tunnel as candidates. Activation
 and ticket delivery require a ready, acknowledged peer for this lease on
 the primary Gateway. Active contracts lose eligibility if readiness lapses.
 The result conveys no authority to use a device. Activation still requires
@@ -112,3 +113,20 @@ of lab membership, clock inconsistencies or a failed read invalidate the run.
 No connection stays open between snapshots. Output contains only fixed
 statuses and declared aliases. This samples renewal across two windows and
 does not establish continuous availability or benchmark certification.
+
+## Per-slot placement
+
+For each declared Jetson slot, Plane emits a separate `TEST placement`
+row keyed by fixed hardware class and catalog. Infra maps that class to
+the declared alias. A missing, ambiguous, conflicting or unregistered
+slot reports only its lab state. A registered lab reports its own assessment,
+certificate freshness, sustained reference stage, selling state, hold,
+catalog pair, occupancy, tunnel and renter selection reason. A different
+Host can still make the fleet a candidate. Unknown renter exclusions become
+`other_exclusion` so raw lease diagnostics never leave Plane.
+
+The reference stage describes the latest sustained assignment matching
+this device, environment and catalog. A first run can be pending, passed
+or failed. A compact renewal indicates a bound reference. `unobserved`
+means no matching assignment was seen. It says nothing about registry
+approval. The report never queries the reference service or changes a lease.
