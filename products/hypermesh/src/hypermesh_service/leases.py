@@ -497,8 +497,8 @@ def _placement_matches(
         ]
     reserved = store.reserved_lab_devices(tenant_id)
     devices = [
-        device for device in store.devices_for(tenant_id).values()
-        if device.id not in reserved and not device.private_host and not device.selling_held and device.class_id != HALO_VULKAN_CLASS_ID
+        device for device in store.devices_for(tenant_id).values() if not device.private_host
+        if device.id not in reserved and not device.selling_held and device.class_id != HALO_VULKAN_CLASS_ID
         and device.sell_state is not SellState.PAUSED and not host_update_overdue(store, device)
     ]
     if body.kind is LeaseKind.P1_HARDWARE:
