@@ -103,3 +103,54 @@ def test_paid_checkout_turn(monkeypatch, hour, minute, expected):
     asyncio.run(delegation.reconcile(store))
     maintain.assert_awaited_once()
     assert placement.call_count == expected
+
+
+@pytest.mark.parametrize("blocked", ["none", "paid", "offer", "outside", "busy", "expiry", "unbound"])
+def test_on_demand_queues_only_fixed_idle_grants(monkeypatch, blocked):
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", "configured")
+    monkeypatch.setattr(delegation, "datetime", MagicMock())
+    delegation.datetime.now.return_value = NOW.replace(minute=50 if blocked == "expiry" else 13)
+    monkeypatch.setattr(delegation, "enabled", lambda: blocked != "unbound")
+    monkeypatch.setattr(delegation, "recipients", lambda _: set(delegation.SCOPES.values()))
+    monkeypatch.setattr(delegation, "certified_catalog_ids_by_device", lambda *_: {})
+    monkeypatch.setattr(delegation, "list_renter_host_devices", lambda *_: [])
+    devices = {scope: uuid4() for scope in delegation.SCOPES.values()}
+    monkeypatch.setattr(delegation, "delegated_candidates", lambda _, scope, *args: [devices[scope]])
+    maintain = AsyncMock()
+    monkeypatch.setattr(delegation, "maintain", maintain)
+    store = MagicMock()
+    store.try_tenant_job_lock.return_value = blocked != "busy"
+    store.shared_capacity.covers.return_value = blocked != "outside"
+    leases = {}
+    store.leases_for.return_value = leases
+
+    def locked_insert(row):
+        if blocked in {"paid", "offer"}:
+            return False
+        leases[row.id] = row
+        return True
+
+    store.add_lease_unless_lab_reserved.side_effect = locked_insert
+    if blocked in {"expiry", "unbound"}:
+        with pytest.raises(RuntimeError):
+            asyncio.run(delegation.reconcile(store, on_demand=True))
+        store.release_tenant_job_lock.assert_called_once()
+    else:
+        for _ in range(2):
+            asyncio.run(delegation.reconcile(store, on_demand=True))
+    assert len(leases) == (2 if blocked == "none" else 0)
+    for row in leases.values():
+        assert devices[delegation.beneficiary(row)] == row.device_id
+        assert row.contract_until == NOW.replace(hour=2, minute=0)
+    maintain.assert_not_awaited()
+
+
+def test_qualification_cli_rejects_production_before_loading_store(monkeypatch):
+    from hypermesh_service import startup_qualification
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    create = MagicMock()
+    monkeypatch.setattr(startup_qualification.SqlPersistSession, "from_url", create)
+    with pytest.raises(RuntimeError):
+        asyncio.run(startup_qualification.request())
+    create.assert_not_called()

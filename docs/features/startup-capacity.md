@@ -82,7 +82,7 @@ starting work. Missing physical bindings leave the scope unavailable.
 A synthetic zero-cost contract uses the existing funded state (paid) without
 a payment record or checkout. Its ID binds the hourly lease to the device.
 Retries retain the same scope and UTC hour. A new hour requires new placement
-and a new contract. Plane only creates free grants during the 06:00 UTC
+and a new contract. The scheduled sweep only creates free grants during the 06:00 UTC
 hour for the 06:11 startup nightly.
 The 05:27 nightly and hourly integration runs outside this hour have no
 competing free grants. The 06:07 integration run shares the startup hour.
@@ -140,3 +140,18 @@ TEST session and database, restricted privileges and exactly the five current
 declared tenant/device pairs from the scoped discovery function. A 503 means
 verification failed or was unavailable. Neither response includes inventory
 data. This check does not reserve slots or establish placement eligibility.
+
+## On-demand TEST qualification
+
+The Infra TEST workflow can invoke `python -m hypermesh_service.startup_qualification`
+inside the running Plane container before minute 50 UTC. It requests the same
+two grants under the sweep lock, with no caller-selected device or recipient.
+Both memberships and shared capacity must be present. An existing offer,
+paid lease, live workload or lab reservation prevents competing placement.
+Each grant is independent. A busy slot can leave only one grant queued.
+
+The running Plane owner handles physical reservation, tunnel allocation,
+activation, ticket delivery and cleanup. A retry in the same hour reuses the
+contract identity and cannot extend the hour. Already active commitments
+are left alone. The workflow checks both Gateway model lists independently.
+A successful sweep alone does not establish visibility or tenant isolation.
