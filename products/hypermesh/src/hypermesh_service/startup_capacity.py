@@ -136,13 +136,28 @@ def snapshot(env, *, fleet=False):
     return HypermeshStore(Inventory(rows, reserved)), states
 
 
+def host_status(store, device, now):
+    tunnel = store.tunnel_for_device(TENANT, device.id)
+    return attach_host_health(store, device, device.to_host_status(tunnel), now=now)
+
+
+def occupied(store, device, current=None):
+    live = store.active_lease_on_device(TENANT, device.id)
+    return (live and live.id != current) or device.id in store.reserved_lab_devices(TENANT)
+
+
+def tunnel_ready(store, device, status, now):
+    tunnel = store.tunnel_for_device(TENANT, device.id)
+    return (status.tunnel_readiness == "ready" and tunnel and tunnel.assigned_gateway_id
+            and not tunnel.revoked_at and (not tunnel.expires_at or tunnel.expires_at > now))
+
+
 def host_state(store, device, now, *, current=None):
     if not device.enrolled:
         return "not_enrolled"
     if device.last_heartbeat_at is None:
         return "heartbeat_missing"
-    tunnel = store.tunnel_for_device(TENANT, device.id)
-    status = attach_host_health(store, device, device.to_host_status(tunnel), now=now)
+    status = host_status(store, device, now)
     if status.stale or device.last_heartbeat_at > now:
         return "stale"
     if not status.host_build or status.host_build.channel != "test":
@@ -151,11 +166,9 @@ def host_state(store, device, now, *, current=None):
         return "paused"
     if status.certification_fresh is not True:
         return "uncertified"
-    live = store.active_lease_on_device(TENANT, device.id)
-    if (live and live.id != current) or device.id in store.reserved_lab_devices(TENANT):
+    if occupied(store, device, current):
         return "occupied"
-    if (status.tunnel_readiness != "ready" or not tunnel or not tunnel.assigned_gateway_id
-            or tunnel.revoked_at or (tunnel.expires_at and tunnel.expires_at <= now)):
+    if not tunnel_ready(store, device, status, now):
         return "tunnel_pending"
     return "candidate"
 
@@ -265,6 +278,70 @@ def lab_report(store, devices, declared, *, now):
         yield f"TEST lab {catalog} {state}"
 
 
+def reference_stage(store, device, catalog):
+    """Only the assignment tells us whether Plane found a matching reference."""
+    from hypermesh_service.domain.models import JobKind, JobStatus
+    from hypermesh_service.lab_reports import SUSTAINED_PROTOCOLS
+
+    jobs = (job for job in store.jobs_for(TENANT).values()
+            if job.device_id == device.id and job.catalog_id == catalog
+            and job.environment_hash == device.observed_environment_hash
+            and job.suite_id in SUSTAINED_PROTOCOLS)
+    latest = max(jobs, key=lambda job: job.created_at, default=None)
+    if latest is None:
+        return "unobserved"
+    if latest.kind == JobKind.COMPACT_CERT:
+        return "reference_bound"
+    if latest.kind == JobKind.PATH_B:
+        if latest.status == JobStatus.PENDING:
+            return "first_pending"
+        return "first_passed" if latest.status == JobStatus.PASSED else "first_failed"
+    return "unobserved"
+
+
+# Never forward arbitrary lease diagnostics (some include byte counts or IDs).
+RENTER_REASONS = frozenset({
+    "private_lab_reserved", "reboot_required", "selling_hold", "not_selling",
+    "owner_closure_draining", "not_model_host", "heartbeat_stale", "host_update_overdue",
+    "compact_cert_pending", "live_lease", "certification_not_green", "catalog_size_missing",
+    "hardware_class_missing", "class_memory_insufficient",
+})
+
+
+def placement_details(store, devices, declared, eligible, certified, exclusions, now):
+    from hypermesh_service.managed_lab_fixture import CLASSES
+
+    for alias, hardware in CLASSES.items():
+        if alias not in declared:
+            continue
+        for scope in SCOPES.values():
+            if scope.hardware != hardware:
+                continue
+            catalog = scope.catalog
+            prefix = f"TEST placement {hardware} {catalog}"
+            state = lab_state(devices, alias, hardware)
+            if state != "lab":
+                yield f"{prefix} {state}"
+                continue
+            device = next(d for d in devices if d.archived_at is None and d.host_name == alias)
+            result = assessment(store, [device], catalog, eligible[catalog], certified, now)
+            if catalog_state(store.catalog_for(TENANT).get(catalog), hardware) != "certified":
+                result = "catalog_unavailable"
+            reason = exclusions[catalog].get(str(device.id))
+            renter = "eligible" if device.id in eligible[catalog] else (
+                reason if reason in RENTER_REASONS else "other_exclusion")
+            status = host_status(store, device, now)
+            fields = (
+                result, "current" if status.certification_fresh else "uncertified",
+                reference_stage(store, device, catalog), device.sell_state.value,
+                "held" if device.selling_held else "clear",
+                "paired" if catalog in certified.get(device.id, ()) else "unpaired",
+                "occupied" if occupied(store, device) else "idle",
+                "ready" if tunnel_ready(store, device, status, now) else "pending", renter,
+            )
+            yield prefix + " " + " ".join(fields)
+
+
 def registration(named, matches):
     if not matches:
         return ("archived" if named else "absent"), "unknown"
@@ -312,8 +389,12 @@ def delegation_report(store, marketplace, recipients, eligible, certified, now):
 
 def report(store, bindings, *, fleet=False):
     now = datetime.now(UTC)
-    eligible = {catalog: {device.id for device in list_renter_host_devices(store, TENANT, catalog)}
-                for catalog in CATALOGS}
+    exclusions = {catalog: {} for catalog in CATALOGS}
+    eligible = {
+        catalog: {device.id for device in list_renter_host_devices(
+            store, TENANT, catalog, exclusion_report=exclusions[catalog])}
+        for catalog in CATALOGS
+    }
     certified = certified_catalog_ids_by_device(store, TENANT)
     devices = [d for d in store.devices_for(TENANT).values() if d.tenant_id == TENANT]
     states = dict(bindings, fleet=fleet_state(devices))
@@ -329,7 +410,9 @@ def report(store, bindings, *, fleet=False):
     if fleet:
         if os.environ.get("PLANE_TEST_MANAGED_LABS") and states["marketplace"] == "active":
             from hypermesh_service.managed_lab_fixture import aliases
-            lines.extend(lab_report(store, devices, aliases(), now=now))
+            declared = aliases()
+            lines.extend(lab_report(store, devices, declared, now=now))
+            lines.extend(placement_details(store, devices, declared, eligible, certified, exclusions, now))
             lines.extend(f"TEST shape {hardware} {status}" for hardware, status in shapes.items())
         hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]
         for catalog in CATALOGS:

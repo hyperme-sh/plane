@@ -327,6 +327,7 @@ def list_renter_host_devices(
     include_leased: bool = False,
     allow_halo_vulkan: bool = False,
     private_owner_device: uuid.UUID | None = None,
+    exclusion_report: dict[str, str] | None = None,
 ) -> list[Device]:
     """Host-role boxes a renter may choose.
 
@@ -391,6 +392,8 @@ def list_renter_host_devices(
             excluded[str(device.id)] = reason
         else:
             out.append(device)
+    if exclusion_report is not None:
+        exclusion_report.update(excluded)
     if not out:
         logger.info(
             "renter host eligibility empty tenant=%s catalog=%s excluded=%s",
