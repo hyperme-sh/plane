@@ -256,6 +256,26 @@ device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
 
+#### First sustained reference and automatic selling
+
+For the [startup scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md),
+Plane can establish a missing sustained class reference from a managed TEST
+lab without approving its hardware shape. Both PLANE_TEST_MANAGED_LABS and
+the shared fleet binding must match the enrolled, unarchived primary
+marketplace slot, including serial, alias and class. The model Host needs
+an active lab designation, accepted intake, an observed shape and either
+`n/a` or `selling`. An owner closure, reboot requirement or selling hold
+blocks this authority. Plane checks eligibility when assigning the first
+measurement and again before accepting a successful result. The measured
+environment and job pins must still match. No other Host inherits approval.
+
+After device certification, a fully authenticated poll can receive one
+ordinary resume command per certification if the declared lab still reports
+`n/a`. Plane checks freshness, holds, occupancy and pending owner commands
+on dispatch and redelivery. Host reports the resulting posture. A benchmark
+alone cannot change it. Public selling controls still require a human session.
+See [delegated capacity](startup-capacity.md#test-delegation-eligibility).
+
 For each declared class the read-only fleet inventory emits
 `TEST shape <class> absent|observed|approved`. Absent means no registry row
 matched a unique enrolled slot's current hardware shape. Observed means the
