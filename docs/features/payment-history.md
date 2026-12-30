@@ -107,3 +107,13 @@ before applying limit (1 to 500, default 100) and offset in billing ID order.
 The response echoes the scope and pagination and includes payout summaries
 only. Dispatch plans, account details and unrelated metadata stay private.
 Contradictory stored identities return 409. The operation cannot send funds.
+
+## USD lease status
+
+Payment posts billing_record_id, organization_id, user_id and subject to
+/api/v1/hypermesh/internal/payments/{tenant}/usd-status with PLANE_PAYMENT_USD_STATUS_TOKEN.
+The read-only snapshot echoes those identities and tenant_id. A null payment
+means the record is missing or outside the USD lease scope. Principal mismatch
+returns 403 and inconsistent frozen bindings return 409. Only status, IDs and
+cent amounts leave Plane. Migration 0079 provisions tenant-bound card attempts.
+It does not import legacy Payment data, open cards or contact a provider.

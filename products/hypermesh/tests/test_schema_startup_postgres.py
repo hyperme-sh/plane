@@ -3430,3 +3430,65 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
             assert page().status_code == 409
         monkeypatch.setenv(TRANSFER_JOURNAL, token)
         assert page().status_code == 503
+
+
+def test_payment_usd_status_postgres(journal_record, monkeypatch):
+    import json
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import payment_usd_status as api
+    from hypermesh_service.data_credentials import PAYOUTS
+
+    engine, tenant, billing, seed = journal_record
+    body = dict(billing_record_id=billing, organization_id=str(uuid.uuid4()),
+                user_id=str(uuid.uuid4()), subject="payer")
+    meta = dict(organization_id=body["organization_id"], actor_sub="payer", lease_id=str(uuid.uuid4()))
+    seed(meta)
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0079.sql").read_text()
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl)
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        db.execute(text("UPDATE billing_records SET user_id=:user,amount=200 WHERE id=:billing"),
+                   dict(user=body["user_id"], billing=billing))
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.USD_STATUS, token)
+    with TestClient(app) as client:
+        def status(target=tenant, **changes):
+            return client.post(f"/hypermesh/internal/payments/{target}/usd-status", json=body | changes)
+
+        assert status().status_code == 403
+        client.headers["Authorization"] = "Bearer " + token
+        for key in ("user_id", "organization_id", "subject"):
+            assert status(**{key: str(uuid.uuid4())}).status_code == 403
+        assert status().json()["payment"]["payment_intent_id"] is None
+        context = dict(meta, tenant_id=tenant, billing_record_id=billing, user_id=body["user_id"],
+                       payment_rail="fiat_usd")
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO payment_card_attempts
+                (tenant_id,billing_record_id,context,address,tax,product_id,livemode,deadline,intent_id)
+                VALUES (:tenant,:billing,CAST(:ctx AS jsonb),CAST(:address AS jsonb),CAST(:tax AS jsonb),
+                        'private',false,1,'pi_test')
+            """), dict(tenant=tenant, billing=billing, ctx=json.dumps(context), address='{"street":"private"}',
+                       tax=json.dumps(dict(total_cents=220, tax_cents=20, platform_fee_cents=10, id="private"))))
+        seed(dict(meta, stripe_payment_intent_id="pi_test"))
+        reply = status()
+        assert reply.headers["cache-control"] == "no-store" and "private" not in reply.text
+        assert reply.json()["payment"] == dict(billing_record_id=billing, currency="usd", amount_cents=200,
+                                               status="succeeded", payment_intent_id="pi_test", tax_cents=20,
+                                               total_cents=220, paid_total_cents=220, platform_fee_cents=10)
+        assert status(str(uuid.uuid4())).json()["payment"] is None
+        assert status(billing_record_id=str(uuid.uuid4())).json()["payment"] is None
+        seed(dict(meta, lease_id=str(uuid.uuid4())))
+        assert status().status_code == 409
+        seed(meta, scope="other")
+        assert status().json()["payment"] is None
+        monkeypatch.setenv(PAYOUTS, token)
+        assert status().status_code == 503

@@ -556,6 +556,7 @@ def create_app(
     from hypermesh_service.room_webhooks import router as room_webhooks_router
     from hypermesh_service.payment_history import router as history_router
     from hypermesh_service.payment_payouts import router as payout_list_router
+    from hypermesh_service.payment_usd_status import router as usd_status_router
     from hypermesh_service.payment_usage import router as usage_router
     from hypermesh_service.payment_lease import router as lease_payment_router
     from hypermesh_service.payment_invoice import router as invoice_router
@@ -572,6 +573,7 @@ def create_app(
     app.include_router(refund_journal_router, prefix="/api/v1")
     app.include_router(history_router, prefix="/api/v1")
     app.include_router(payout_list_router, prefix="/api/v1")
+    app.include_router(usd_status_router, prefix="/api/v1")
     from hypermesh_service.payment_budgets import router as payment_budgets_router
     from hypermesh_service.payment_budgets import readiness_router as budget_readiness_router
     app.include_router(budget_readiness_router, prefix="/api/v1")

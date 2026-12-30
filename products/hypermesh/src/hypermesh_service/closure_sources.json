@@ -140,6 +140,7 @@
     "payment_allocation_refunds": "other_owner_or_payload",
     "payment_allocations": "other_owner_or_payload",
     "payment_budget_operations": "other_owner_or_payload",
+    "payment_card_attempts": "other_owner_or_payload",
     "payment_obligation_handoffs": "other_owner_or_payload",
     "payment_obligations": "other_owner_or_payload",
     "payment_outcome_inbox": "other_owner_or_payload",
