@@ -738,6 +738,7 @@ def _domain_schema(connection):
         ("payment_obligation_rails", base.with_name("0080.sql")),
         ("host_privacy", base.with_name("0081.sql")),
         ("conversation_messages", base.with_name("0082.sql")),
+        ("ai_review_journal", base.with_name("0083.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
