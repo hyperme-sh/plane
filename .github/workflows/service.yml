@@ -84,6 +84,7 @@ jobs:
           products/hypermesh/tests/test_auth_issuance_schema.py
           products/hypermesh/tests/test_ai_accounting.py
           products/hypermesh/tests/test_ai_data.py
+          products/hypermesh/tests/test_ai_review.py
           products/hypermesh/tests/test_operator_ban_api.py
           products/hypermesh/tests/test_stream_reservations.py
           products/hypermesh/tests/test_storage_recovery.py
@@ -181,6 +182,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_lease_payment_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_invoice_entitlement_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_obligation_read_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_obligation_fixture_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_bank_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_refund_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_transfer_journal_postgres

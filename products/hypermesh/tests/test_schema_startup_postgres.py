@@ -1850,6 +1850,54 @@ def directory_membership(owner_schema):
     return engine, ids
 
 
+def test_tenant_users(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import tenant_directory as api
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.USER_TENANT_DIRECTORY, token)
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,first_name,last_name,email,gender,is_active,deleted_at)
+            VALUES (:a,:tenant,'Alex','West','a@example.org','unknown',false,NULL),
+                   (:b,:other,'Alex','West','b@example.org','unknown',true,NULL),
+                   (:c,:tenant,'Alex','West','c@example.org','unknown',true,now())
+        """), dict(ids, a=uuid.uuid4(), b=uuid.uuid4(), c=uuid.uuid4()))
+    tenant = str(ids["tenant"])
+    with TestClient(app) as client:
+        def read(status=200, header=tenant, secret=token, **changes):
+            query = dict(tenant_id=tenant, **changes)
+            response = client.post("/hypermesh/internal/user/tenant-users", json=query, headers={
+                "Authorization": "Bearer " + secret, "X-Tenant-ID": header})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                assert all(response.json()[key] == value for key, value in query.items())
+                return response.json()
+
+        read(403, header=str(ids["other"]))
+        read(403, secret=token_hex(32))
+        read(422, limit=True)
+        read(422, limit=501)
+        page = read(limit=0)
+        assert page["total"] == 2 and page["items"] == []
+        for term in (" alex ", "WEST", "a@"):
+            page = read(q=term)
+            assert page["total"] == 1 and page["items"][0]["is_active"] is False
+        page = read(offset=1, limit=1)
+        assert page["total"] == 2
+        assert page["items"] == [dict(id=str(ids["person"]), tenant_id=tenant, email="member@example.org",
+                                      first_name="A", last_name="B", gender="unknown", is_active=True,
+                                      deleted_at=None, sociacl_attributes=None, role_id=None)]
+
+
 def test_user_group_membership(directory_membership, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
@@ -3659,3 +3707,44 @@ def test_payment_usd_status_postgres(journal_record, monkeypatch):
         assert status().json()["payment"] is None
         monkeypatch.setenv(PAYOUTS, token)
         assert status().status_code == 503
+
+
+def test_obligation_fixture_postgres(owner_schema, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import marketplace_fixture as fixture, obligation_read as api
+
+    engine, _ = owner_schema
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    ddl = (migrations / "0055.sql").read_text()
+    scope = text("SELECT set_config('app.current_tenant_id', :tenant, true)")
+    with engine.begin() as db:
+        db.exec_driver_sql(ddl.split("CREATE TABLE billing_tax_orders")[0])
+        db.exec_driver_sql(ddl[ddl.index("CREATE TABLE payment_obligation_handoffs"):
+                               ddl.index("CREATE TABLE payment_settlement_intents")])
+        db.exec_driver_sql((migrations / "0080.sql").read_text())
+        db.exec_driver_sql((migrations / "0053.sql").read_text())
+    for _ in range(2):
+        fixture.reconcile(engine, payer=fixture.PAYER, commitment=fixture.USAGE_COMMITMENT)
+    app = FastAPI()
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    app.include_router(api.router)
+    token = token_hex(32)
+    monkeypatch.setenv(api.OBLIGATIONS_READ, token)
+    path = f"/hypermesh/internal/payments/{fixture.TENANT}/obligations"
+    with TestClient(app) as client:
+        for rail, lease in fixture.OBLIGATION_LEASES.items():
+            body = {"include_payout_rail": True, "payout_rail": rail}
+            assert client.post(path, json=body).status_code == 403
+            reply = client.post(path, json=body, headers={"Authorization": "Bearer " + token})
+            assert reply.status_code == 200
+            row, = reply.json()["items"]
+            assert (row["lease_id"], row["payout_rail"], row["host_org_id"]) == (lease, rail, fixture.PRIMARY)
+    with engine.begin() as db:
+        db.execute(scope, {"tenant": fixture.TENANT})
+        db.execute(text("UPDATE payment_allocations SET refunded=true WHERE payout_rail='usd'"))
+        with pytest.raises(ValueError, match="Conflicting TEST obligation"):
+            fixture.prepare_obligations(db)
