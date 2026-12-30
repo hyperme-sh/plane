@@ -3630,3 +3630,26 @@ def test_payment_usd_status_postgres(journal_record, monkeypatch):
         assert status().json()["payment"] is None
         monkeypatch.setenv(PAYOUTS, token)
         assert status().status_code == 503
+
+
+def test_disposable_squad_owner_lifecycle(owner_schema, monkeypatch):
+    from hypermesh_service.squad_owner_fixture import TEST_TENANT, reconcile, _test_member_query
+
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    engine, _ = owner_schema
+    subject = str(uuid.uuid4())
+    email = f"sea-first-forum-{uuid.uuid4().hex}@test.hyperme.sh"
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0053.sql").read_text())
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(TEST_TENANT)})
+        db.execute(text("INSERT INTO tenants(id,name,is_active) VALUES (:tid,'s3r.ch TEST',true)"),
+                   {"tid": TEST_TENANT})
+        query = _test_member_query(TEST_TENANT, subject)
+        assert db.scalar(*query) is None
+        reconcile(db, subject, email, False)
+        assert db.scalar(*query) is not None
+        reconcile(db, str(uuid.uuid4()), email, True)
+        assert db.scalar(*query) is not None
+        reconcile(db, subject, email, True)
+        reconcile(db, subject, email, True)
+        assert db.scalar(*query) is None
