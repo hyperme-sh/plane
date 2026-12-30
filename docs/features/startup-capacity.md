@@ -61,7 +61,7 @@ use the NX Llama target. Neither scope includes the inactive isolation tenant.
 The fleet inventory reports `TEST delegation renter` and `TEST delegation control`.
 An absent or mismatched binding reports `unbound`. An active binding with no
 eligible device reports `unavailable`. A `candidate` must pass normal placement,
-[device certification and selling](host-setup.md#first-sustained-reference-and-automatic-selling),
+[device certification and selling](host-setup.md#first-sustained-reference-and-marketplace-placement),
 reservation and heartbeat checks in the marketplace. A pending tunnel
 permits initial placement because the lease allocates the peer. Activation
 and ticket delivery require a ready, acknowledged peer for this lease on

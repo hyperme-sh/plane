@@ -43,7 +43,8 @@ async def hosts(session, tenant, now, *, public_only=False):
               Device.enrolled.is_(True), Device.archived_at.is_(None)]
     if public_only:
         roster.extend((
-            Device.sell_state == "selling",
+            Device.sell_state.in_(("selling", "n/a")),
+            Device.path_b_state == "green",
             Device.lab.is_(False),
             Device.leaser_selling_hold.is_(False),
             Device.admin_selling_hold.is_(False),

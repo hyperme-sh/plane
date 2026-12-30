@@ -36,7 +36,7 @@ async def test_public_network_health_scope_and_reporting_quorum(plane, monkeypat
 
     async with maker() as session, session.begin():
         session.add_all([
-            host(marketplace, old, identifier=reporter),
+            host(marketplace, old, identifier=reporter, sell_state="n/a"),
             host(marketplace, None),
             host(marketplace, now + timedelta(hours=1)),
             host(marketplace, now, sell_state="n/a"),
@@ -63,7 +63,7 @@ async def test_public_network_health_scope_and_reporting_quorum(plane, monkeypat
     async with maker() as session, session.begin():
         await session.execute(update(HypermeshDevice).where(
             HypermeshDevice.id == reporter,
-        ).values(last_heartbeat_at=now))
+        ).values(last_heartbeat_at=now, path_b_state="green"))
 
     response = await client.get(path, headers=headers(foreign))
     assert response.status_code == 200, response.text

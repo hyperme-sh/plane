@@ -93,6 +93,8 @@ jobs:
           products/hypermesh/tests/test_ticket_key_custody.py::test_production_marketplace_selects_the_declared_gateway
           products/hypermesh/tests/test_ticket_key_custody.py::test_invalid_production_gateway_configuration_is_refused
           products/hypermesh/tests/test_onboarding_tunnel.py
+          products/hypermesh/tests/test_host_onboarding.py
+          products/hypermesh/tests/test_renter_host_chooser.py
           products/hypermesh/tests/test_fleet_health.py::test_tunnel_recovery_does_not_change_hardware_shape_or_certification
       - name: Verify remote-agent grant and operation unit contracts
         run: >-
@@ -137,6 +139,7 @@ jobs:
           products/hypermesh/tests/test_mixed_lease_contract.py
           products/hypermesh/tests/test_event_cutover_contract.py
           products/hypermesh/tests/test_lease_outcome_delivery.py
+          products/hypermesh/tests/test_host_registration_postgres.py::test_onboarding_certificate_is_atomic_immutable_and_owner_bound
           products/hypermesh/tests/test_host_registration_postgres.py::test_device_code_setup_contract_reaches_first_onboarding_heartbeat
           products/hypermesh/tests/test_host_registration_postgres.py::test_unknown_profile_enrolls_as_one_unadvertised_bronze_host
           products/hypermesh/tests/test_fleet_management.py

@@ -58,7 +58,7 @@ from hypermesh_service.domain.models import (
     PricingPoolPrice,
     PricingRound,
     PricingRoundType,
-    SellState,
+    MARKETPLACE_SELL_STATES,
 )
 from hypermesh_service.fleet_health import DEFAULT_HEARTBEAT_STALE_S, heartbeat_is_stale
 from hypermesh_service.pricing_client import (
@@ -1166,7 +1166,7 @@ def _selling_box(device: Device, class_id: str, now: datetime, stale_s: int) -> 
         return False
     if not device.enrolled or device.lab or placement_blocked(device) or device.reboot_required or device.selling_held:
         return False
-    if device.sell_state is not SellState.SELLING:
+    if device.sell_state not in MARKETPLACE_SELL_STATES:
         return False
     if device.path_b_state is not PathBState.GREEN:
         return False

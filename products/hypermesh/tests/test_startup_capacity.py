@@ -231,12 +231,14 @@ def test_delegation_bindings_only_declared_active_organizations():
         {"tenant": scope.tenant, "org": scope.organization} for scope in (renter, control)]
 
 
-@pytest.mark.parametrize("condition", ["ready", "first", "held", "different_org", "inactive", "wrong_catalog"])
+@pytest.mark.parametrize("condition", ["ready", "first", "legacy", "held", "different_org", "inactive", "wrong_catalog"])
 def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
     from dataclasses import replace
 
     renter, control = capacity.SCOPES.values()
     host = rows["devices"]["host"]
+    if condition == "legacy":
+        host["sell_state"] = "n/a"
     if condition == "first":
         rows["tunnels"].clear()
     if condition != "different_org":
@@ -248,7 +250,7 @@ def test_delegated_placement_is_scoped_to_marketplace(rows, condition):
         recipients = {replace(control, catalog=renter.catalog, hardware=renter.hardware)}
     states = dict(marketplace="active", startup="active", recipients=recipients)
     output = capacity.report(store, states, fleet=True)
-    assert ("TEST delegation renter candidate" in output) == (condition in ("ready", "first"))
+    assert ("TEST delegation renter candidate" in output) == (condition in ("ready", "first", "legacy"))
     assert "TEST delegation control candidate" not in output
     assert str(host["id"]) not in output and str(renter.tenant) not in output
     assert "private" not in output
@@ -359,48 +361,6 @@ def test_sustained_lab_heartbeats(rows, monkeypatch, capsys, failure):
         assert f"window 2 macmini-1 {failure or 'current'}" in output
     assert ("windows complete" in output) == (failure is None)
     assert all(str(host["id"]) not in output for host in rows["devices"].values())
-
-
-@pytest.mark.parametrize("change", [
-    {}, {"admin_selling_hold": True}, {"leaser_selling_hold": True}, {"sell_state": "paused"},
-    {"sell_state": "selling"}, {"sell_state": "off"}, {"sell_state": "draining"},
-    {"certified_environment_hash": None}, {"host_org_id": uuid4()}, {"reboot_required": True},
-])
-def test_resume_only_declared_neutral_certified_host(rows, monkeypatch, change):
-    from hypermesh_service import managed_lab_fixture as fixture
-    from hypermesh_service.domain.models import JobKind, JobStatus
-
-    alias = "agx64-1"
-    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", f"{TENANT},{capacity.PRIMARY}")
-    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", json.dumps([alias]))
-    monkeypatch.setenv("HYPERMESH_MANAGED_FLEET_BINDING", json.dumps(dict(
-        tenant_id=str(TENANT), host_org_id=str(capacity.PRIMARY), aliases=[alias], shared_aliases=[alias])))
-    monkeypatch.setenv("HYPERMESH_NETWORK_ID", "hyperme.sh")
-    host = rows["devices"]["host"]
-    host.update(lab=True, serial=fixture.SHARED_SERIAL_PREFIX + alias, host_org_id=capacity.PRIMARY, sell_state="n/a")
-    store = MagicMock()
-    device = capacity.HypermeshStore(capacity.Inventory(rows, set())).devices_for(TENANT)[host["id"]]
-    store.devices_for.return_value = {device.id: device.model_copy(update=change)}
-    store.jobs_for.return_value = {}
-    store.active_lease_on_device.return_value = None
-    store.reserved_lab_devices.return_value = set()
-    monkeypatch.setattr("hypermesh_service.fleet_health.device_is_heartbeat_stale", lambda *_: False)
-    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
-    assert fixture.resume_on_poll(store, device, None) is None
-    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
-    job = fixture.resume_on_poll(store, device, None)
-    if change:
-        assert job is None
-        return
-    assert job.kind == JobKind.SELL_PAUSE and job.until == job.created_at
-    assert device.sell_state == "n/a"
-    assert fixture.resume_on_poll(store, device, job) == job
-    assert fixture.resume_on_poll(store, device, None) is None
-    human = job.model_copy(update={"id": uuid4(), "lab_binding": None, "until": None})
-    store.jobs_for.return_value[human.id] = human
-    assert fixture.resume_on_poll(store, device, human) == human
-    assert fixture.resume_on_poll(store, device, job) is None
-    assert store.claim_job_result.call_args.args[2]["status"] == JobStatus.FAILED
 
 
 def test_first_lease_waits_for_tunnel_before_activation(rows, monkeypatch):

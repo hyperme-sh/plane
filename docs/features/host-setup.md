@@ -256,7 +256,7 @@ device IDs on both Planes before dispatch. A successful heartbeat with accepted
 intake can trigger audited admission. The fixture never changes a selling choice
 or replays a superseded lab role. A pending slot is not a registered host.
 
-#### First sustained reference and automatic selling
+#### First sustained reference and marketplace placement
 
 For the [startup scenario](https://github.com/hyperme-sh/docs/blob/main/architecture/startup-consumers.md),
 Plane can establish a missing sustained class reference from a managed TEST
@@ -269,11 +269,13 @@ blocks this authority. Plane checks eligibility when assigning the first
 measurement and again before accepting a successful result. The measured
 environment and job pins must still match. No other Host inherits approval.
 
-After device certification, a fully authenticated poll can receive one
-ordinary resume command per certification if the declared lab still reports
-`n/a`. Plane checks freshness, holds, occupancy and pending owner commands
-on dispatch and redelivery. Host reports the resulting posture. A benchmark
-alone cannot change it. Public selling controls still require a human session.
+In every environment Plane treats `n/a` and `selling` alike for placement.
+Released installers still receive the original `n/a` during onboarding.
+An idle Host can complete onboarding and certification in either state.
+Once certified, it can take a lease without a resume command. Placement
+still checks freshness, workload fit, maintenance, holds and reservations.
+Paused, draining and off Hosts remain unavailable. The fleet's selling
+count includes certified legacy Hosts, so it can overlap the raw `n/a` count.
 See [delegated capacity](startup-capacity.md#test-delegation-eligibility).
 
 For each declared class the read-only fleet inventory emits

@@ -2095,8 +2095,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
         native_due = bool(
             certifications_enabled and shape_signature and updated.observed_environment_hash
             and (updated.class_id == DARWIN_LAB_CLASS_ID or updated.class_id in VULKAN_CLASSES)
-            and (updated.sell_state in ("paused", "n/a") or updated.reboot_required
-                 or (updated.sell_state == "selling" and updated.path_b_state is not PathBState.GREEN))
+            and (updated.sell_state in ("paused", "n/a", "selling") or updated.reboot_required)
             and not placement_blocked(updated)
             and not certification_current(updated, now=now)
             and not occupied_for_certification(store, updated)
@@ -2138,7 +2137,6 @@ async def agent_pull_job(request: Request, device_id: uuid.UUID) -> AgentJob | R
 
 
 async def _agent_pull_selected(request, store, device):
-    from hypermesh_service.managed_lab_fixture import resume_on_poll
     from hypermesh_service.fleet_benchmarks import claim_next, dispatchable
     from hypermesh_service.persist import MemoryPersistSession
 
@@ -2166,7 +2164,6 @@ async def _agent_pull_selected(request, store, device):
         job = next_agent_job(store, device)
         if job is None and persistent:
             job = await claim_next(device, capacity=store.shared_capacity)
-        job = resume_on_poll(store, device, job)
         if job is None or (persistent and not await dispatchable(device, job, capacity=store.shared_capacity)):
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         if job.kind == JobKind.LEASE_START:

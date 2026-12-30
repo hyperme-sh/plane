@@ -149,16 +149,21 @@ def test_catalog_filter_reuses_device_matches_p2():
     assert [row.id for row in unbound] == [FYBER_AGX_DEVICE_ID]
 
 
-def test_private_placement_accepts_unadvertised_hosts_and_refuses_paused_hosts():
+@pytest.mark.parametrize("change", [
+    {"sell_state": SellState.PAUSED}, {"sell_state": SellState.DRAINING},
+    {"sell_state": SellState.OFF}, {"admin_selling_hold": True},
+    {"leaser_selling_hold": True}, {"reboot_required": True},
+    {"path_b_state": PathBState.UNCERTIFIED},
+])
+def test_legacy_placement_requires_current_certification_and_no_holds(change):
     store = new_seeded_store()
     _mark_store(store, sell_state=SellState.NA)
     args = (store, MARKETPLACE_TENANT_ID, CATALOG_LLAMA_8B)
-    assert list_renter_host_devices(*args) == []
-    assert list_renter_host_devices(*args, private_owner_device=uuid.uuid4()) == []
-    available, = list_renter_host_devices(*args, private_owner_device=FYBER_AGX_DEVICE_ID)
+    available, = list_renter_host_devices(*args)
     assert available.id == FYBER_AGX_DEVICE_ID
-    _mark_store(store, sell_state=SellState.PAUSED)
-    assert list_renter_host_devices(*args, private_owner_device=FYBER_AGX_DEVICE_ID) == []
+    assert available.sell_state == SellState.NA
+    store.devices_for(MARKETPLACE_TENANT_ID)[available.id] = available.model_copy(update=change)
+    assert list_renter_host_devices(*args) == []
 
 
 @pytest.mark.asyncio
@@ -259,7 +264,7 @@ async def test_renter_lease_device_id_422_and_409_and_bind(
     assert missing.status_code == 422, missing.text
     assert "device_id" in missing.text
 
-    _mark_seed(app, sell_state=SellState.NA)
+    _mark_seed(app, sell_state=SellState.PAUSED)
     rejected = await http_client.post(
         "/api/v1/hypermesh/leases",
         headers=tenant_headers,
@@ -268,7 +273,7 @@ async def test_renter_lease_device_id_422_and_409_and_bind(
     assert rejected.status_code == 409, rejected.text
     assert rejected.json()["detail"] == P2_NOTHING_CERTIFIED
 
-    _mark_seed(app)
+    _mark_seed(app, sell_state=SellState.NA)
     other = uuid.uuid4()
     no_pick = await http_client.post(
         "/api/v1/hypermesh/leases",

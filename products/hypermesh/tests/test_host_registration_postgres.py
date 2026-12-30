@@ -660,6 +660,20 @@ async def test_onboarding_certificate_is_atomic_immutable_and_owner_bound(plane,
         async with maker() as session:
             device = await session.get(HypermeshDevice,device_id)
             assert device.path_b_state=="green" and device.sell_state=="n/a"
+            # Carry the enrolled, certified row into marketplace placement without a resume.
+            from hypermesh_service.domain.models import Device, LeaseCreate
+            from hypermesh_service.leases import pick_device_with_grace
+            from hypermesh_service.store import new_seeded_store
+
+            store = new_seeded_store()
+            enrolled = Device.model_validate(device, from_attributes=True)
+            tenant = enrolled.tenant_id
+            slots = store.devices_for(tenant)
+            slots.clear()
+            slots[device_id] = enrolled.model_copy(update={"last_heartbeat_at": datetime.now(UTC)})
+            request = LeaseCreate(request_id=uuid.uuid4(), kind="p1_hardware", class_id=enrolled.class_id)
+            selected = await pick_device_with_grace(store, tenant, request)
+            assert selected.id == device_id and selected.sell_state == "n/a"
             run = await session.get(HypermeshOnboardingRun,uuid.UUID(query["run_id"]))
             assert run.evidence==evidence and run.approved_by==person["subject"]
             device.owner_close_requested_at = datetime.now(UTC)

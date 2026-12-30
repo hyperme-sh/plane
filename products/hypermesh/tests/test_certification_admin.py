@@ -62,13 +62,13 @@ def test_current_host_and_native_gap_are_distinct(device):
     assert "Native Mac certificates use the host CLI" in " ".join(row["blockers"])
 
 
-@pytest.mark.parametrize("problem",["stale","loaded","hold","selling","pending"])
+@pytest.mark.parametrize("problem",["stale","loaded","hold","off","pending"])
 def test_request_controls_preserve_workloads(device,problem):
     job=None
     if problem=="stale":device.last_heartbeat_at=datetime.now(UTC)-timedelta(minutes=3)
     elif problem=="loaded":device.loaded_instance_state="green"
     elif problem=="hold":device.owner_close_requested_at = datetime.now(UTC)
-    elif problem=="selling":device.sell_state="selling"
+    elif problem=="off":device.sell_state="off"
     else:job=SimpleNamespace(id=uuid.uuid4(),status="pending",created_at=datetime.now(UTC),
         completed_at=None,dispatch_skip_reason="waiting for idle",result_effects_completed_at=None)
     row = host_status(device,job=job)

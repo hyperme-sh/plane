@@ -41,6 +41,7 @@ from hypermesh_service.domain.models import (
     offers_model_lease,
     PublicNode,
     RenterHost,
+    MARKETPLACE_SELL_STATES,
     SellState,
     Tunnel,
     TunnelStatus,
@@ -326,7 +327,6 @@ def list_renter_host_devices(
     include_stale: bool = False,
     include_leased: bool = False,
     allow_halo_vulkan: bool = False,
-    private_owner_device: uuid.UUID | None = None,
 ) -> list[Device]:
     """Host-role boxes a renter may choose.
 
@@ -364,8 +364,7 @@ def list_renter_host_devices(
             reason = "reboot_required"
         elif device.selling_held:
             reason = "selling_hold"
-        elif device.sell_state is not SellState.SELLING and not (
-                device.id == private_owner_device and device.sell_state is SellState.NA):
+        elif device.sell_state not in MARKETPLACE_SELL_STATES:
             reason = "not_selling"
         elif not device_available_to_schedule(device):
             reason = "owner_closure_draining" if owner_closure_pending(device) else "not_model_host"
@@ -425,7 +424,7 @@ def to_public_node(device: Device) -> PublicNode:
         class_id=device.class_id,
         certified=device.path_b_state is PathBState.GREEN,
         online=device.enrolled and device.last_heartbeat_at is not None,
-        selling=device.sell_state is SellState.SELLING,
+        selling=device.sell_state in MARKETPLACE_SELL_STATES,
     )
 
 
@@ -457,8 +456,7 @@ def list_public_nodes(store: HypermeshStore, tenant_id: uuid.UUID) -> list[Publi
 
 
 def _placement_matches(
-    store: HypermeshStore, tenant_id: uuid.UUID, body: LeaseCreate, *,
-    private_owner_device: uuid.UUID | None = None,
+    store: HypermeshStore, tenant_id: uuid.UUID, body: LeaseCreate,
 ) -> list[Device]:
     """Hosts that match the lease, ignoring heartbeat freshness.
 
@@ -487,7 +485,6 @@ def _placement_matches(
                 include_stale=True,
                 include_leased=True,
                 allow_halo_vulkan=body.self_use,
-                private_owner_device=private_owner_device,
             )
             if device.id == body.device_id
         ]
@@ -495,7 +492,7 @@ def _placement_matches(
     devices = [
         device for device in store.devices_for(tenant_id).values()
         if device.id not in reserved and not device.selling_held and device.class_id != HALO_VULKAN_CLASS_ID
-        and device.sell_state is not SellState.PAUSED and not host_update_overdue(store, device)
+        and device.sell_state in MARKETPLACE_SELL_STATES and not host_update_overdue(store, device)
     ]
     if body.kind is LeaseKind.P1_HARDWARE:
         assert body.class_id is not None
@@ -563,8 +560,7 @@ def _raise_if_still_stale(
 
 
 async def pick_device_with_grace(
-    store: HypermeshStore, tenant_id: uuid.UUID, body: LeaseCreate, *,
-    private_owner_device: uuid.UUID | None = None,
+    store: HypermeshStore, tenant_id: uuid.UUID, body: LeaseCreate,
 ) -> Device:
     """Wait out one missed beat, then apply the same eligibility rule.
 
@@ -573,7 +569,7 @@ async def pick_device_with_grace(
     """
 
     begin_host_selection()
-    matches = _placement_matches(store, tenant_id, body, private_owner_device=private_owner_device)
+    matches = _placement_matches(store, tenant_id, body)
     fresh = _fresh_matches(store, matches)
     if fresh:
         return fresh[0]
@@ -584,7 +580,7 @@ async def pick_device_with_grace(
     if open_stale and any(should_wait_for_heartbeat(store, device) for device in open_stale):
         note_host_selection("grace_wait")
         await await_grace_window(store, tenant_id, [device.id for device in open_stale])
-        matches = _placement_matches(store, tenant_id, body, private_owner_device=private_owner_device)
+        matches = _placement_matches(store, tenant_id, body)
     return _raise_if_still_stale(store, body, matches)
 
 
@@ -928,8 +924,7 @@ async def create_offered_lease(
         raise HTTPException(409, 'Digest meters are not available')
 
     receipt_throughput_version = throughput_version(entry) if catalog_id else None
-    placement = {'private_owner_device': body.device_id} if body.self_use else {}
-    device = await pick_device_with_grace(store, tenant_id, body, **placement)
+    device = await pick_device_with_grace(store, tenant_id, body)
     if body.self_use and device.host_org_id != verified_self_use_org:
         raise HTTPException(403, "Self-use requires a host in your verified organization")
     if catalog_id == HALO_VULKAN_CATALOG and device.class_id != HALO_VULKAN_CLASS_ID:

@@ -243,8 +243,8 @@ def native_device(device):
         raise HTTPException(409, "Native certification requires the enrolled Darwin class")
 
 
-async def inactive_native(session, tid, device, current, registration_id, *, automatic=False):
-    cert.inactive(device, current, retry=True, reboot_recovery=True, bronze_benchmark=automatic)
+async def inactive_native(session, tid, device, current, registration_id):
+    cert.inactive(device, current, retry=True, reboot_recovery=True)
     if device.path_b_state == "suspended":
         own_failure = await session.scalar(select(cert.HypermeshOnboardingRun).where(
             cert.HypermeshOnboardingRun.tenant_id == tid,
@@ -283,7 +283,7 @@ async def plan(request: Request, body: PlanRequest, response: Response):
             native_device(device)
             if device.class_id != receipt["manifest"]["class_id"]:
                 raise HTTPException(409, "Vulkan host class changed before capacity reservation")
-            await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
+            await inactive_native(session, tid, device, current, body.request_id)
             await cert.no_jobs_or_leases(session, tid, device.id)
             run = await session.scalar(select(cert.HypermeshOnboardingRun).where(
                 cert.HypermeshOnboardingRun.tenant_id == tid, cert.HypermeshOnboardingRun.device_id == device.id,
@@ -305,7 +305,7 @@ async def plan_native(request, body, tid, digest):
     async with cert.transaction(tid) as session:
         device, current = await cert.authenticated_snapshot(session, tid, digest, body)
         native_device(device)
-        await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
+        await inactive_native(session, tid, device, current, body.request_id)
         class_id = device.class_id
         release_collector = None
         moving_collector = uses_published_test_collector(
@@ -331,7 +331,7 @@ async def plan_native(request, body, tid, digest):
         async with cert.transaction(tid) as session:
             device, current = await cert.authenticated_snapshot(session, tid, digest, body, lock=True)
             native_device(device)
-            await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
+            await inactive_native(session, tid, device, current, body.request_id)
             await cert.no_jobs_or_leases(session, tid, device.id)
             if (device.class_id == class_id and getattr(device, "hardware_shape_signature", None)
                     and device.observed_environment_hash == body.environment_hash):
@@ -348,7 +348,7 @@ async def plan_native(request, body, tid, digest):
     async with cert.transaction(tid) as session:
         device, current = await cert.authenticated_snapshot(session, tid, digest, body, lock=True)
         native_device(device)
-        await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
+        await inactive_native(session, tid, device, current, body.request_id)
         await cert.no_jobs_or_leases(session, tid, device.id)
         now = datetime.now(UTC)
         if device.observed_environment_hash != body.environment_hash or device.environment_changed_at is None:
@@ -536,7 +536,7 @@ async def record_result(request, body, tid, digest):
             if run.evidence != evidence:
                 raise HTTPException(409, "Completed native evidence is immutable")
             return cert.public_run(run, body)
-        await inactive_native(session, tid, device, current, body.request_id, automatic=bool(run.agent_claim_id))
+        await inactive_native(session, tid, device, current, body.request_id)
         await cert.no_jobs_or_leases(session, tid, device.id)
         cert.unexpired(run)
         if (device.class_id != class_id or device.environment_changed_at is None

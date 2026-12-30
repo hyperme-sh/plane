@@ -7,7 +7,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from hypermesh_service.domain.models import Lease, LeaseKind, LeaseStatus, PlaneRole, SellState, TunnelStatus
+from hypermesh_service.domain.models import Lease, LeaseKind, LeaseStatus, PlaneRole, MARKETPLACE_SELL_STATES, TunnelStatus
 from hypermesh_service.startup_capacity import (
     HOST_SUBJECT, PRIMARY, SCOPES, TENANT, certified_catalog_ids_by_device,
     delegated_candidates, delegation_bindings, host_state, list_renter_host_devices,
@@ -90,7 +90,7 @@ def still_eligible(store, lease, bound, certified, now):
                 and device.role == PlaneRole.HOST and not device.archived_at and not device.reboot_required and not device.selling_held
                 and device.class_id == scope.hardware and entry and entry.tenant_id == TENANT and entry.certified
                 and entry.class_id == scope.hardware and scope.catalog in certified.get(device.id, ())
-                and device.sell_state == SellState.SELLING
+                and device.sell_state in MARKETPLACE_SELL_STATES
                 and host_state(store, device, now, current=lease.id) in allowed)
 
 
