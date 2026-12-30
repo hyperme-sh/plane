@@ -3304,7 +3304,7 @@ def test_capture_journal_postgres(journal_record, monkeypatch):
         assert read().status_code == 409
         seed(dict(meta, stripe_payment_intent_id="pi_other"))
         assert read().status_code == 409
-        seed(dict(meta, usd_paid_at="2026-12-30T00:00:00Z"))
+        seed(dict(meta, stripe_payment_intent_id="pi_test"))
         assert read(str(uuid.uuid4())).json()["journal"] is None
         response = read()
         assert response.headers["cache-control"] == "no-store"
