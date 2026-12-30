@@ -42,8 +42,6 @@ class HardwareClassId(StrEnum):
 
 
 class PathBState(StrEnum):
-    """Host certification status for the observed software environment."""
-
     UNCERTIFIED = "uncertified"
     GREEN = "green"
     SUSPENDED = "suspended"
@@ -68,7 +66,7 @@ def placement_blocked(device, *, already_claimed: bool = False) -> bool:
 
 
 class SellState(StrEnum):
-    """The owner's selling choice is independent of Host certification."""
+    """Host-reported sell posture. Not Path B. Do not invent from path_b_state."""
 
     SELLING = "selling"
     PAUSED = "paused"

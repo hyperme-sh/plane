@@ -260,9 +260,10 @@ or replays a superseded lab role. A pending slot is not a registered host.
 
 Catalog benchmarks measure a model on a hardware class. Host certification
 checks one enrolled device in its current software environment. When neither
-Jetson class has a reference, each needs its own initial measurement. For a
+Jetson class has a reference, each needs its own initial measurement. Outside managed TEST fixtures, for a
 Host reporting a hardware signature, Plane checks that the enrolled signature
-matches and the registry approves it. A fresh, capable heartbeat can then
+matches and the registry approves it. Managed TEST enrollment is scoped to
+the declared device and does not itself approve hardware for other Hosts. A fresh, capable heartbeat can then
 queue a sustained run on an idle Host. Queuing leaves the selling choice
 unchanged and the device still needs to pass the run.
 

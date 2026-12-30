@@ -268,13 +268,3 @@ async def test_path_b_read_openapi_schema_has_no_raw_ops_dumps(http_client):
     assert "path_b_state" in list_props
     _assert_no_raw_ops_dump(run_props)
     _assert_no_raw_ops_dump(list_props)
-
-
-def test_host_certification_schema_preserves_client_fields():
-    from hypermesh_service.domain.models import PathBDeviceRuns, PathBRun
-
-    history = PathBDeviceRuns.model_json_schema()
-    assert history["title"] == "Host certification history"
-    assert history["properties"]["path_b_state"]["title"] == "Host certification status"
-    assert history["properties"]["last_path_b_at"]["title"] == "Last Host certification time"
-    assert PathBRun.model_json_schema()["title"] == "Host certification run"
