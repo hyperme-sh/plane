@@ -1926,6 +1926,23 @@ def test_tenant_profile(directory_membership, monkeypatch):
         lookup(credential=token_hex(32), status=403)
         lookup(header=str(ids["other"]), status=403)
         lookup(subject=" ", status=422)
+        def batch(scopes, status=200, header=None, bearer=token):
+            query = dict(subject="verified", tenant_ids=scopes)
+            reply = client.post("/hypermesh/internal/user/tenant-profiles", json=query, headers={
+                "X-Tenant-IDs": header or ",".join(scopes), "Authorization": "Bearer " + bearer})
+            assert reply.status_code == status
+            if status == 200:
+                assert reply.headers["cache-control"] == "no-store"
+                assert reply.json() == dict(query, active=reply.json()["active"])
+                return reply.json()["active"]
+
+        other = str(ids["other"])
+        assert batch([tenant, other]) == [True, False]
+        assert batch([other, tenant]) == [False, True]
+        batch([tenant], 403, bearer=token_hex(32))
+        batch([tenant, other], 403, header=tenant)
+        batch([tenant, tenant], 422)
+        batch([tenant] * 129, 422)
         profile = lookup()
         assert profile["id"] == str(ids["person"]) and profile["tenant_id"] == tenant
         assert "password" not in profile and "keycloak_sub" not in profile
@@ -1934,6 +1951,7 @@ def test_tenant_profile(directory_membership, monkeypatch):
             assert lookup(alias) is None
         with engine.begin() as db:
             db.execute(text("UPDATE users SET is_active=false WHERE id=:person"), ids)
+        assert batch([tenant]) == [False]
         assert lookup() is None
         with engine.begin() as db:
             db.execute(text("UPDATE users SET is_active=true, deleted_at=now() WHERE id=:person"), ids)

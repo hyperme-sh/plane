@@ -113,3 +113,12 @@ Plane checks the active tenant and exact subject binding in one read-only
 snapshot. It echoes both inputs and returns the directory fields in `user`,
 or null for an absent, inactive or deleted profile. It never provisions
 a user or substitutes an email address or local ID for the subject.
+
+## Tenant discovery
+
+User can POST one verified subject and 1–128 distinct candidate tenant IDs
+to `/api/v1/hypermesh/internal/user/tenant-profiles` with the directory
+credential and matching comma-separated `X-Tenant-IDs`. Plane checks each
+tenant in its own row security scope within one read-only snapshot. The
+reply echoes the request with an ordered boolean list named `active`.
+Inactive tenants, inactive or deleted users and missing bindings yield false.
