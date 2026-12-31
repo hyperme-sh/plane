@@ -322,7 +322,13 @@ POST `/api/v1/hypermesh/agent/test-lab-controller` with marketplace
 `X-Tenant-ID` and JSON fields `alias`, `issued` (Unix seconds), optional
 `device_id` and `signature`. Sign UTF-8
 `plane-lab-v1/{tenant}/{primary_org}/{alias}/{action}/{issued}`
-with the dedicated key (Ed25519 or ECDSA/SHA-384 with a 384-bit or larger curve). Use standard base64 for the signature.
+with the dedicated key (Ed25519, ECDSA/SHA-384 with a 384-bit or larger
+curve, or ML-DSA-44/65/87 with empty context). The configured
+`PLANE_TEST_LAB_CONTROLLER_SPKI` is the Base64 DER public key and determines
+verification for both endpoints. Use standard Base64 for the signature
+(up to 6172 characters). Deploy verifier support before coordinating a key
+change with the [controller](https://github.com/FyberLabs/host-health/issues/40).
+The existing key remains in use until that change.
 The action is `observe` without a device or `grant/{device_id}` with the
 current pending UUID. Requests expire in 60 seconds. Each grant advances
 a per-device timestamp under row lock. An observation returns only id,
