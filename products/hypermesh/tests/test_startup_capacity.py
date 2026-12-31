@@ -587,6 +587,68 @@ def test_gateway_grant_uses_post_snapshot_clock(rows, monkeypatch, name, phase):
     assert not asyncio.run(delegation.authorized(store, lease, started))
 
 
+@pytest.mark.parametrize("name", ["renter", "control"])
+@pytest.mark.parametrize("case", [
+    "recover", "denied", "stale_peer", "missing_handshake", "expired_window",
+    "revoked", "different_lease", "unacknowledged", "lost_reservation",
+])
+def test_active_delegation_restart_sync(rows, monkeypatch, name, case):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from hypermesh_service import leases, startup_delegation as delegation
+    from hypermesh_service.domain.models import LeaseStatus
+
+    scope = capacity.SCOPES[name]
+    host = rows["devices"]["host"]
+    host.update(host_org_id=capacity.PRIMARY, class_id=scope.hardware, loaded_catalog_id=scope.catalog)
+    rows["catalog"] = {scope.catalog: dict(rows["catalog"][CATALOG], id=scope.catalog, class_id=scope.hardware)}
+    now = host["last_heartbeat_at"]
+    row = delegation.contract(name, host["id"], now).model_copy(update={"status": LeaseStatus.ACTIVE})
+    tunnel = rows["tunnels"]["test"]
+    tunnel.update(lease_id=row.id, ack_applied=case != "unacknowledged")
+    if case == "different_lease":
+        tunnel["lease_id"] = uuid4()
+    if case == "revoked":
+        tunnel["revoked_at"] = now
+    health = rows["device_health"]["host"]
+    health.update(last_sync_error_class="http_5xx", last_sync_http_status=502,
+                  handshake_age_s=5, sync_error_since=now - timedelta(seconds=10))
+    if case == "denied":
+        health.update(last_sync_error_class="http_4xx", last_sync_http_status=403)
+    if case == "expired_window":
+        health["sync_error_since"] = now - timedelta(seconds=300)
+    if case == "stale_peer":
+        health["handshake_age_s"] = 301
+    if case == "missing_handshake":
+        health["handshake_age_s"] = None
+
+    # A fresh replica has only the persisted heartbeat and tunnel to work from.
+    persisted = capacity.Inventory(rows, set())
+    store = capacity.HypermeshStore(persisted)
+    store.shared_capacity = MagicMock()
+    certified = {host["id"]: {scope.catalog}}
+    monkeypatch.setattr(store, "primary_gateway", lambda _: SimpleNamespace(id=tunnel["assigned_gateway_id"]))
+    monkeypatch.setattr(delegation, "enabled", lambda: True)
+    monkeypatch.setattr(delegation, "recipients", lambda _: {scope})
+    monkeypatch.setattr(delegation, "certified_catalog_ids_by_device", lambda *_: certified)
+    monkeypatch.setattr(delegation, "owns", AsyncMock(return_value=case != "lost_reservation"))
+    stop = AsyncMock()
+    monkeypatch.setattr(leases, "fail_lease", stop)
+    asyncio.run(delegation.maintain(store, row, {scope}, certified, now))
+    assert not asyncio.run(delegation.authorized(store, row, now))
+    if case != "recover":
+        stop.assert_awaited_once_with(store, TENANT, row.id, reason="test_delegation_closed",
+                                      stop_before_settlement=True)
+        return
+    stop.assert_not_awaited()
+    assert not delegation.still_eligible(store, row, {scope}, certified, now)
+    assert not delegation.still_eligible(store, row, {scope}, certified, row.contract_until, retaining=True)
+    health.update(last_sync_error_class=None, last_sync_http_status=None, sync_error_since=None)
+    persisted.rows["device_health"][str(TENANT)]["host"] = health
+    assert asyncio.run(delegation.authorized(store, row, now))
+
+
 def test_probe_deadline_does_not_queue_or_reuse_a_late_result(monkeypatch):
     from threading import Event
     from hypermesh_service import capacity_readiness as probe

@@ -208,6 +208,18 @@ Activation and Gateway ticket distribution require a ready tunnel in that
 same Host assessment. A starting lease may wait for a tunnel during
 reconciliation, but cannot activate or receive a ticket while waiting.
 
+During Plane restarts, a managed Host can report a tunnel sync HTTP 502,
+503 or 504 while WireGuard continues handshaking. For an already active
+TEST delegation, reconciliation retains the reservation only within the
+fleet sync failure window measured from the first persisted error. It
+requires a fresh reported handshake, an acknowledged and unexpired peer
+for that lease on the primary Gateway, and all ordinary Host, recipient
+and capacity checks. The hourly contract still expires on time.
+
+Plane withholds tickets while sync is failing. After recovery the same
+lease can serve again. A stale handshake, lost reservation, revoked peer
+or expired recovery window triggers normal failure and stop handling.
+
 ### Diagnosing loopback readiness delays
 
 Both local checks use a single dedicated worker and the existing capacity pool.
