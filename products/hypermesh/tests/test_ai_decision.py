@@ -353,7 +353,7 @@ async def test_customer_owned_key(decision_engine, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_failed_first_attempt_platform_cost(decision_engine, monkeypatch):
-    _engine, dsn = decision_engine
+    engine, dsn = decision_engine
     monkeypatch.setenv(
         "AI_REVIEW_MODEL_COSTS_JSON",
         json.dumps({"default": {"input_per_million": "5", "output_per_million": "5"}}),

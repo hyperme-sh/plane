@@ -89,6 +89,18 @@ def _metering_flags(
     return platform_only, hourly_internal, customer_key
 
 
+def _customer_token_totals(measurements: dict[str, Any]) -> tuple[int, int]:
+    """Sum tokens from attempts that bill as customer token usage."""
+    input_tokens = 0
+    output_tokens = 0
+    for entry in measurements.values():
+        if entry.get("platform_only") or entry.get("hourly_internal") or entry.get("customer_key"):
+            continue
+        input_tokens += int(entry["input_tokens"])
+        output_tokens += int(entry["output_tokens"])
+    return input_tokens, output_tokens
+
+
 def _task_id(subject: dict[str, Any]) -> UUID | None:
     raw = subject.get("task_id")
     if raw is None:
@@ -457,6 +469,7 @@ class PostgresDecisionJournal:
                 and not summary_hourly_internal
                 and not summary_customer_key
             ):
+                billed_input, billed_output = _customer_token_totals(measurements)
                 await self._insert_customer_token_usage(
                     conn,
                     tenant_id,
@@ -465,8 +478,8 @@ class PostgresDecisionJournal:
                     request_id,
                     subject=subject,
                     model=model_used or "unknown",
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
+                    input_tokens=billed_input,
+                    output_tokens=billed_output,
                 )
             row.update(
                 {
