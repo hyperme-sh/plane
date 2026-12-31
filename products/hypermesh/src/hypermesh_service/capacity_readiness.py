@@ -1,5 +1,9 @@
 """On-demand TEST handoff check using the running Plane's capacity pool."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 
 from fastapi import APIRouter, Request, Response
 from sqlalchemy import text
@@ -25,7 +29,20 @@ SCOPE = text("""
 """)
 
 
-def outcome(capacity, *, maintenance=False):
+# A stalled read must neither consume the normal request workers nor queue
+# additional checkouts behind the one TEST connection.
+_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-readiness")
+_SLOT = Lock()
+_TIMEOUT = 15
+
+
+@dataclass
+class Progress:
+    stage: str = "inventory"
+
+
+def outcome(capacity, *, maintenance=False, progress=None):
+    progress = progress or Progress()
     if not capacity or not capacity.database_source or len(CLASSES) != 5 or set(aliases()) != set(CLASSES):
         return "scope"
     _, window, labs = lab_heartbeat_windows.sample()
@@ -34,7 +51,9 @@ def outcome(capacity, *, maintenance=False):
     expected = {(TENANT, device) for device, _, status in labs.values() if status == "current"}
     if len(expected) != 5:
         return "scope"
+    progress.stage = "checkout"
     with capacity.engine.begin() as db:
+        progress.stage = "transaction"
         db.execute(text("SET TRANSACTION READ ONLY"))
         if db.scalar(SCOPE) is not True:
             return "scope"
@@ -54,24 +73,48 @@ def local_request(request):
 
 
 @router.get("/hypermesh/internal/test/capacity-ready")
-def readiness(request: Request):
-    return _probe(request, maintenance=False)
+async def readiness(request: Request):
+    return await _probe(request, maintenance=False)
 
 
 @router.get("/hypermesh/internal/test/maintenance-ready")
-def maintenance_readiness(request: Request):
-    return _probe(request, maintenance=True)
+async def maintenance_readiness(request: Request):
+    return await _probe(request, maintenance=True)
 
 
-def _probe(request, *, maintenance):
+def _read(capacity, maintenance, progress):
+    try:
+        return outcome(capacity, maintenance=maintenance, progress=progress)
+    except Exception:
+        # Do not propagate driver errors or inventory details to the event loop.
+        return "unavailable"
+
+
+async def _probe(request, *, maintenance):
     if not local_request(request):
         return Response(status_code=404)
-    try:
-        result = outcome(request.app.state.hm_store.shared_capacity, maintenance=maintenance)
-    except Exception:
-        # Never expose identity, connection or inventory details in probe output.
-        result = "unavailable"
     headers = {"Cache-Control": "no-store"}
+    result = "unavailable"
+    progress = Progress()
+    if not _SLOT.acquire(blocking=False):
+        headers["X-Test-Probe"] = "busy"
+    else:
+        try:
+            future = _WORKER.submit(_read, request.app.state.hm_store.shared_capacity, maintenance, progress)
+        except Exception:
+            _SLOT.release()
+            headers["X-Test-Probe"] = "dispatch"
+        else:
+            # A client disconnect or deadline does not cancel a running SQL call.
+            future.add_done_callback(lambda _: _SLOT.release())
+            pending = asyncio.wrap_future(future)
+            done, _ = await asyncio.wait([pending], timeout=_TIMEOUT)
+            if done:
+                result = pending.result()
+                if result == "unavailable":
+                    headers["X-Test-Probe"] = "failed-" + progress.stage
+            else:
+                headers["X-Test-Probe"] = "timeout-" + progress.stage
     if maintenance:
         headers["X-Test-Maintenance"] = (
             result if result in ("ready", "missing", "incompatible", "denied", "scope") else "unavailable"
