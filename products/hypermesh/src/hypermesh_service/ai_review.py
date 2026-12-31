@@ -123,6 +123,24 @@ def _rates_response(spec: dict[str, Decimal], *, via_default: bool) -> dict[str,
     }
 
 
+def ensure_cost_configuration() -> None:
+    """Verify ``AI_REVIEW_MODEL_COSTS_JSON`` is present and parses."""
+    _cost_rates()
+
+
+def ensure_model_cost_configuration(model: str) -> None:
+    """Verify the given model has a configured rate (including via ``default``)."""
+    _model_rates(model)
+
+
+def format_cost_usd(value: Decimal) -> str:
+    return _cost_str(value)
+
+
+def subject_metadata(subject: dict[str, Any]) -> dict[str, Any]:
+    return _subject_metadata(subject)
+
+
 def lookup_model_rates(model_ids: list[str]) -> dict[str, dict[str, Any]]:
     """Return configured rates for each model id; used by ai-service model selection."""
     if not model_ids:

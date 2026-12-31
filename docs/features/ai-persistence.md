@@ -2,8 +2,9 @@
 
 Plane exposes the typed contract in FastAPI OpenAPI under
 `/api/v1/hypermesh/internal/ai/{tenant}`. A single matching X-Tenant-ID
-and PLANE_AI_TOKEN bearer authorize AI reads, accounting requests, and the
-[AIuditor review journal](ai-review-journal.md).
+and PLANE_AI_TOKEN bearer authorize AI reads, accounting requests, the
+[AIuditor review journal](ai-review-journal.md), and the
+[platform decision journal](ai-decision-journal.md).
 Only the separate PLANE_AI_PURCHASE_TOKEN bearer can PUT a purchase entitlement
 with its buyer, listing, purchase and license hash. Plane checks the agent listing.
 
