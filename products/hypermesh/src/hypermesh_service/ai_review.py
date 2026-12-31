@@ -92,19 +92,49 @@ def _cost_rates() -> dict[str, dict[str, Decimal]]:
     return rates
 
 
-def _model_rates(model: str) -> dict[str, Decimal]:
-    rates = _cost_rates()
+def _resolve_model_spec(
+    rates: dict[str, dict[str, Decimal]], model: str,
+) -> tuple[dict[str, Decimal], bool]:
     spec = rates.get(model)
-    if spec is None:
-        spec = rates.get("default")
-    if spec is None:
-        raise ReviewError(
-            "unavailable",
-            detail=(
-                f"model {model!r} has no rate in {_COST_SETTING} and no default entry"
-            ),
-        )
+    if spec is not None:
+        return spec, False
+    spec = rates.get("default")
+    if spec is not None:
+        return spec, True
+    raise ReviewError(
+        "unavailable",
+        detail=(
+            f"model {model!r} has no rate in {_COST_SETTING} and no default entry"
+        ),
+    )
+
+
+def _model_rates(model: str) -> dict[str, Decimal]:
+    spec, _via_default = _resolve_model_spec(_cost_rates(), model)
     return spec
+
+
+def _rates_response(spec: dict[str, Decimal], *, via_default: bool) -> dict[str, Any]:
+    return {
+        "input_per_million": _cost_str(spec["input_per_million"]),
+        "output_per_million": _cost_str(spec["output_per_million"]),
+        "complete_flat_usd": _cost_str(spec["complete_flat_usd"]),
+        "via_default": via_default,
+    }
+
+
+def lookup_model_rates(model_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Return configured rates for each model id; used by ai-service model selection."""
+    if not model_ids:
+        raise ReviewError("invalid_request")
+    rates = _cost_rates()
+    resolved: dict[str, dict[str, Any]] = {}
+    for model in model_ids:
+        if not isinstance(model, str) or not model.strip():
+            raise ReviewError("invalid_request")
+        spec, via_default = _resolve_model_spec(rates, model)
+        resolved[model] = _rates_response(spec, via_default=via_default)
+    return resolved
 
 
 def compute_attempt_cost(*, model: str, input_tokens: int, output_tokens: int, outcome: str) -> Decimal:
@@ -287,10 +317,14 @@ class PostgresReviewJournal:
         *,
         attempt: int,
         platform_only: bool,
+        model: str | None = None,
     ) -> dict[str, Any]:
         if attempt not in (1, 2):
             raise ReviewError("invalid_request")
-        _cost_rates()
+        if model is not None:
+            _model_rates(model)
+        else:
+            _cost_rates()
         async with self.transaction(tenant_id, request_id) as (row, _conn):
             if row.get("stage") not in ("prepared", "running"):
                 raise ReviewError("conflict")

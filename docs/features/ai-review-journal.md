@@ -7,16 +7,34 @@ Prompts, `review_input`, and findings never enter Plane.
 Design: [AIuditor content review](https://github.com/hyperme-sh/docs/blob/main/design/aiuditor-content-review.md#ai-service-contract-summary)
 and [ai-service platform review API](https://github.com/hyperme-sh/ai-service/blob/main/docs/features/platform-review-api.md).
 
-## Route
+## Routes
 
-`POST /api/v1/hypermesh/internal/ai/{tenant}/review-requests/{request_id}` with the same
-`PLANE_AI_TOKEN` bearer and matching `X-Tenant-ID` as [AI persistence](ai-persistence.md).
+All routes use the same `PLANE_AI_TOKEN` bearer and matching `X-Tenant-ID` as
+[AI persistence](ai-persistence.md).
+
+### Model rates (read)
+
+`POST /api/v1/hypermesh/internal/ai/{tenant}/model-rates`
+
+Request body: `{ "models": ["<model_id>", ...] }` (1–64 ids). Response:
+`{ "models": { "<model_id>": { "input_per_million", "output_per_million",
+"complete_flat_usd", "via_default" } } }` with string decimal rates from
+`AI_REVIEW_MODEL_COSTS_JSON`. `via_default` is true when the id has no explicit
+entry and Plane applied the `default` rate. Unknown ids with no `default` return
+`503` / `unavailable` naming the model and `AI_REVIEW_MODEL_COSTS_JSON`. Unset or
+invalid configuration uses the same `503` errors as the review journal. This
+endpoint is for [ai-service model registry](https://github.com/hyperme-sh/ai-service/issues/23)
+selection only; it does not touch review session state.
+
+### Review journal
+
+`POST /api/v1/hypermesh/internal/ai/{tenant}/review-requests/{request_id}`
 
 | Action | Purpose |
 | --- | --- |
 | `read` | Session row for idempotency (`stage`, `input_fingerprint`, `attempts_started`; final `status`, `usage` when `stage=complete`). `404` / `not_found` when absent or stale-prepared/recovered |
 | `prepare` | Bind fingerprint, `review_class`, and subject metadata. `input_conflict` when fingerprint differs |
-| `begin_attempt` | `attempt` (1 or 2), `platform_only` (matches ai-service contract). Verifies `AI_REVIEW_MODEL_COSTS_JSON` is set and parses before accepting the attempt (`503` / `unavailable` when unset, invalid JSON, or non-numeric rates). `attempt_conflict` on duplicate `begin_attempt` |
+| `begin_attempt` | `attempt` (1 or 2), `platform_only` (matches ai-service contract). Optional `model`: when set, verifies that model's rate (including via `default`) before accepting; when omitted, verifies only that `AI_REVIEW_MODEL_COSTS_JSON` is set and parses (`503` / `unavailable` when unset, invalid JSON, non-numeric rates, or missing model rate). `attempt_conflict` on duplicate `begin_attempt` |
 | `measured` | Persist per-attempt tokens and computed `cost_usd`; resolves model rates from `AI_REVIEW_MODEL_COSTS_JSON` (`503` / `unavailable` when the model has no entry and no `default`); honors `platform_only` |
 | `finish` | Complete session; records `plane_ai_review_usage` for `aiuditor.review` non-platform costs (calibration only) |
 

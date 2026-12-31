@@ -36,6 +36,58 @@ def test_ai_operations_require_matching_tenant_and_distinct_producer(monkeypatch
         assert spec["/hypermesh/internal/ai/{tenant}/usage/history"]["get"]["security"] == [{ai_data.AI: []}]
 
 
+def test_model_rates_endpoint_returns_configured_rates(monkeypatch):
+    import json
+
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    tenant = str(uuid4())
+    url = f"/hypermesh/internal/ai/{tenant}/model-rates"
+    token = hashlib.sha256(b"fixture-only").hexdigest()
+    monkeypatch.setenv(ai_data.AI, token)
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps(
+            {
+                "m1": {"input_per_million": "3", "output_per_million": "4", "complete_flat_usd": "0"},
+                "default": {"input_per_million": "0.1", "output_per_million": "0.2", "complete_flat_usd": "0"},
+            }
+        ),
+    )
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + token
+        client.headers["X-Tenant-ID"] = tenant
+        response = client.post(url, json={"models": ["m1", "m2"]})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["models"]["m1"]["input_per_million"] == "3"
+        assert body["models"]["m1"]["via_default"] is False
+        assert body["models"]["m2"]["via_default"] is True
+        assert body["models"]["m2"]["input_per_million"] == "0.1"
+
+
+def test_model_rates_endpoint_rejects_unknown_model(monkeypatch):
+    import json
+
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    tenant = str(uuid4())
+    url = f"/hypermesh/internal/ai/{tenant}/model-rates"
+    token = hashlib.sha256(b"fixture-only").hexdigest()
+    monkeypatch.setenv(ai_data.AI, token)
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"only": {"input_per_million": "1", "output_per_million": "1"}}),
+    )
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + token
+        client.headers["X-Tenant-ID"] = tenant
+        response = client.post(url, json={"models": ["unknown"]})
+        assert response.status_code == 503
+        assert "unknown" in response.json()["detail"]
+        assert "AI_REVIEW_MODEL_COSTS_JSON" in response.json()["detail"]
+
+
 def test_ai_inbox_token_stays_on_plane(monkeypatch):
     from hypermesh_service.owner_event_relay import start_ai_relay
 
