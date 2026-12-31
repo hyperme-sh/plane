@@ -239,3 +239,13 @@ async def test_maintenance_release_skips_device_ban_only(monkeypatch, maintenanc
         with pytest.raises(HTTPException) as error:
             await lab.check_authority(tenant, device)
         assert error.value.status_code == 403
+
+
+def test_maintenance_reports_overlapping_reasons_without_reserving():
+    row = SimpleNamespace(id=uuid4(), tenant_id=UUID(lab.TENANT), host_name="halo495-1", enrolled=True,
+                          lab=True, leaser_selling_hold=True, admin_selling_hold=False, reboot_required=True,
+                          path_b_state="suspended", sell_state="paused")
+    session = Mock()
+    session.scalar.side_effect = [uuid4(), uuid4()]
+    assert lab.maintenance_blockers(session, row, row.host_name) == [
+        "sell_state", "selling_hold", "reboot_required", "suspended", "live_lease", "pending_job"]
