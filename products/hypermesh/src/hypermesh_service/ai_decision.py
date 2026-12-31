@@ -301,8 +301,8 @@ class PostgresDecisionJournal:
         *,
         attempt: int,
         platform_only: bool,
-        hourly_internal: bool,
-        customer_key: bool,
+        hourly_internal: bool = False,
+        customer_key: bool = False,
         model: str | None = None,
     ) -> dict[str, Any]:
         _validate_class(decision_class)
@@ -349,8 +349,8 @@ class PostgresDecisionJournal:
         input_tokens: int,
         output_tokens: int,
         platform_only: bool,
-        hourly_internal: bool,
-        customer_key: bool,
+        hourly_internal: bool = False,
+        customer_key: bool = False,
     ) -> dict[str, Any]:
         _validate_class(decision_class)
         if attempt not in (1, 2):

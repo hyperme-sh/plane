@@ -102,11 +102,13 @@ async def test_duplicate_begin_attempt_conflicts(decision_engine, monkeypatch):
     journal = PostgresDecisionJournal(dsn)
     await _prepare(journal, tenant, request_id)
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     with pytest.raises(ReviewError, match="attempt_conflict"):
         await journal.begin_attempt(
-            tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+            tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+            platform_only=False, hourly_internal=False, customer_key=False,
         )
 
 
@@ -207,6 +209,7 @@ async def test_hourly_internal_customer(decision_engine, monkeypatch):
         attempt=1,
         platform_only=False,
         hourly_internal=True,
+        customer_key=False,
     )
     await journal.measured(
         tenant,
@@ -221,6 +224,7 @@ async def test_hourly_internal_customer(decision_engine, monkeypatch):
         output_tokens=0,
         platform_only=False,
         hourly_internal=True,
+        customer_key=False,
     )
     await journal.finish(
         tenant,
@@ -257,7 +261,8 @@ async def test_platform_initiated(decision_engine, monkeypatch):
     journal = PostgresDecisionJournal(dsn)
     await _prepare(journal, tenant, request_id, subject={"tenant_id": str(tenant)})
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=True,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=True, hourly_internal=False, customer_key=False,
     )
     await journal.measured(
         tenant,
@@ -271,6 +276,8 @@ async def test_platform_initiated(decision_engine, monkeypatch):
         input_tokens=1,
         output_tokens=1,
         platform_only=True,
+        hourly_internal=False,
+        customer_key=False,
     )
     finished = await journal.finish(
         tenant,
@@ -311,6 +318,7 @@ async def test_customer_owned_key(decision_engine, monkeypatch):
         request_id,
         attempt=1,
         platform_only=False,
+        hourly_internal=False,
         customer_key=True,
     )
     await journal.measured(
@@ -325,6 +333,7 @@ async def test_customer_owned_key(decision_engine, monkeypatch):
         input_tokens=1_000_000,
         output_tokens=0,
         platform_only=False,
+        hourly_internal=False,
         customer_key=True,
     )
     await journal.finish(
@@ -363,7 +372,8 @@ async def test_failed_first_attempt_platform_cost(decision_engine, monkeypatch):
     subject = {"tenant_id": str(tenant), "user_id": str(uuid.uuid4())}
     await _prepare(journal, tenant, request_id, subject=subject)
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     first = await journal.measured(
         tenant,
@@ -377,10 +387,13 @@ async def test_failed_first_attempt_platform_cost(decision_engine, monkeypatch):
         input_tokens=10,
         output_tokens=2,
         platform_only=True,
+        hourly_internal=False,
+        customer_key=False,
     )
     assert first["platform_only"] is True
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     second = await journal.measured(
         tenant,
@@ -394,6 +407,8 @@ async def test_failed_first_attempt_platform_cost(decision_engine, monkeypatch):
         input_tokens=5,
         output_tokens=1,
         platform_only=False,
+        hourly_internal=False,
+        customer_key=False,
     )
     assert Decimal(second["cost_usd"]) > 0
     finished = await journal.finish(
@@ -430,18 +445,20 @@ async def test_mixed_metering_still_records_customer_tokens(decision_engine, mon
     subject = {"tenant_id": str(tenant), "user_id": str(user_id)}
     await _prepare(journal, tenant, request_id, subject=subject)
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False, customer_key=True,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=True,
     )
     await journal.measured(
         tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m", provider="p",
-        input_tokens=100, output_tokens=0, platform_only=False, customer_key=True,
+        input_tokens=100, output_tokens=0, platform_only=False, hourly_internal=False, customer_key=True,
     )
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     await journal.measured(
         tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, outcome="complete", model="m", provider="p",
-        input_tokens=200_000, output_tokens=0, platform_only=False,
+        input_tokens=200_000, output_tokens=0, platform_only=False, hourly_internal=False, customer_key=False,
     )
     await journal.finish(
         tenant, CALLER_A, DECISION_CLASS, request_id, status="decided", reason=None, attempts=2, model_used="m",
@@ -461,32 +478,51 @@ async def test_mixed_metering_still_records_customer_tokens(decision_engine, mon
 async def test_stale_recovery_preserves_unmeasured_begin_attempt(decision_engine, monkeypatch):
     import time
 
-    _engine, dsn = decision_engine
-    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    engine, dsn = decision_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "1", "output_per_million": "0"}}),
+    )
     monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "1")
     tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    user_id = uuid.uuid4()
     journal = PostgresDecisionJournal(dsn)
     fp = hashlib.sha256(b"crash").hexdigest()
+    subject = {"tenant_id": str(tenant), "user_id": str(user_id)}
     await journal.prepare(
-        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
-        subject={"tenant_id": str(tenant), "user_id": str(uuid.uuid4())},
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp, subject=subject,
     )
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     time.sleep(1.1)
     await journal.prepare(
-        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
-        subject={"tenant_id": str(tenant), "user_id": str(uuid.uuid4())},
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp, subject=subject,
     )
     with pytest.raises(ReviewError, match="attempt_conflict"):
         await journal.begin_attempt(
-            tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+            tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+            platform_only=False, hourly_internal=False, customer_key=False,
         )
     await journal.measured(
         tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m",
-        provider="p", input_tokens=1, output_tokens=0, platform_only=False,
+        provider="p", input_tokens=50_000, output_tokens=0,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
+    finished = await journal.finish(
+        tenant, CALLER_A, DECISION_CLASS, request_id, status="decided", reason=None,
+        attempts=1, model_used="m", usage={"input_tokens": 50_000, "output_tokens": 0},
+    )
+    assert Decimal(finished["usage"]["cost_usd"]) > 0
+    from sqlalchemy import text
+
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        usage_rows = db.execute(text("SELECT count(*) FROM plane_ai_decision_usage")).scalar()
+        token_rows = db.execute(text("SELECT input_tokens FROM plane_ai_usage")).one()
+    assert usage_rows == 1
+    assert token_rows.input_tokens == 50_000
 
 
 @pytest.mark.asyncio
@@ -504,7 +540,8 @@ async def test_stale_recovery_refreshes_running_timestamp(decision_engine, monke
         tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp, subject=subject,
     )
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     time.sleep(1.1)
     await journal.prepare(
@@ -513,6 +550,7 @@ async def test_stale_recovery_refreshes_running_timestamp(decision_engine, monke
     result = await journal.measured(
         tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m",
         provider="p", input_tokens=2, output_tokens=0, platform_only=True,
+        hourly_internal=False, customer_key=False,
     )
     assert result["platform_only"] is True
 
@@ -529,18 +567,22 @@ async def test_customer_tokens_recorded_per_measured_model(decision_engine, monk
     subject = {"tenant_id": str(tenant), "user_id": str(uuid.uuid4())}
     await _prepare(journal, tenant, request_id, subject=subject)
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     await journal.measured(
         tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="model-a",
-        provider="p", input_tokens=1_000, output_tokens=0, platform_only=False,
+        provider="p", input_tokens=1_000, output_tokens=0,
+        platform_only=False, hourly_internal=False, customer_key=False,
     )
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, platform_only=False, customer_key=True,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2,
+        platform_only=False, hourly_internal=False, customer_key=True,
     )
     await journal.measured(
         tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, outcome="complete", model="model-b",
-        provider="p", input_tokens=500, output_tokens=0, platform_only=False, customer_key=True,
+        provider="p", input_tokens=500, output_tokens=0,
+        platform_only=False, hourly_internal=False, customer_key=True,
     )
     await journal.finish(
         tenant, CALLER_A, DECISION_CLASS, request_id, status="decided", reason=None, attempts=2,
@@ -564,7 +606,8 @@ async def test_measured_replay_is_idempotent(decision_engine, monkeypatch):
     journal = PostgresDecisionJournal(dsn)
     await _prepare(journal, tenant, request_id)
     await journal.begin_attempt(
-        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=True,
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=True, hourly_internal=False, customer_key=False,
     )
     first = await journal.measured(
         tenant,
@@ -578,6 +621,8 @@ async def test_measured_replay_is_idempotent(decision_engine, monkeypatch):
         input_tokens=1,
         output_tokens=1,
         platform_only=True,
+        hourly_internal=False,
+        customer_key=False,
     )
     second = await journal.measured(
         tenant,
@@ -591,5 +636,7 @@ async def test_measured_replay_is_idempotent(decision_engine, monkeypatch):
         input_tokens=1,
         output_tokens=1,
         platform_only=True,
+        hourly_internal=False,
+        customer_key=False,
     )
     assert second == first
