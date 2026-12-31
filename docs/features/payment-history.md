@@ -43,7 +43,10 @@ retired identities. No provider, wallet or payment event is involved.
 Payment posts a lease_id UUID to /api/v1/hypermesh/internal/payments/{tenant}/lease
 with a distinct PLANE_PAYMENT_LEASE_TOKEN bearer. Plane reads billing records
 and allocations in one read-only snapshot. The response echoes the tenant
-and lease with a payment projection or null. Ambiguous or conflicting bindings
+and lease with a payment projection or null. A lease can match through
+its allocation, direct lease ID, deposit metadata or USDC request ID.
+Matching several fields on one record counts once. Multiple matching
+billing records or conflicting bindings
 return 409. No provider payload, wallet or raw billing metadata is returned.
 
 ## Invoice entitlement
