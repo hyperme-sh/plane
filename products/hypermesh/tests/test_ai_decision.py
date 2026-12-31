@@ -526,6 +526,56 @@ async def test_stale_recovery_preserves_unmeasured_begin_attempt(decision_engine
 
 
 @pytest.mark.asyncio
+async def test_stale_recovery_preserves_billing_subject(decision_engine, monkeypatch):
+    import time
+
+    engine, dsn = decision_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "1", "output_per_million": "0"}}),
+    )
+    monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "1")
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    billed_user = uuid.uuid4()
+    retry_user = uuid.uuid4()
+    task_id = uuid.uuid4()
+    journal = PostgresDecisionJournal(dsn)
+    fp = hashlib.sha256(b"billing-subject").hexdigest()
+    await journal.prepare(
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
+        subject={"tenant_id": str(tenant), "user_id": str(billed_user), "task_id": str(task_id)},
+    )
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1,
+        platform_only=False, hourly_internal=False, customer_key=False,
+    )
+    time.sleep(1.1)
+    await journal.prepare(
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
+        subject={"tenant_id": str(tenant), "user_id": str(retry_user)},
+    )
+    await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m",
+        provider="p", input_tokens=10_000, output_tokens=0,
+        platform_only=False, hourly_internal=False, customer_key=False,
+    )
+    await journal.finish(
+        tenant, CALLER_A, DECISION_CLASS, request_id, status="decided", reason=None,
+        attempts=1, model_used="m", usage={"input_tokens": 10_000, "output_tokens": 0},
+    )
+    from sqlalchemy import text
+
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        token_user = db.execute(text("SELECT user_id FROM plane_ai_usage")).scalar()
+        usage_task = db.execute(text("SELECT task_id FROM plane_ai_decision_usage")).scalar()
+        attempt_task = db.execute(text("SELECT task_id FROM plane_ai_decision_attempts")).scalar()
+    assert token_user == billed_user
+    assert usage_task == task_id
+    assert attempt_task == task_id
+
+
+@pytest.mark.asyncio
 async def test_stale_recovery_refreshes_running_timestamp(decision_engine, monkeypatch):
     import time
 

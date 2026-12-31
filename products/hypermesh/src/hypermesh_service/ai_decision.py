@@ -216,6 +216,8 @@ class PostgresDecisionJournal:
                         recovery["running_at"] = _now()
                     elif hydrated:
                         recovery.update(hydrated)
+                    if (begun or measurements or hydrated) and expired.get("subject") is not None:
+                        recovery["subject"] = expired["subject"]
                     await conn.execute(
                         """INSERT INTO ai_decision_requests
                            (tenant_id, caller, decision_class, request_id, state)
