@@ -46,7 +46,7 @@ def test_reserve_before_start_and_stop_on_loss(monkeypatch):
     authority.reserve = AsyncMock()
     authority.require_reservation = AsyncMock(side_effect=HTTPException(409))
     row = delegation.contract("control", uuid4(), NOW)
-    monkeypatch.setattr(delegation, "still_eligible", lambda *args: True)
+    monkeypatch.setattr(delegation, "still_eligible", lambda *args, **kwargs: True)
     start = AsyncMock()
     stop = AsyncMock()
     monkeypatch.setattr(leases, "_start_authorized_lease", start)
