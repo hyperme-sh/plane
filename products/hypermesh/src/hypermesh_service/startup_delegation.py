@@ -79,7 +79,29 @@ def beneficiary(lease):
     return None
 
 
-def still_eligible(store, lease, bound, certified, now, *, require_tunnel=False):
+def _sync_recovering(store, lease, device, now):
+    """Only retain the reservation. A failed sync never authorizes a ticket."""
+    from hypermesh_service.fleet_health import ensure_fleet_health_config, reported_handshake_age
+
+    health = store.device_health_for(TENANT).get(device.id)
+    if (not health or health.last_sync_error_class != "http_5xx"
+            or health.last_sync_http_status not in (502, 503, 504)
+            or not health.sync_error_since or health.sync_error_since > health.received_at):
+        return False
+    config = ensure_fleet_health_config(store, TENANT)
+    age = reported_handshake_age(health, now)
+    if (age is None or not 0 <= age <= config.handshake_stale_s
+            or now >= health.sync_error_since + timedelta(seconds=config.sync_fail_s)):
+        return False
+    peer = store.tunnel_for_device(TENANT, device.id)
+    gateway = store.primary_gateway(TENANT)
+    return bool(peer and peer.lease_id == lease.id and peer.status == TunnelStatus.ALLOCATED
+                and peer.ack_applied and (peer.peer_public_key or "").strip()
+                and not peer.revoked_at and (not peer.expires_at or peer.expires_at > now)
+                and gateway and peer.assigned_gateway_id == gateway.id)
+
+
+def still_eligible(store, lease, bound, certified, now, *, require_tunnel=False, retaining=False):
     from hypermesh_service.host_certification import device_available_to_schedule
     from hypermesh_service.updates.freshness import host_update_overdue
 
@@ -93,14 +115,20 @@ def still_eligible(store, lease, bound, certified, now, *, require_tunnel=False)
         return False
     entry = store.catalog_for(TENANT).get(scope.catalog)
     waiting = not require_tunnel and lease.status in (LeaseStatus.PAID, LeaseStatus.STARTING)
-    allowed = ("candidate", "tunnel_pending") if waiting else ("candidate",)
-    return bool(device and device.tenant_id == TENANT and device.host_org_id == PRIMARY
+    if not (device and device.tenant_id == TENANT and device.host_org_id == PRIMARY
                 and device.role == PlaneRole.HOST and not device.archived_at and not device.reboot_required and not device.selling_held
                 and device.class_id == scope.hardware and entry and entry.tenant_id == TENANT and entry.certified
                 and entry.class_id == scope.hardware and scope.catalog in certified.get(device.id, ())
                 and device.sell_state in MARKETPLACE_SELL_STATES
-                and device_available_to_schedule(device) and not host_update_overdue(store, device)
-                and host_state(store, device, now, current=lease.id) in allowed)
+                and device_available_to_schedule(device) and not host_update_overdue(store, device)):
+        return False
+    state = host_state(store, device, now, current=lease.id)
+    if state != "tunnel_pending":
+        return state == "candidate"
+    if waiting:
+        return True
+    return (retaining and not require_tunnel and lease.status == LeaseStatus.ACTIVE
+            and _sync_recovering(store, lease, device, now))
 
 
 def recipient_keys(request, store, scope):
@@ -147,7 +175,7 @@ async def maintain(store, lease, bound, certified, now):
 
     authority = store.shared_capacity
     if (not authority or not authority.covers(lease)
-            or not still_eligible(store, lease, bound, certified, now)
+            or not still_eligible(store, lease, bound, certified, now, retaining=True)
             or (lease.status != LeaseStatus.PAID and not await owns(store, lease))):
         await fail_lease(store, TENANT, lease.id, reason="test_delegation_closed",
                          stop_before_settlement=lease.status != LeaseStatus.PAID)
