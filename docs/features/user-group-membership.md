@@ -89,3 +89,17 @@ The list includes inactive users and excludes deleted users. Search matches
 email, first name or last name case-insensitively. Results sort by email
 then ID. Each item contains the public User fields without login subjects
 or passwords.
+
+## Tenant role changes
+
+After checking current administrator authority, User sends
+`POST /api/v1/hypermesh/internal/user/tenant-role` with
+`PLANE_USER_TENANT_ROLE_TOKEN`, a matching tenant header, and
+`tenant_id`, `user_id`, `role_id` and `operation` (`assign` or `remove`).
+Plane locks the active tenant, non-deleted user and tenant role in one
+transaction. Removal requires the exact current role. The response echoes
+the request and includes the updated public `user` fields.
+
+A missing user returns 404. A missing or foreign role returns 424 so User
+can distinguish the two public 404 messages. Duplicate assignment and
+removal of a different role return 409. Operator edits remain separate.
