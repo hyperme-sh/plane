@@ -490,6 +490,34 @@ async def test_stale_recovery_preserves_unmeasured_begin_attempt(decision_engine
 
 
 @pytest.mark.asyncio
+async def test_stale_recovery_refreshes_running_timestamp(decision_engine, monkeypatch):
+    import time
+
+    _engine, dsn = decision_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "1")
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresDecisionJournal(dsn)
+    fp = hashlib.sha256(b"timestamp").hexdigest()
+    subject = {"tenant_id": str(tenant), "user_id": str(uuid.uuid4())}
+    await journal.prepare(
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp, subject=subject,
+    )
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+    )
+    time.sleep(1.1)
+    await journal.prepare(
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp, subject=subject,
+    )
+    result = await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m",
+        provider="p", input_tokens=2, output_tokens=0, platform_only=True,
+    )
+    assert result["platform_only"] is True
+
+
+@pytest.mark.asyncio
 async def test_customer_tokens_recorded_per_measured_model(decision_engine, monkeypatch):
     engine, dsn = decision_engine
     monkeypatch.setenv(

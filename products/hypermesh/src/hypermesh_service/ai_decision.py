@@ -213,11 +213,7 @@ class PostgresDecisionJournal:
                             int(expired.get("attempts_started") or 0),
                             max(begun),
                         )
-                        recovery["running_at"] = (
-                            expired.get("running_at")
-                            or (hydrated or {}).get("running_at")
-                            or _now()
-                        )
+                        recovery["running_at"] = _now()
                     elif hydrated:
                         recovery.update(hydrated)
                     await conn.execute(
