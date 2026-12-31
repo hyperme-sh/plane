@@ -219,3 +219,16 @@ and capacity checks. The hourly contract still expires on time.
 Plane withholds tickets while sync is failing. After recovery the same
 lease can serve again. A stale handshake, lost reservation, revoked peer
 or expired recovery window triggers normal failure and stop handling.
+
+### Diagnosing loopback readiness delays
+
+Both local checks use a single dedicated worker and the existing capacity pool.
+While the event loop is responsive, a check returns 503 after 15 seconds, before
+the 30-second guest HTTP deadline. The worker keeps its slot until the actual
+read finishes. Concurrent requests receive 503 and no late result is reused.
+On these failures, the loopback-only `X-Test-Probe` header reports `busy`,
+`dispatch`, or a `timeout-` or `failed-` prefix with `inventory`, `checkout`
+or `transaction`. Inventory includes heartbeat sampling. Checkout includes
+connection validation. Transaction includes scoped participant discovery.
+An HTTP timeout without a response still requires checking the guest process
+and Plane event loop. A timeout does not establish a missing migration.

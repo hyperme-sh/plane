@@ -1,4 +1,5 @@
 """Read-only startup inventory using real in-memory placement and certification."""
+import asyncio
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 import json
@@ -479,15 +480,15 @@ def test_capacity_probe_local_only(monkeypatch):
     request.headers = {"host": "127.0.0.1:8000"}
     check = MagicMock(return_value="ready")
     monkeypatch.setattr(probe, "outcome", check)
-    assert probe.readiness(request).status_code == 204
+    assert asyncio.run(probe.readiness(request)).status_code == 204
     check.side_effect = RuntimeError("private")
-    response = probe.readiness(request)
+    response = asyncio.run(probe.readiness(request))
     assert response.status_code == 503 and not response.body
     request.headers["forwarded"] = "private"
-    assert probe.readiness(request).status_code == 404
+    assert asyncio.run(probe.readiness(request)).status_code == 404
     del request.headers["forwarded"]
     request.client.host = "192.0.2.1"
-    assert probe.readiness(request).status_code == 404
+    assert asyncio.run(probe.readiness(request)).status_code == 404
     assert check.call_count == 2
 
 def test_maintenance_probe_is_separate_and_local(monkeypatch):
@@ -498,14 +499,15 @@ def test_maintenance_probe_is_separate_and_local(monkeypatch):
     request.headers = {"host": "127.0.0.1:8000"}
     check = MagicMock(side_effect=["denied", "ready", RuntimeError("private")])
     monkeypatch.setattr(probe, "outcome", check)
-    denied = probe.maintenance_readiness(request)
+    denied = asyncio.run(probe.maintenance_readiness(request))
     assert denied.status_code == 503 and denied.headers["X-Test-Maintenance"] == "denied"
-    check.assert_called_once_with(request.app.state.hm_store.shared_capacity, maintenance=True)
-    assert probe.maintenance_readiness(request).status_code == 204
-    failure = probe.maintenance_readiness(request)
+    assert check.call_args.args == (request.app.state.hm_store.shared_capacity,)
+    assert check.call_args.kwargs["maintenance"] is True
+    assert asyncio.run(probe.maintenance_readiness(request)).status_code == 204
+    failure = asyncio.run(probe.maintenance_readiness(request))
     assert failure.body == b"" and failure.headers["X-Test-Maintenance"] == "unavailable"
     request.headers["forwarded"] = "external"
-    assert probe.maintenance_readiness(request).status_code == 404
+    assert asyncio.run(probe.maintenance_readiness(request)).status_code == 404
     assert check.call_count == 3
 
 
@@ -645,3 +647,42 @@ def test_active_delegation_restart_sync(rows, monkeypatch, name, case):
     health.update(last_sync_error_class=None, last_sync_http_status=None, sync_error_since=None)
     persisted.rows["device_health"][str(TENANT)]["host"] = health
     assert asyncio.run(delegation.authorized(store, row, now))
+
+
+def test_probe_deadline_does_not_queue_or_reuse_a_late_result(monkeypatch):
+    from threading import Event
+    from hypermesh_service import capacity_readiness as probe
+
+    request = MagicMock()
+    request.client.host = "127.0.0.1"
+    request.headers = {"host": "127.0.0.1:8000"}
+    release = Event()
+
+    def stalled(*args, **kwargs):
+        release.wait(5)
+        return "ready"
+
+    async def exercise():
+        monkeypatch.setattr(probe, "_TIMEOUT", 0.05)
+        check = MagicMock(side_effect=stalled)
+        monkeypatch.setattr(probe, "outcome", check)
+        try:
+            expired = await probe.maintenance_readiness(request)
+            assert expired.status_code == 503 and expired.body == b""
+            assert expired.headers["X-Test-Probe"] == "timeout-inventory"
+            assert expired.headers["X-Test-Maintenance"] == "unavailable"
+            busy = await probe.readiness(request)
+            assert busy.status_code == 503 and busy.headers["X-Test-Probe"] == "busy"
+        finally:
+            release.set()
+            await asyncio.wrap_future(probe._WORKER.submit(lambda: None))
+        check.assert_called_once()
+        check.side_effect = RuntimeError("private")
+        monkeypatch.setattr(probe, "_TIMEOUT", 2)
+        failed = await probe.readiness(request)
+        assert failed.status_code == 503 and failed.headers["X-Test-Probe"] == "failed-inventory"
+        check.side_effect = None
+        check.return_value = "ready"
+        assert (await probe.readiness(request)).status_code == 204
+
+    asyncio.run(exercise())
