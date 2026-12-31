@@ -3887,6 +3887,19 @@ def test_payment_usd_status_postgres(journal_record, monkeypatch):
                                                total_cents=220, paid_total_cents=220, platform_fee_cents=10)
         assert status(str(uuid.uuid4())).json()["payment"] is None
         assert status(billing_record_id=str(uuid.uuid4())).json()["payment"] is None
+        seed(dict(meta, stripe_payment_intent_id="pi_test", usd_paid_at="2026-12-30T00:00:00Z"))
+        assert status().json() == reply.json()
+        seed(dict(meta, stripe_payment_intent_id="pi_other", usd_paid_at="2026-12-30T00:00:00Z"))
+        assert status().status_code == 409
+        seed(meta)
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_card_attempts SET intent_id='pi_test_secret_private'"))
+        malformed = status()
+        assert malformed.status_code == 409 and "private" not in malformed.text
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_card_attempts SET intent_id='pi_test'"))
         seed(dict(meta, lease_id=str(uuid.uuid4())))
         assert status().status_code == 409
         seed(meta, scope="other")
