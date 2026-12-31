@@ -103,3 +103,13 @@ the request and includes the updated public `user` fields.
 A missing user returns 404. A missing or foreign role returns 424 so User
 can distinguish the two public 404 messages. Duplicate assignment and
 removal of a different role return 409. Operator edits remain separate.
+
+## Current tenant profile
+
+User sends the authenticated subject and matched tenant as `subject` and
+`tenant_id` to `POST /api/v1/hypermesh/internal/user/tenant-profile`.
+The tenant directory credential and matching tenant header are required.
+Plane checks the active tenant and exact subject binding in one read-only
+snapshot. It echoes both inputs and returns the directory fields in `user`,
+or null for an absent, inactive or deleted profile. It never provisions
+a user or substitutes an email address or local ID for the subject.

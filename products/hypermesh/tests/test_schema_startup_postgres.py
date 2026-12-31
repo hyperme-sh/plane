@@ -1897,6 +1897,52 @@ def test_tenant_role(directory_membership, monkeypatch):
         change(404)
 
 
+def test_tenant_profile(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import tenant_directory as api
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    token = token_hex(32)
+    monkeypatch.setenv(api.USER_TENANT_DIRECTORY, token)
+    tenant = str(ids["tenant"])
+    with TestClient(app) as client:
+        def lookup(subject="verified", scope=tenant, header=None, credential=token, status=200):
+            query = dict(tenant_id=scope, subject=subject)
+            response = client.post("/hypermesh/internal/user/tenant-profile", json=query, headers={
+                "X-Tenant-ID": header or scope, "Authorization": "Bearer " + credential})
+            assert response.status_code == status
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                data = response.json()
+                assert data == dict(query, user=data["user"])
+                return data["user"]
+
+        lookup(credential=token_hex(32), status=403)
+        lookup(header=str(ids["other"]), status=403)
+        lookup(subject=" ", status=422)
+        profile = lookup()
+        assert profile["id"] == str(ids["person"]) and profile["tenant_id"] == tenant
+        assert "password" not in profile and "keycloak_sub" not in profile
+        assert lookup(scope=str(ids["other"])) is None
+        for alias in ("member@example.org", str(ids["person"]), " verified "):
+            assert lookup(alias) is None
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=false WHERE id=:person"), ids)
+        assert lookup() is None
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=true, deleted_at=now() WHERE id=:person"), ids)
+        assert lookup() is None
+        with engine.begin() as db:
+            db.execute(text("UPDATE tenants SET is_active=false WHERE id=:tenant"), ids)
+        lookup(status=403)
+
+
 def test_tenant_users(directory_membership, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
