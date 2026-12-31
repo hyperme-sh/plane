@@ -52,7 +52,10 @@ Payment posts billing_id to /api/v1/hypermesh/internal/payments/{tenant}/invoice
 with the dedicated PLANE_PAYMENT_INVOICE_TOKEN bearer. The reply echoes the
 tenant and billing UUIDs. A missing or foreign record yields null entitlement.
 Only a succeeded stripe_invoice in invoice scope is eligible. Other records
-return eligible false with no user ID. This read never grants access itself.
+return eligible false with no user ID. After a refund commits,
+the next read of the same invoice returns eligible false and omits the
+previous user identity. Responses including misses carry Cache-Control
+no-store. This read never grants access itself.
 
 ## Payment obligations
 
