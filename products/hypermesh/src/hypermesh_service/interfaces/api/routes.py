@@ -159,7 +159,7 @@ from hypermesh_service.fleet_health import (
     attach_host_health,
     fleet_health_report,
     refresh_fleet_reads,
-    record_device_health,
+    heartbeat_health,
     require_fleet_health_reader,
     set_expected_build_commit,
 )
@@ -2072,7 +2072,11 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
                                path_b_state=PathBState.UNCERTIFIED)
             updated = updated.model_copy(update=changes)
         # Upsert drops this replica's cached /nodes and host chooser. Others wait out the TTL.
-        store.devices_for(tenant_id)[updated.id] = updated
+        if body.health is None:
+            store.devices_for(tenant_id)[updated.id] = updated
+        else:
+            # Reconciliation must never see a new heartbeat with the previous build.
+            store.save_heartbeat(updated, heartbeat_health(store, updated, body.health, now))
         note_heartbeat(tenant_id, updated.id)
         notify_url = getattr(request.app.state, "heartbeat_notify_url", None)
         if isinstance(notify_url, str) and notify_url:
@@ -2100,8 +2104,6 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
                 updated = qualified
                 store.devices_for(tenant_id)[updated.id] = updated
         certifications_enabled = updated.path_a.intake_result == "accepted" or shape_signature is None
-        if body.health is not None:
-            record_device_health(store, updated, body.health, now)
         from hypermesh_service.declared_labs import reconcile as reconcile_test_lab
         lab_admission = await reconcile_test_lab(store, updated, now=now)
         if lab_admission is True:

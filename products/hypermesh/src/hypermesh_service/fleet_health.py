@@ -223,6 +223,12 @@ def record_device_health(
 ) -> DeviceHealth:
     """Upsert health for the authenticated device. Absent health does not call this."""
 
+    row = heartbeat_health(store, device, health, now)
+    store.device_health_for(device.tenant_id)[device.id] = row
+    return row
+
+
+def heartbeat_health(store: HypermeshStore, device: Device, health: AgentHealth, now: datetime) -> DeviceHealth:
     previous = store.device_health_for(device.tenant_id).get(device.id)
     error = health.last_sync_error_class
     if error:
@@ -236,7 +242,7 @@ def record_device_health(
             since = now
     else:
         since = None
-    row = DeviceHealth(
+    return DeviceHealth(
         device_id=device.id,
         tenant_id=device.tenant_id,
         tunnel_state=health.tunnel_state,
@@ -259,8 +265,6 @@ def record_device_health(
         received_at=now,
         sync_error_since=since,
     )
-    store.device_health_for(device.tenant_id)[device.id] = row
-    return row
 
 
 def _detail(text: str) -> str:

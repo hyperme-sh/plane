@@ -192,6 +192,8 @@ class PersistSession(Protocol):
 
     def upsert(self, table: str, tenant_id: uuid.UUID, key: object, payload: dict[str, Any]) -> None: ...
 
+    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any]) -> None: ...
+
     def delete(self, table: str, tenant_id: uuid.UUID, key: object) -> None: ...
 
     def snapshot(self) -> dict[str, Any]: ...
@@ -441,6 +443,12 @@ class MemoryPersistSession:
         if self.event_sink is not None:
             self.event_sink.append(dict(tenant_id=envelope.tenant_id,event_type=envelope.event_type,
                 payload=envelope.payload,correlation_id=envelope.correlation_id))
+
+    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any]) -> None:
+        with self._lease_claim_mu:
+            tenant = device["tenant_id"]
+            self.upsert("devices", tenant, device["id"], device)
+            self.upsert("device_health", tenant, device["id"], health)
 
     def upsert(self, table: str, tenant_id: uuid.UUID, key: object, payload: dict[str, Any]) -> None:
         from hypermesh_service.transactional_events import projected_event
@@ -1798,7 +1806,13 @@ class SqlPersistSession:
                         bucket = memory.rows[table].setdefault(str(row.tenant_id), {})
                         bucket[str(_row_key(table, row, key_attr))] = _read_sql_payload(table, row)
 
+    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any]) -> None:
+        self._upsert("devices", uuid.UUID(str(device["tenant_id"])), device, health)
+
     def upsert(self, table: str, tenant_id: uuid.UUID, key: object, payload: dict[str, Any]) -> None:
+        self._upsert(table, tenant_id, payload)
+
+    def _upsert(self, table, tenant_id, payload, health=None):
         from sqlalchemy import text
         from sqlalchemy.exc import IntegrityError
 
@@ -1914,6 +1928,10 @@ class SqlPersistSession:
                 session.flush()
                 from hypermesh_service.transactional_events import enqueue_projection_event
                 enqueue_projection_event(session,table,body)
+                if health is not None:
+                    session.merge(HypermeshDeviceHealth(**_sql_row("device_health", health)))
+                    session.flush()
+                    enqueue_projection_event(session, "device_health", health)
                 session.commit()
             except IntegrityError as exc:
                 session.rollback()
