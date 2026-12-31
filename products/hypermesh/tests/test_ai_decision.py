@@ -458,6 +458,77 @@ async def test_mixed_metering_still_records_customer_tokens(decision_engine, mon
 
 
 @pytest.mark.asyncio
+async def test_stale_recovery_preserves_unmeasured_begin_attempt(decision_engine, monkeypatch):
+    import time
+
+    _engine, dsn = decision_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0"}}))
+    monkeypatch.setenv("AI_REVIEW_SESSION_STALE_SECONDS", "1")
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresDecisionJournal(dsn)
+    fp = hashlib.sha256(b"crash").hexdigest()
+    await journal.prepare(
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
+        subject={"tenant_id": str(tenant), "user_id": str(uuid.uuid4())},
+    )
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+    )
+    time.sleep(1.1)
+    await journal.prepare(
+        tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
+        subject={"tenant_id": str(tenant), "user_id": str(uuid.uuid4())},
+    )
+    with pytest.raises(ReviewError, match="attempt_conflict"):
+        await journal.begin_attempt(
+            tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+        )
+    await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m",
+        provider="p", input_tokens=1, output_tokens=0, platform_only=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_customer_tokens_recorded_per_measured_model(decision_engine, monkeypatch):
+    engine, dsn = decision_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "1", "output_per_million": "0"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresDecisionJournal(dsn)
+    subject = {"tenant_id": str(tenant), "user_id": str(uuid.uuid4())}
+    await _prepare(journal, tenant, request_id, subject=subject)
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False,
+    )
+    await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="model-a",
+        provider="p", input_tokens=1_000, output_tokens=0, platform_only=False,
+    )
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, platform_only=False, customer_key=True,
+    )
+    await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, outcome="complete", model="model-b",
+        provider="p", input_tokens=500, output_tokens=0, platform_only=False, customer_key=True,
+    )
+    await journal.finish(
+        tenant, CALLER_A, DECISION_CLASS, request_id, status="decided", reason=None, attempts=2,
+        model_used="model-b", usage={"input_tokens": 1_500, "output_tokens": 0},
+    )
+    from sqlalchemy import text
+
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        rows = db.execute(
+            text("SELECT model, input_tokens FROM plane_ai_usage ORDER BY model"),
+        ).all()
+    assert rows == [("model-a", 1_000)]
+
+
+@pytest.mark.asyncio
 async def test_measured_replay_is_idempotent(decision_engine, monkeypatch):
     _engine, dsn = decision_engine
     monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"complete_flat_usd": "0.01"}}))

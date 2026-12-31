@@ -101,6 +101,20 @@ def _customer_token_totals(measurements: dict[str, Any]) -> tuple[int, int]:
     return input_tokens, output_tokens
 
 
+def _customer_token_totals_by_model(measurements: dict[str, Any]) -> dict[str, tuple[int, int]]:
+    totals: dict[str, tuple[int, int]] = {}
+    for entry in measurements.values():
+        if entry.get("platform_only") or entry.get("hourly_internal") or entry.get("customer_key"):
+            continue
+        model = str(entry.get("model") or "unknown")
+        billed_input, billed_output = totals.get(model, (0, 0))
+        totals[model] = (
+            billed_input + int(entry["input_tokens"]),
+            billed_output + int(entry["output_tokens"]),
+        )
+    return totals
+
+
 def _task_id(subject: dict[str, Any]) -> UUID | None:
     raw = subject.get("task_id")
     if raw is None:
@@ -179,7 +193,32 @@ class PostgresDecisionJournal:
                     hydrated = await self._hydrate_attempt_state(
                         conn, tenant_id, caller, decision_class, request_id,
                     )
+                    begun: list[int] = []
+                    seen_attempts: set[int] = set()
+                    for attempt in (expired.get("begun_attempts") or []) + (
+                        (hydrated or {}).get("begun_attempts") or []
+                    ):
+                        number = int(attempt)
+                        if number not in seen_attempts:
+                            seen_attempts.add(number)
+                            begun.append(number)
+                    measurements = dict(expired.get("measurements") or {})
                     if hydrated:
+                        measurements.update(hydrated.get("measurements") or {})
+                    recovery["begun_attempts"] = begun
+                    recovery["measurements"] = measurements
+                    if begun:
+                        recovery["stage"] = "running"
+                        recovery["attempts_started"] = max(
+                            int(expired.get("attempts_started") or 0),
+                            max(begun),
+                        )
+                        recovery["running_at"] = (
+                            expired.get("running_at")
+                            or (hydrated or {}).get("running_at")
+                            or _now()
+                        )
+                    elif hydrated:
                         recovery.update(hydrated)
                     await conn.execute(
                         """INSERT INTO ai_decision_requests
@@ -242,7 +281,7 @@ class PostgresDecisionJournal:
             if row.get("stage") == "complete":
                 result = _read_row(row)
             elif row.get("stage") == "running":
-                if not row.get("measurements"):
+                if not row.get("measurements") and not (row.get("begun_attempts") or []):
                     raise ReviewError("conflict")
                 result = {
                     "stage": "running",
@@ -464,19 +503,21 @@ class PostgresDecisionJournal:
                 hourly_internal=summary_hourly_internal,
                 customer_key=summary_customer_key,
             )
-            billed_input, billed_output = _customer_token_totals(measurements)
-            if billed_input > 0 or billed_output > 0:
-                await self._insert_customer_token_usage(
-                    conn,
-                    tenant_id,
-                    caller,
-                    decision_class,
-                    request_id,
-                    subject=subject,
-                    model=model_used or "unknown",
-                    input_tokens=billed_input,
-                    output_tokens=billed_output,
-                )
+            for model, (billed_input, billed_output) in _customer_token_totals_by_model(
+                measurements,
+            ).items():
+                if billed_input > 0 or billed_output > 0:
+                    await self._insert_customer_token_usage(
+                        conn,
+                        tenant_id,
+                        caller,
+                        decision_class,
+                        request_id,
+                        subject=subject,
+                        model=model,
+                        input_tokens=billed_input,
+                        output_tokens=billed_output,
+                    )
             row.update(
                 {
                     "stage": "complete",
@@ -654,7 +695,7 @@ class PostgresDecisionJournal:
             raise ReviewError("invalid_request")
         operation = uuid5(
             NAMESPACE_URL,
-            f"ai-decision:{tenant_id}:{caller}:{decision_class}:{request_id}",
+            f"ai-decision:{tenant_id}:{caller}:{decision_class}:{request_id}:model:{model}",
         )
         await conn.execute(
             """INSERT INTO plane_ai_usage
