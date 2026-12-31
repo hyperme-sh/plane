@@ -2507,6 +2507,29 @@ def test_organization_directory(directory_membership, monkeypatch):
                 assert response.headers["cache-control"] == "no-store"
             return response.json()
 
+        path = "member-organizations"
+        read(path, 403, key=group, subject="verified")
+        read(path, 403, header=other, subject="verified")
+        read(path, 422, subject=" ")
+        assert read(path, subject="verified", scope=other, header=other)["profile_active"] is False
+        assert read(path, subject="verified")["items"] == []
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("""
+                INSERT INTO identity_org_memberships(tenant_id,organization_id,user_id,role,can_purchase,active)
+                SELECT tenant_id,id,:person,'member',false,id=:org FROM organizations WHERE tenant_id=:tenant
+            """), dict(ids, org=org))
+        page = read(path, subject="verified", q="ALp", limit=1)
+        assert page == dict(tenant_id=tenant, subject="verified", q="ALp", offset=0, limit=1,
+                            profile_active=True, total=1, items=[dict(id=org, tenant_id=tenant, legal_name="Alpha Ltd")])
+        assert read(path, subject="verified", q="Beta")["total"] == 0
+        assert read(path, subject="verified", offset=1)["items"] == []
+        assert read(path, subject="member@example.org")["profile_active"] is False
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=false WHERE id=:person"), ids)
+        absent = read(path, subject="verified")
+        assert absent["profile_active"] is False and absent["total"] == 0 and absent["items"] == []
+
         read("group-search", 403)
         read("organization-search", 403, key=group)
         read("organization-search", 403, header=other)
