@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.data_credentials import USER_TENANT_DIRECTORY, USER_TENANT_ROLE
 from hypermesh_service.directory_reads import DirectoryQuery, Search, snapshot
-from hypermesh_service.private_data import database, result
+from hypermesh_service.private_data import Subject, database, result
 
 router = APIRouter(prefix="/hypermesh/internal/user", include_in_schema=False)
 
@@ -99,3 +99,33 @@ def tenant_profile(body: TenantProfile, request: Request):
               AND is_active AND deleted_at IS NULL
         """), body.model_dump()).mappings().one_or_none()
         return result(**body.model_dump(mode="json"), user=dict(row) if row is not None else None)
+
+
+class TenantProfiles(Subject):
+    tenant_ids: list[UUID] = Field(min_length=1, max_length=128)
+
+
+@router.post("/tenant-profiles")
+def tenant_profiles(body: TenantProfiles, request: Request):
+    engine = database(request, USER_TENANT_DIRECTORY)
+    ids = body.tenant_ids
+    if (not body.subject.strip() or "\x00" in body.subject or any(not t.int for t in ids)
+            or len(set(ids)) != len(ids)):
+        raise HTTPException(422, "Distinct tenants and verified subject required")
+    if (request.headers.getlist("x-tenant-ids") != [",".join(map(str, ids))]
+            or "x-tenant-id" in request.headers):
+        raise HTTPException(403, "Directory tenants mismatch")
+    active = []
+    try:
+        with engine.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            for tenant in ids:
+                db.execute(text("SELECT set_config('app.current_tenant_id', :id, true)"), {"id": str(tenant)})
+                active.append(db.scalar(text("""
+                    SELECT EXISTS(SELECT 1 FROM users u JOIN tenants t ON t.id=u.tenant_id
+                      WHERE t.id=:tenant AND t.is_active AND u.keycloak_sub=:subject
+                        AND u.is_active AND u.deleted_at IS NULL)
+                """), {"tenant": tenant, "subject": body.subject}))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Directory unavailable") from None
+    return result(**body.model_dump(mode="json"), active=active)
