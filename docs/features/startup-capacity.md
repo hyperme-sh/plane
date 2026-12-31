@@ -141,6 +141,17 @@ declared tenant/device pairs from the scoped discovery function. A 503 means
 verification failed or was unavailable. Neither response includes inventory
 data. This check does not reserve slots or establish placement eligibility.
 
+### Managed Jetson tunnel status
+
+For each declared Jetson with a valid lab identity the fleet report adds
+`TEST peer <hardware> <stage> <lease phase>`. The phase is none, paid,
+starting or active. A missing allocation with no lease can be normal
+between qualification windows. The stage distinguishes an absent,
+revoked, expired or unassigned tunnel from a pending Host peer or Host
+acknowledgement, heartbeat or sync failure, stale handshake and readiness.
+A ready peer alone does not establish a live lease or Gateway placement.
+The report contains no keys, addresses, device IDs or lease IDs.
+
 ## On-demand TEST qualification
 
 The Infra TEST workflow can invoke `python -m hypermesh_service.startup_qualification`
