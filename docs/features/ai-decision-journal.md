@@ -31,8 +31,9 @@ Model rates use the same `AI_REVIEW_MODEL_COSTS_JSON` and `POST …/model-rates`
 
 ## Classes
 
-Schema accepts all four `decision.*` classes. Only `decision.model_review` is enabled
-until sibling issues ship the other callers.
+The journal accepts decision.model_review and decision.model_selection for
+Conductor and decision.pricing_advice for Pricing. ai-service authenticates
+callers and checks class assignments. Placement remains disabled pending HM-022.
 
 ## Metering
 

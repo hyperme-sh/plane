@@ -58,12 +58,12 @@ async def test_disabled_decision_class_rejected(decision_engine, monkeypatch):
     )
     tenant, request_id = uuid.uuid4(), uuid.uuid4()
     journal = PostgresDecisionJournal(dsn)
-    assert "decision.model_selection" not in ENABLED_DECISION_CLASSES
+    assert "decision.placement_advice" not in ENABLED_DECISION_CLASSES
     with pytest.raises(ReviewError, match="invalid_request"):
         await journal.prepare(
             tenant,
             CALLER_A,
-            "decision.model_selection",
+            "decision.placement_advice",
             request_id,
             input_fingerprint="a" * 64,
             subject={"tenant_id": str(tenant)},
@@ -690,3 +690,21 @@ async def test_measured_replay_is_idempotent(decision_engine, monkeypatch):
         customer_key=False,
     )
     assert second == first
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caller,decision_class", [
+    ("conductor", "decision.model_selection"),
+    ("pricing", "decision.pricing_advice"),
+])
+async def test_additional_decision_classes(decision_engine, caller, decision_class):
+    _, dsn = decision_engine
+    journal = PostgresDecisionJournal(dsn)
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    key = tenant, caller, decision_class, request_id
+    args = dict(input_fingerprint="c" * 64, subject={"tenant_id": str(tenant)})
+    assert (await journal.prepare(*key, **args))["stage"] == "prepared"
+    await journal.finish(*key, status="no_model", reason=None, attempts=0, model_used=None,
+                         usage={"input_tokens": 0, "output_tokens": 0})
+    replay = await journal.prepare(*key, **args)
+    assert replay["stage"] == "complete" and replay["status"] == "no_model"
+    assert "result" not in replay

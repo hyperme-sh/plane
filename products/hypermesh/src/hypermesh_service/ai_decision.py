@@ -36,7 +36,9 @@ DECISION_CLASSES = frozenset({
     "decision.pricing_advice",
     "decision.placement_advice",
 })
-ENABLED_DECISION_CLASSES = frozenset({"decision.model_review"})
+ENABLED_DECISION_CLASSES = frozenset({
+    "decision.model_review", "decision.model_selection", "decision.pricing_advice",
+})
 
 
 def _stale(row: dict[str, Any]) -> bool:
