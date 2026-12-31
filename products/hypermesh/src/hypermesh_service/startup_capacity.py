@@ -385,14 +385,16 @@ def catalog_state(entry, expected_class):
     return "certified" if entry.certified else "uncertified"
 
 
-def delegated_candidates(store, scope, recipients, eligible, certified, now, *, require_tunnel=False):
+def delegated_candidates(store, scope, recipients, eligible, certified, now, devices=None, *, require_tunnel=False):
     """Read-only marketplace placement for one fixed TEST beneficiary."""
     if scope not in SCOPES.values() or scope not in recipients or MARKETPLACE_TENANT_ID != TENANT:
         return
     entry = store.catalog_for(TENANT).get(scope.catalog)
     if catalog_state(entry, scope.hardware) != "certified" or entry.tenant_id != TENANT:
         return
-    for device in store.devices_for(TENANT).values():
+    if devices is None:
+        devices = store.devices_for(TENANT)
+    for device in devices.values():
         if (device.tenant_id != TENANT or device.host_org_id != PRIMARY
                 or device.role != PlaneRole.HOST or device.archived_at is not None):
             continue

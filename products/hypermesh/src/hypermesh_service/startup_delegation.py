@@ -86,7 +86,11 @@ def still_eligible(store, lease, bound, certified, now):
     scope = beneficiary(lease)
     if scope is None or scope not in bound or lease.contract_until <= now or lease.failed_at or lease.close_requested_at:
         return False
-    device = store.devices_for(TENANT).get(lease.device_id)
+    device = store.devices_with_current_health(TENANT).get(lease.device_id)
+    # Another Host may have heartbeated while the previous reservation awaited SQL.
+    now = max(now, datetime.now(UTC))
+    if lease.contract_until <= now:
+        return False
     entry = store.catalog_for(TENANT).get(scope.catalog)
     allowed = ("candidate", "tunnel_pending") if lease.status in (LeaseStatus.PAID, LeaseStatus.STARTING) else ("candidate",)
     return bool(device and device.tenant_id == TENANT and device.host_org_id == PRIMARY
@@ -192,8 +196,12 @@ async def reconcile(store, *, on_demand=False):
             if scope not in bound or scope.catalog in busy or store.shared_capacity is None:
                 continue
             eligible = {d.id for d in list_renter_host_devices(store, TENANT, scope.catalog)}
-            for device in delegated_candidates(store, scope, bound, eligible, certified, now):
-                row = contract(name, device, now)
+            devices = store.devices_with_current_health(TENANT)
+            observed = datetime.now(UTC)
+            if observed.hour != now.hour or observed.date() != now.date() or (on_demand and observed.minute >= 50):
+                break
+            for device in delegated_candidates(store, scope, bound, eligible, certified, observed, devices):
+                row = contract(name, device, observed)
                 if row.id in leases or not store.shared_capacity.covers(row):
                     continue
                 if store.add_lease_unless_lab_reserved(row):

@@ -179,3 +179,12 @@ In that read-only transaction it also checks that the TEST role can execute
 If discovery passes but this check returns 503, verify the maintenance migration
 and TEST grant. The probe never calls the function or reserves a slot.
 Ordinary placement and the existing discovery probe are unchanged.
+
+Placement, activation and active lease checks read the marketplace devices,
+device health and fleet thresholds together from one repeatable-read snapshot.
+Each Host is evaluated after that read, so a heartbeat received while waiting
+for the other reservation does not look like a future heartbeat. A missing or
+mismatched health record still fails eligibility. Read errors propagate so
+the owner can retry without treating unavailable data as loss of eligibility.
+The hourly contract deadline, paid-work priority and peer acknowledgement
+requirements are unchanged.

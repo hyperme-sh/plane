@@ -521,3 +521,31 @@ def test_managed_peer_stage(rows, change, stage):
     status = capacity.host_status(store, device, now)
     assert capacity.peer_stage(store, device, status, now) == stage
     assert bool(capacity.tunnel_ready(store, device, status, now)) == (stage == "ready")
+
+
+@pytest.mark.parametrize("name", ["renter", "control"])
+@pytest.mark.parametrize("phase", ["PAID", "STARTING", "ACTIVE"])
+def test_delegation_pairs_current_heartbeat_with_current_health(rows, name, phase):
+    from hypermesh_service import startup_delegation as delegation
+    from hypermesh_service.domain.models import LeaseStatus
+
+    scope = capacity.SCOPES[name]
+    host = rows["devices"]["host"]
+    host.update(host_org_id=capacity.PRIMARY, class_id=scope.hardware, loaded_catalog_id=scope.catalog)
+    rows["catalog"] = {scope.catalog: dict(rows["catalog"][CATALOG], id=scope.catalog, class_id=scope.hardware)}
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    device = host["id"]
+    observed = host["last_heartbeat_at"]
+    row = delegation.contract(name, device, observed).model_copy(update={"status": LeaseStatus[phase]})
+    certified = {device: {scope.catalog}}
+    # Simulate another replica recording health while this worker awaits
+    # the other Host's physical reservation. The local cache is one beat behind.
+    previous = observed - timedelta(seconds=1)
+    current = store.device_health[TENANT][device]
+    store.device_health[TENANT][device] = current.model_copy(update={"received_at": previous})
+    assert delegation.still_eligible(store, row, {scope}, certified, previous)
+    assert store.device_health[TENANT][device].received_at == observed
+
+    # A matching cache cannot mask missing health in the durable snapshot.
+    store._persist.delete("device_health", TENANT, "host")
+    assert not delegation.still_eligible(store, row, {scope}, certified, observed)
