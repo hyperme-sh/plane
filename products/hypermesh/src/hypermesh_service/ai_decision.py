@@ -464,12 +464,8 @@ class PostgresDecisionJournal:
                 hourly_internal=summary_hourly_internal,
                 customer_key=summary_customer_key,
             )
-            if (
-                not summary_platform_only
-                and not summary_hourly_internal
-                and not summary_customer_key
-            ):
-                billed_input, billed_output = _customer_token_totals(measurements)
+            billed_input, billed_output = _customer_token_totals(measurements)
+            if billed_input > 0 or billed_output > 0:
                 await self._insert_customer_token_usage(
                     conn,
                     tenant_id,

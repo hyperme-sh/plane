@@ -408,6 +408,53 @@ async def test_failed_first_attempt_platform_cost(decision_engine, monkeypatch):
         usage={"input_tokens": 15, "output_tokens": 3},
     )
     assert Decimal(finished["usage"]["cost_usd"]) == Decimal(second["cost_usd"])
+    from sqlalchemy import text
+
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        usage = db.execute(text("SELECT input_tokens, output_tokens FROM plane_ai_usage")).one()
+    assert usage.input_tokens == 5
+    assert usage.output_tokens == 1
+
+
+@pytest.mark.asyncio
+async def test_mixed_metering_still_records_customer_tokens(decision_engine, monkeypatch):
+    engine, dsn = decision_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "1", "output_per_million": "0"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    user_id = uuid.uuid4()
+    journal = PostgresDecisionJournal(dsn)
+    subject = {"tenant_id": str(tenant), "user_id": str(user_id)}
+    await _prepare(journal, tenant, request_id, subject=subject)
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, platform_only=False, customer_key=True,
+    )
+    await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=1, outcome="complete", model="m", provider="p",
+        input_tokens=100, output_tokens=0, platform_only=False, customer_key=True,
+    )
+    await journal.begin_attempt(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, platform_only=False,
+    )
+    await journal.measured(
+        tenant, CALLER_A, DECISION_CLASS, request_id, attempt=2, outcome="complete", model="m", provider="p",
+        input_tokens=200_000, output_tokens=0, platform_only=False,
+    )
+    await journal.finish(
+        tenant, CALLER_A, DECISION_CLASS, request_id, status="decided", reason=None, attempts=2, model_used="m",
+        usage={"input_tokens": 200_100, "output_tokens": 0},
+    )
+    from sqlalchemy import text
+
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        usage = db.execute(text("SELECT input_tokens FROM plane_ai_usage")).scalar()
+        flags = db.execute(text("SELECT customer_key FROM plane_ai_decision_usage")).scalar()
+    assert usage == 200_000
+    assert flags is True
 
 
 @pytest.mark.asyncio
