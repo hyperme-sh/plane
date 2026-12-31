@@ -3066,6 +3066,9 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
                 db.execute(text("UPDATE payment_allocations SET host_wallet=NULL"))
             db.execute(text("UPDATE payment_allocations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
         assert rails().status_code == 409
+        for method in ("usd", "usdc"):
+            assert filtered(method).status_code == 409
+            assert filtered(method, foreign).json()["items"] == []
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
             db.execute(text("UPDATE payment_obligations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
@@ -3087,6 +3090,14 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
                 VALUES (:tenant,:lease,:billing,:event,'usd',NULL)
             """), params)
         assert rails().json()["items"] == [dict(usd, refunded=True, net_cents=0)]
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_allocation_refunds SET payout_rail='usdc', original_net_usdc_atoms=900000"))
+        for method in ("usd", "usdc"):
+            assert filtered(method).status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_allocation_refunds SET payout_rail='usd', original_net_usdc_atoms=NULL"))
         other = str(uuid.uuid4())
         for conflict in ({"lease_id": other}, {"usdc_create_request_id": other},
                          {"stripe_deposit": {"lease_id": other}}):

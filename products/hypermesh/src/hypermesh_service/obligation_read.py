@@ -74,7 +74,9 @@ def obligations(tenant: UUID, body: Lookup, request: Request):
                 LEFT JOIN payment_allocation_refunds r ON r.tenant_id=o.tenant_id AND r.lease_id=o.lease_id
                 LEFT JOIN billing_records b ON b.tenant_id=o.tenant_id AND b.id=o.billing_record_id
                 WHERE o.tenant_id=:tenant
-                  AND (CAST(:rail AS text) IS NULL OR o.payout_rail=:rail)
+                  -- Check both sides so a mismatched allocation cannot look like an empty rail.
+                  AND (CAST(:rail AS text) IS NULL OR o.payout_rail=:rail
+                       OR a.payout_rail=:rail OR r.payout_rail=:rail)
                 ORDER BY o.observed_at,o.lease_id
             """), {"tenant": tenant, "rail": body.payout_rail}).mappings()
             items = [projection(dict(row), body.include_payout_rail) for row in rows]
