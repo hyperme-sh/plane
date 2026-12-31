@@ -13,8 +13,8 @@ from hypermesh_service.ai_review import ReviewError
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src/hypermesh_service/migrations"
-CALLER_A = "conductor-service"
-CALLER_B = "pricing-service"
+CALLER_A = "conductor"
+CALLER_B = "pricing"
 DECISION_CLASS = "decision.model_review"
 
 
@@ -30,6 +30,7 @@ def decision_engine(postgres_sync_url):
         db.exec_driver_sql(f'SET search_path TO "{schema}"')
         db.exec_driver_sql(MIGRATIONS.joinpath("0074.sql").read_text())
         db.exec_driver_sql(MIGRATIONS.joinpath("0084.sql").read_text())
+        db.exec_driver_sql(MIGRATIONS.joinpath("0085.sql").read_text())
     scoped_url = make_url(postgres_sync_url).update_query_dict({"options": f"-csearch_path={schema}"})
     scoped = create_engine(scoped_url)
     dsn = scoped_url.set(drivername="postgresql").render_as_string(hide_password=False)
@@ -39,6 +40,17 @@ def decision_engine(postgres_sync_url):
         scoped.dispose()
         with engine.begin() as db:
             db.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+def _issue(engine, tenant, task_id, user_id, billing):
+    from sqlalchemy import text
+
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        db.execute(text("""
+            INSERT INTO ai_decision_tasks (tenant_id, caller, task_id, user_id, billing, expires_at)
+            VALUES (:tenant, :caller, :task, :owner, :mode, now() + interval '1 hour')
+        """), dict(tenant=tenant, caller=CALLER_A, task=task_id, owner=user_id, mode=billing))
 
 
 def _prepare(journal, tenant, request_id, *, caller=CALLER_A, subject=None, fp=None):
@@ -122,6 +134,7 @@ async def test_customer_triggered_token_usage(decision_engine, monkeypatch):
     tenant, request_id = uuid.uuid4(), uuid.uuid4()
     user_id = uuid.uuid4()
     task_id = uuid.uuid4()
+    _issue(engine, tenant, task_id, user_id, "token")
     journal = PostgresDecisionJournal(dsn)
     subject = {
         "tenant_id": str(tenant),
@@ -200,6 +213,7 @@ async def test_hourly_internal_customer(decision_engine, monkeypatch):
     tenant, request_id = uuid.uuid4(), uuid.uuid4()
     journal = PostgresDecisionJournal(dsn)
     subject = {"tenant_id": str(tenant), "user_id": str(uuid.uuid4()), "task_id": str(uuid.uuid4())}
+    _issue(engine, tenant, subject["task_id"], subject["user_id"], "hourly")
     await _prepare(journal, tenant, request_id, subject=subject)
     await journal.begin_attempt(
         tenant,
@@ -540,6 +554,7 @@ async def test_stale_recovery_preserves_billing_subject(decision_engine, monkeyp
     retry_user = uuid.uuid4()
     task_id = uuid.uuid4()
     journal = PostgresDecisionJournal(dsn)
+    _issue(engine, tenant, task_id, billed_user, "token")
     fp = hashlib.sha256(b"billing-subject").hexdigest()
     await journal.prepare(
         tenant, CALLER_A, DECISION_CLASS, request_id, input_fingerprint=fp,
@@ -708,3 +723,71 @@ async def test_additional_decision_classes(decision_engine, caller, decision_cla
     replay = await journal.prepare(*key, **args)
     assert replay["stage"] == "complete" and replay["status"] == "no_model"
     assert "result" not in replay
+
+
+def test_task_issuer_and_reader_are_separate(decision_engine, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import ai_data
+
+    engine, _ = decision_engine
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    tenant, task, user = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    issuer = hashlib.sha256(b"synthetic-issuer").hexdigest()
+    reader = hashlib.sha256(b"synthetic-reader").hexdigest()
+    monkeypatch.setenv(ai_data.AI_TASK_ISSUER, issuer)
+    monkeypatch.setenv(ai_data.AI, reader)
+    path = f"/hypermesh/internal/ai/{tenant}/decision-tasks/{task}"
+    binding = dict(caller="conductor", billing="token", user_id=str(user), organization_id=None,
+                   allowed_models=["a"], capable_models=[], performance_pin="a",
+                   expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat())
+    lookup = {"caller": "conductor"}
+    with TestClient(app) as client:
+        client.headers["X-Tenant-ID"] = str(tenant)
+        client.headers["Authorization"] = "Bearer " + reader
+        assert client.put(path, json=binding).status_code == 403
+        assert client.post(path, json=lookup).status_code == 404
+        client.headers["Authorization"] = "Bearer " + issuer
+        assert client.post(path, json=lookup).status_code == 403
+        assert client.put(path, json=dict(binding, user_id=None)).status_code == 422
+        assert client.put(path, json=binding).status_code == 200
+        assert client.put(path, json=binding).status_code == 200
+        assert client.put(path, json=dict(binding, billing="platform")).status_code == 409
+        client.headers["Authorization"] = "Bearer " + reader
+        assert client.post(path, json={"caller": "pricing"}).status_code == 404
+        assert client.post(path, json=lookup).json() == {
+            k: v for k, v in binding.items() if k not in ("caller", "expires_at")
+        }
+        other = str(uuid.uuid4())
+        client.headers["X-Tenant-ID"] = other
+        assert client.post(path.replace(str(tenant), other), json=lookup).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_unknown_or_expired_task_never_admitted(decision_engine, monkeypatch):
+    from sqlalchemy import text
+
+    engine, dsn = decision_engine
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"input_per_million": "1"}}))
+    journal = PostgresDecisionJournal(dsn)
+    tenant, task, user, request = (uuid.uuid4() for _ in range(4))
+    subject = {"tenant_id": str(tenant), "task_id": str(task), "user_id": str(uuid.uuid4())}
+    with pytest.raises(ReviewError, match="not_found"):
+        await _prepare(journal, tenant, request, subject=subject)
+    _issue(engine, tenant, task, user, "hourly")
+    await _prepare(journal, tenant, request, subject=subject)
+    key = tenant, CALLER_A, DECISION_CLASS, request
+    with pytest.raises(ReviewError, match="invalid_request"):
+        await journal.begin_attempt(*key, attempt=1, platform_only=False)
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        assert db.scalar(text("SELECT state->'subject'->>'user_id' FROM ai_decision_requests")) == str(user)
+        db.execute(text("UPDATE ai_decision_tasks SET expires_at=now()-interval '1 minute'"))
+    with pytest.raises(ReviewError, match="not_found"):
+        await journal.begin_attempt(*key, attempt=1, platform_only=False, hourly_internal=True)
+    assert (await journal.read(*key))["attempts_started"] == 0
