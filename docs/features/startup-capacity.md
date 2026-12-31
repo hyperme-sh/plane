@@ -69,7 +69,8 @@ and ticket delivery require a ready, acknowledged peer for this lease on
 the primary Gateway. Active contracts lose eligibility if readiness lapses.
 When a Host reports health, Plane commits it with the heartbeat before
 notifying other services. A concurrent eligibility check sees the previous
-pair or the new pair. A heartbeat without health cannot refresh build evidence.
+pair or the new pair. A heartbeat without health does not update the
+stored build report.
 The result conveys no authority to use a device. Activation still requires
 reservation under lock, a bounded contract and a signed ticket. The historical
 startup lease remains ended.
