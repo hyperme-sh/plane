@@ -340,6 +340,24 @@ class HypermeshStore:
             "tenant_id",
         )
 
+    def devices_with_current_health(self, tenant_id: uuid.UUID) -> dict[uuid.UUID, Device]:
+        """Return devices paired with the health rows used by attach_host_health.
+
+        Consume synchronously before yielding. Another worker may have written
+        both records since this worker hydrated its fleet health cache.
+        """
+        from hypermesh_service.persist import _device_health_from_row, _fleet_config_from_row
+
+        rows = self._persist.load_rows_snapshot(("devices", "device_health", "fleet_health_config"), tenant_id)
+        devices = devices_from_rows(rows["devices"])
+        health = [_device_health_from_row(raw) for raw in rows["device_health"].values()]
+        configs = [_fleet_config_from_row(raw) for raw in rows["fleet_health_config"].values()]
+        if any(row.tenant_id != tenant_id for row in (*devices.values(), *health, *configs)):
+            raise ValueError("Unexpected host health tenant")
+        self.device_health[tenant_id] = {row.device_id: row for row in health}
+        self.fleet_health_config[tenant_id] = {row.tenant_id: row for row in configs}
+        return devices
+
     def reload_devices(self, tenant_id: uuid.UUID) -> None:
         """Replace this replica's device dict with persist rows for the tenant.
 
