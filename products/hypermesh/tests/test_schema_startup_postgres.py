@@ -2521,6 +2521,21 @@ def test_invoice_entitlement_postgres(owner_schema, monkeypatch):
         foreign = str(uuid.uuid4())
         miss = client.post(path.replace(tenant, foreign), json={"billing_id": ids[0]})
         assert miss.json() == dict(tenant_id=foreign, billing_id=ids[0], entitlement=None)
+        assert miss.headers["cache-control"] == "no-store"
+        missing = str(uuid.uuid4())
+        absent = client.post(path, json={"billing_id": missing})
+        assert absent.json() == dict(tenant_id=tenant, billing_id=missing, entitlement=None)
+        assert absent.headers["cache-control"] == "no-store"
+
+        # A subsequent read of the same invoice must reflect a committed refund.
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE billing_records SET status='refunded' WHERE tenant_id=:tenant AND id=:billing"),
+                       {"tenant": tenant, "billing": ids[0]})
+        refunded = client.post(path, json={"billing_id": ids[0]})
+        assert refunded.headers["cache-control"] == "no-store"
+        assert refunded.json() == dict(tenant_id=tenant, billing_id=ids[0],
+                                       entitlement=dict(eligible=False, user_id=None))
 
 
 def test_lease_payment_postgres(owner_schema, monkeypatch):
