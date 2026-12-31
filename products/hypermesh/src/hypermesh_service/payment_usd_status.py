@@ -37,7 +37,7 @@ def project(row, tenant, body):
     intent = row["intent_id"]
     if intent is not None and not re.fullmatch(r"pi_[A-Za-z0-9]+", intent):
         raise conflict
-    if row["recorded_intent"] is not None and row["recorded_intent"] != intent:
+    if row["intent_conflict"]:
         raise conflict
     if row["paid_at"] and (not row["intent_id"] or row["tax"] is None):
         raise conflict
@@ -72,7 +72,11 @@ def lookup(tenant: UUID, body: Lookup, request: Request):
                 SELECT b.user_id, b.status, b.amount, b.metadata->>'organization_id' AS org,
                        b.metadata->>'actor_sub' AS subject, b.metadata->>'lease_id' AS lease,
                        b.metadata->>'usd_paid_at' AS paid_at,
-                       b.metadata->>'stripe_payment_intent_id' AS recorded_intent,
+                       EXISTS (
+                           SELECT 1 FROM jsonb_each_text(b.metadata) AS ref(name, value)
+                           WHERE (ref.name='payment_intent_id' OR right(ref.name, length('_payment_intent_id'))='_payment_intent_id')
+                             AND ref.value IS DISTINCT FROM a.intent_id
+                       ) AS intent_conflict,
                        a.billing_record_id AS attempt, a.context, a.intent_id, a.tax
                 FROM billing_records b LEFT JOIN payment_card_attempts a
                   ON a.tenant_id=b.tenant_id AND a.billing_record_id=b.id

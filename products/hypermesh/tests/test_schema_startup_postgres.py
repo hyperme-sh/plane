@@ -3889,6 +3889,8 @@ def test_payment_usd_status_postgres(journal_record, monkeypatch):
         assert status(billing_record_id=str(uuid.uuid4())).json()["payment"] is None
         seed(dict(meta, stripe_payment_intent_id="pi_test", usd_paid_at="2026-12-30T00:00:00Z"))
         assert status().json() == reply.json()
+        seed(dict(meta, stripe_payment_intent_id="pi_test", payment_intent_id="pi_other"))
+        assert status().status_code == 409
         seed(dict(meta, stripe_payment_intent_id="pi_other", usd_paid_at="2026-12-30T00:00:00Z"))
         assert status().status_code == 409
         seed(meta)
