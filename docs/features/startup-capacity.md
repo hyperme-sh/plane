@@ -141,6 +141,17 @@ declared tenant/device pairs from the scoped discovery function. A 503 means
 verification failed or was unavailable. Neither response includes inventory
 data. This check does not reserve slots or establish placement eligibility.
 
+### Managed Jetson tunnel status
+
+For each declared Jetson with a valid lab identity the fleet report adds
+`TEST peer <hardware> <stage> <lease phase>`. The phase is none, paid,
+starting or active. A missing allocation with no lease can be normal
+between qualification windows. The stage distinguishes an absent,
+revoked, expired or unassigned tunnel from a pending Host peer or Host
+acknowledgement, heartbeat or sync failure, stale handshake and readiness.
+A ready peer alone does not establish a live lease or Gateway placement.
+The report contains no keys, addresses, device IDs or lease IDs.
+
 ## On-demand TEST qualification
 
 The Infra TEST workflow can invoke `python -m hypermesh_service.startup_qualification`
@@ -177,3 +188,18 @@ execution permission and `unavailable` means the probe could not complete.
 No provider diagnostics or identities leave the probe. The owner installer
 reconciles execution privileges even when the migration already ran. It
 rejects an incompatible function before changing grants.
+
+### Host health during placement and activation
+
+Placement, activation and active lease checks read the marketplace devices,
+device health and fleet thresholds together from one repeatable-read snapshot.
+Each Host is evaluated after that read, so a heartbeat received while waiting
+for the other reservation does not look like a future heartbeat. A missing or
+mismatched health record still fails eligibility. Read errors propagate so
+the owner can retry without treating unavailable data as loss of eligibility.
+The hourly contract deadline, paid-work priority and peer acknowledgement
+requirements are unchanged.
+
+Activation and Gateway ticket distribution require a ready tunnel in that
+same Host assessment. A starting lease may wait for a tunnel during
+reconciliation, but cannot activate or receive a ticket while waiting.

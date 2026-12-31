@@ -1850,6 +1850,53 @@ def directory_membership(owner_schema):
     return engine, ids
 
 
+def test_tenant_role(directory_membership, monkeypatch):
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import tenant_directory as api
+
+    engine, ids = directory_membership
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    write, read = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_TENANT_ROLE, write)
+    monkeypatch.setenv(api.USER_TENANT_DIRECTORY, read)
+    ids["foreign"] = uuid.uuid4()
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO roles(id,tenant_id,name) VALUES (:foreign,:other,'member')"), ids)
+    tenant = str(ids["tenant"])
+    with TestClient(app) as client:
+        def change(status, op="assign", role=ids["role"], header=tenant, token=write, **extra):
+            query = dict(tenant_id=tenant, user_id=str(ids["person"]), role_id=str(role), operation=op)
+            response = client.post("/hypermesh/internal/user/tenant-role", json={**query, **extra},
+                                   headers={"X-Tenant-ID": header, "Authorization": "Bearer " + token})
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.headers["cache-control"] == "no-store"
+                data = response.json()
+                assert all(data[k] == v for k, v in query.items())
+                assert data["user"]["id"] == query["user_id"]
+                assert data["user"]["role_id"] == (str(role) if op == "assign" else None)
+                assert "keycloak_sub" not in data["user"]
+
+        change(403, token=read)
+        change(403, header=str(ids["other"]))
+        change(422, op="replace")
+        change(404, user_id=str(uuid.uuid4()))
+        change(424, role=ids["foreign"])
+        change(200)
+        change(409)
+        change(409, "remove", uuid.uuid4())
+        change(200, "remove")
+        change(409, "remove")
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET deleted_at=now() WHERE id=:person"), ids)
+        change(404)
+
+
 def test_tenant_users(directory_membership, monkeypatch):
     from secrets import token_hex
     from types import SimpleNamespace
@@ -3019,6 +3066,9 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
                 db.execute(text("UPDATE payment_allocations SET host_wallet=NULL"))
             db.execute(text("UPDATE payment_allocations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
         assert rails().status_code == 409
+        for method in ("usd", "usdc"):
+            assert filtered(method).status_code == 409
+            assert filtered(method, foreign).json()["items"] == []
         with engine.begin() as db:
             db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
             db.execute(text("UPDATE payment_obligations SET payout_rail='usd', host_wallet=NULL, net_usdc_atoms=NULL"))
@@ -3040,6 +3090,14 @@ def test_obligation_read_postgres(owner_schema, monkeypatch):
                 VALUES (:tenant,:lease,:billing,:event,'usd',NULL)
             """), params)
         assert rails().json()["items"] == [dict(usd, refunded=True, net_cents=0)]
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_allocation_refunds SET payout_rail='usdc', original_net_usdc_atoms=900000"))
+        for method in ("usd", "usdc"):
+            assert filtered(method).status_code == 409
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            db.execute(text("UPDATE payment_allocation_refunds SET payout_rail='usd', original_net_usdc_atoms=NULL"))
         other = str(uuid.uuid4())
         for conflict in ({"lease_id": other}, {"usdc_create_request_id": other},
                          {"stripe_deposit": {"lease_id": other}}):

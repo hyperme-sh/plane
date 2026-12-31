@@ -147,9 +147,21 @@ def occupied(store, device, current=None):
 
 
 def tunnel_ready(store, device, status, now):
+    return peer_stage(store, device, status, now) == "ready"
+
+
+def peer_stage(store, device, status, now):
+    """Explain the existing tunnel gate without disclosing peer details."""
     tunnel = store.tunnel_for_device(TENANT, device.id)
-    return (status.tunnel_readiness == "ready" and tunnel and tunnel.assigned_gateway_id
-            and not tunnel.revoked_at and (not tunnel.expires_at or tunnel.expires_at > now))
+    if not tunnel:
+        return "tunnel_unallocated"
+    if tunnel.revoked_at or status.tunnel_readiness == "tunnel_revoked":
+        return "tunnel_revoked"
+    if tunnel.expires_at and tunnel.expires_at <= now:
+        return "expired"
+    if not tunnel.assigned_gateway_id:
+        return "gateway_unassigned"
+    return status.tunnel_readiness or "unknown"
 
 
 def host_state(store, device, now, *, current=None):
@@ -349,6 +361,9 @@ def placement_details(store, devices, declared, eligible, certified, exclusions,
                 "ready" if tunnel_ready(store, device, status, now) else "pending", renter,
             )
             yield prefix + " " + " ".join(fields)
+            live = store.active_lease_on_device(TENANT, device.id)
+            phase = live.status.value if live else "none"
+            yield f"TEST peer {hardware} {peer_stage(store, device, status, now)} {phase}"
 
 
 def registration(named, matches):
@@ -370,14 +385,16 @@ def catalog_state(entry, expected_class):
     return "certified" if entry.certified else "uncertified"
 
 
-def delegated_candidates(store, scope, recipients, eligible, certified, now, *, require_tunnel=False):
+def delegated_candidates(store, scope, recipients, eligible, certified, now, devices=None, *, require_tunnel=False):
     """Read-only marketplace placement for one fixed TEST beneficiary."""
     if scope not in SCOPES.values() or scope not in recipients or MARKETPLACE_TENANT_ID != TENANT:
         return
     entry = store.catalog_for(TENANT).get(scope.catalog)
     if catalog_state(entry, scope.hardware) != "certified" or entry.tenant_id != TENANT:
         return
-    for device in store.devices_for(TENANT).values():
+    if devices is None:
+        devices = store.devices_for(TENANT)
+    for device in devices.values():
         if (device.tenant_id != TENANT or device.host_org_id != PRIMARY
                 or device.role != PlaneRole.HOST or device.archived_at is not None):
             continue

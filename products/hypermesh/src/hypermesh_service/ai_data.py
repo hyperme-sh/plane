@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 from hypermesh_service.ai_accounting import InferenceAccounting
 from hypermesh_service.ai_journal import PostgresJournal
-from hypermesh_service.ai_review import PostgresReviewJournal, ReviewError
+from hypermesh_service.ai_review import PostgresReviewJournal, ReviewError, lookup_model_rates
 from hypermesh_service.data_credentials import AI, AI_PURCHASE, authorize_data
 from hypermesh_service.private_data import result
 
@@ -85,6 +85,12 @@ class ReviewBegin(BaseModel):
     action: Literal["begin_attempt"]
     attempt: Literal[1, 2]
     platform_only: bool
+    model: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class ModelRatesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    models: list[str] = Field(min_length=1, max_length=64)
 
 
 class ReviewMeasured(BaseModel):
@@ -126,6 +132,14 @@ def accounting(dsn):
                                model_resources=resources, input_limits=limits)
 
 
+@router.post("/model-rates", dependencies=service)
+def model_rates(body: ModelRatesRequest):
+    try:
+        return result(models=lookup_model_rates(body.models))
+    except ReviewError as exc:
+        raise HTTPException(exc.status_code, exc.http_detail) from None
+
+
 @router.post("/review-requests/{request_id}", dependencies=service)
 async def review_request(
     request: Request,
@@ -151,7 +165,11 @@ async def review_request(
             return result(**row)
         if body.action == "begin_attempt":
             return result(**await journal.begin_attempt(
-                tenant, request_id, attempt=body.attempt, platform_only=body.platform_only,
+                tenant,
+                request_id,
+                attempt=body.attempt,
+                platform_only=body.platform_only,
+                model=body.model,
             ))
         if body.action == "measured":
             return result(**await journal.measured(
