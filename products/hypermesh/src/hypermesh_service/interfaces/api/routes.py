@@ -2196,7 +2196,9 @@ async def _agent_pull_selected(request, store, device):
         if job is None and persistent:
             job = await claim_next(device, capacity=store.shared_capacity)
         if job is None or (persistent and not await dispatchable(device, job, capacity=store.shared_capacity)):
-            raise HTTPException(403, "A current assigned recertification job is required")
+            # The poll was authorized. An empty recovery queue must never
+            # fall through to private or customer workload selection.
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         return agent_workload(store, device, job)
     from hypermesh_service.private_models.validation import next_lab_job
     private_job = await next_lab_job(device)
