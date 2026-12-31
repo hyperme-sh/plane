@@ -13,6 +13,14 @@ The `X-Tenant-ID` header must match the active tenant in `tenant_id`.
   50) and offset (default 0). It includes items and total from one read-only
   snapshot. User must never substitute this search for a member-only page.
 
+* `member-organizations` adds the verified `subject` to the search request.
+  Plane selects the active tenant profile by exact subject and lists only
+  its active organization memberships. The page echoes all request fields
+  and includes `profile_active` so User can distinguish a missing profile
+  from a member with no organizations. Search preserves whitespace and
+  matches legal names case-insensitively. Profile, count and page share
+  one read-only snapshot.
+
 ## Organization creation and external identity
 
 All operations use the same private prefix and matching active tenant header.
