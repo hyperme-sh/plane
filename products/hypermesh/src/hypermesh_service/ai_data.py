@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from hypermesh_service.ai_accounting import InferenceAccounting
 from hypermesh_service.ai_journal import PostgresJournal
+from hypermesh_service.ai_decision import PostgresDecisionJournal
 from hypermesh_service.ai_review import PostgresReviewJournal, ReviewError, lookup_model_rates
 from hypermesh_service.data_credentials import AI, AI_PURCHASE, authorize_data
 from hypermesh_service.private_data import result
@@ -116,6 +117,61 @@ class ReviewFinish(BaseModel):
     usage: dict
 
 
+DecisionClass = Literal[
+    "decision.model_review",
+    "decision.model_selection",
+    "decision.pricing_advice",
+    "decision.placement_advice",
+]
+
+
+class DecisionScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    caller: str = Field(min_length=1, max_length=128)
+    decision_class: DecisionClass
+
+
+class DecisionRead(DecisionScope):
+    action: Literal["read"]
+
+
+class DecisionPrepare(DecisionScope):
+    action: Literal["prepare"]
+    input_fingerprint: str = Field(min_length=64, max_length=64, pattern="^[a-f0-9]{64}$")
+    subject: dict
+
+
+class DecisionBegin(DecisionScope):
+    action: Literal["begin_attempt"]
+    attempt: Literal[1, 2]
+    platform_only: bool
+    hourly_internal: bool = False
+    customer_key: bool = False
+    model: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class DecisionMeasured(DecisionScope):
+    action: Literal["measured"]
+    attempt: Literal[1, 2]
+    outcome: str = Field(min_length=1, max_length=128)
+    model: str = Field(min_length=1, max_length=256)
+    provider: str = Field(min_length=1, max_length=128)
+    input_tokens: int = Field(strict=True, ge=0)
+    output_tokens: int = Field(strict=True, ge=0)
+    platform_only: bool
+    hourly_internal: bool = False
+    customer_key: bool = False
+
+
+class DecisionFinish(DecisionScope):
+    action: Literal["finish"]
+    status: str = Field(min_length=1, max_length=64)
+    reason: str | None = Field(default=None, max_length=256)
+    attempts: int = Field(strict=True, ge=0, le=2)
+    model_used: str | None = Field(default=None, max_length=256)
+    usage: dict
+
+
 def accounting(dsn):
     config = dict(os.environ)
     config["ACCOUNTING_DATABASE_URL"] = os.getenv("ACCOUNTING_DATABASE_URL") or dsn
@@ -179,6 +235,77 @@ async def review_request(
         row = await journal.finish(
             tenant, request_id, status=body.status, reason=body.reason, attempts=body.attempts,
             model_used=body.model_used, usage=body.usage,
+        )
+        return result(**row)
+    except ReviewError as exc:
+        raise HTTPException(exc.status_code, exc.http_detail) from None
+
+
+@router.post("/decision-requests/{request_id}", dependencies=service)
+async def decision_request(
+    request: Request,
+    tenant: UUID,
+    request_id: UUID,
+    body: DecisionRead | DecisionPrepare | DecisionBegin | DecisionMeasured | DecisionFinish,
+):
+    dsn = getattr(request.app.state, "ai_database", None)
+    if not dsn:
+        raise HTTPException(503, "AI decision persistence unavailable")
+    journal = PostgresDecisionJournal(dsn)
+    scope = (body.caller, body.decision_class)
+    try:
+        if body.action == "read":
+            return result(
+                **await journal.read(tenant, scope[0], scope[1], request_id),
+            )
+        if body.action == "prepare":
+            row = await journal.prepare(
+                tenant,
+                scope[0],
+                scope[1],
+                request_id,
+                input_fingerprint=body.input_fingerprint,
+                subject=body.subject,
+            )
+            return result(**row)
+        if body.action == "begin_attempt":
+            return result(**await journal.begin_attempt(
+                tenant,
+                scope[0],
+                scope[1],
+                request_id,
+                attempt=body.attempt,
+                platform_only=body.platform_only,
+                hourly_internal=body.hourly_internal,
+                customer_key=body.customer_key,
+                model=body.model,
+            ))
+        if body.action == "measured":
+            return result(**await journal.measured(
+                tenant,
+                scope[0],
+                scope[1],
+                request_id,
+                attempt=body.attempt,
+                outcome=body.outcome,
+                model=body.model,
+                provider=body.provider,
+                input_tokens=body.input_tokens,
+                output_tokens=body.output_tokens,
+                platform_only=body.platform_only,
+                hourly_internal=body.hourly_internal,
+                customer_key=body.customer_key,
+            ))
+        row = await journal.finish(
+            tenant,
+            scope[0],
+            scope[1],
+            request_id,
+            status=body.status,
+            reason=body.reason,
+            attempts=body.attempts,
+            model_used=body.model_used,
+            usage=body.usage,
         )
         return result(**row)
     except ReviewError as exc:

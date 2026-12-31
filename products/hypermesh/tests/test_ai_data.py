@@ -66,6 +66,36 @@ def test_model_rates_endpoint_returns_configured_rates(monkeypatch):
         assert body["models"]["m2"]["input_per_million"] == "0.1"
 
 
+def test_model_rates_endpoint_requires_service_credential(monkeypatch):
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    tenant = str(uuid4())
+    url = f"/hypermesh/internal/ai/{tenant}/model-rates"
+    token = hashlib.sha256(b"fixture-only").hexdigest()
+    monkeypatch.setenv(ai_data.AI, token)
+    with TestClient(app) as client:
+        assert client.post(url, json={"models": ["m1"]}).status_code == 403
+        client.headers["Authorization"] = "Bearer wrong-token"
+        client.headers["X-Tenant-ID"] = tenant
+        assert client.post(url, json={"models": ["m1"]}).status_code == 403
+
+
+def test_model_rates_endpoint_unavailable_without_cost_config(monkeypatch):
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    tenant = str(uuid4())
+    url = f"/hypermesh/internal/ai/{tenant}/model-rates"
+    token = hashlib.sha256(b"fixture-only").hexdigest()
+    monkeypatch.setenv(ai_data.AI, token)
+    monkeypatch.delenv("AI_REVIEW_MODEL_COSTS_JSON", raising=False)
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + token
+        client.headers["X-Tenant-ID"] = tenant
+        response = client.post(url, json={"models": ["any-model"]})
+        assert response.status_code == 503
+        assert "AI_REVIEW_MODEL_COSTS_JSON" in response.json()["detail"]
+
+
 def test_model_rates_endpoint_rejects_unknown_model(monkeypatch):
     import json
 
