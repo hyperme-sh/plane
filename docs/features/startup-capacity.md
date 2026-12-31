@@ -168,3 +168,12 @@ In that read-only transaction it also checks that the TEST role can execute
 If discovery passes but this check returns 503, verify the maintenance migration
 and TEST grant. The probe never calls the function or reserves a slot.
 Ordinary placement and the existing discovery probe are unchanged.
+
+The loopback maintenance response includes `X-Test-Maintenance`. Only 204
+with `ready` confirms success. On 503, `scope` means scoped discovery failed,
+`missing` means the exact signature is absent, `incompatible` indicates an
+unexpected owner or function definition, `denied` means the TEST role lacks
+execution permission and `unavailable` means the probe could not complete.
+No provider diagnostics or identities leave the probe. The owner installer
+reconciles execution privileges even when the migration already ran. It
+rejects an incompatible function before changing grants.

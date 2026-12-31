@@ -145,6 +145,23 @@ def prepare_schema(conn):
 def install(conn, rows):
     with conn.transaction():
         prepare_schema(conn)
+        # The migration marker only checks the signature. Repair privilege drift
+        # on replay, but never grant access to a replacement owned by another role.
+        if not conn.execute("""
+            SELECT proowner = current_user::regrole AND prokind = 'f' AND prosecdef
+                   AND prorettype = 'text'::regtype AND NOT proretset
+            FROM pg_catalog.pg_proc
+            WHERE oid = to_regprocedure('host_capacity.maintenance(uuid,uuid,uuid,text)')
+        """).fetchone() == (True,):
+            raise ValueError("Incompatible maintenance function or owner")
+        conn.execute("""
+            REVOKE EXECUTE ON FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text)
+            FROM PUBLIC, plane_capacity_production
+        """)
+        conn.execute("""
+            GRANT EXECUTE ON FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text)
+            TO plane_capacity_test
+        """)
         reconcile(conn, rows)
         for env, name in ROLES.items():
             role = sql.Identifier(name)

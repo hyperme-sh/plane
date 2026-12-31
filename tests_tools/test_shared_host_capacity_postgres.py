@@ -158,13 +158,26 @@ def test_participant_permissions_and_replay(existing):
                         conn.execute("RESET ROLE")
                         return value
 
-                assert ready()
+                assert ready() == "ready"
                 conn.execute("REVOKE EXECUTE ON FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text) FROM plane_capacity_test")
-                assert not ready()
+                assert ready() == "denied"
+                install(conn, rows)
+                assert ready() == "ready"
+                conn.execute("GRANT EXECUTE ON FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text) TO PUBLIC, plane_capacity_production")
+                install(conn, rows)
+                assert ready() == "ready"
+                assert conn.execute("""
+                    SELECT has_function_privilege('plane_capacity_production',
+                        'host_capacity.maintenance(uuid,uuid,uuid,text)', 'EXECUTE')
+                """).fetchone() == (False,)
+                conn.execute("ALTER FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text) SECURITY INVOKER")
+                assert ready() == "incompatible"
+                with pytest.raises(ValueError, match="Incompatible maintenance"):
+                    install(conn, rows)
                 conn.execute("DROP FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text)")
-                assert not ready()
+                assert ready() == "missing"
                 conn.execute("CREATE FUNCTION host_capacity.maintenance(text) RETURNS text LANGUAGE sql AS 'SELECT $1'")
-                assert not ready()
+                assert ready() == "missing"
 
             test = next(row for row in rows if row[0] == ROLES["test"])
             prod = next(row for row in rows if row[0] == ROLES["production"])
