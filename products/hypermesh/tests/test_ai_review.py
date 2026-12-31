@@ -11,6 +11,7 @@ import pytest
 from hypermesh_service.ai_review import (
     ReviewError,
     compute_attempt_cost,
+    lookup_model_rates,
     PostgresReviewJournal,
 )
 
@@ -36,6 +37,55 @@ def review_engine(postgres_sync_url):
         scoped.dispose()
         with engine.begin() as db:
             db.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+def test_lookup_model_rates_exact_and_default(monkeypatch):
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps(
+            {
+                "named": {"input_per_million": "1.5", "output_per_million": "2.25", "complete_flat_usd": "0"},
+                "default": {"input_per_million": "0.01", "output_per_million": "0.02", "complete_flat_usd": "0.001"},
+            }
+        ),
+    )
+    rates = lookup_model_rates(["named", "fallback"])
+    assert rates["named"] == {
+        "input_per_million": "1.5",
+        "output_per_million": "2.25",
+        "complete_flat_usd": "0",
+        "via_default": False,
+    }
+    assert rates["fallback"]["via_default"] is True
+    assert rates["fallback"]["input_per_million"] == "0.01"
+    assert rates["fallback"]["complete_flat_usd"] == "0.001"
+
+
+def test_lookup_model_rates_zero_explicit(monkeypatch):
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"zero": {"input_per_million": "0", "output_per_million": "0", "complete_flat_usd": "0"}}),
+    )
+    rates = lookup_model_rates(["zero"])
+    assert rates["zero"]["input_per_million"] == "0"
+    assert rates["zero"]["via_default"] is False
+
+
+def test_lookup_model_rates_rejects_unknown_without_default(monkeypatch):
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"other": {"input_per_million": "1", "output_per_million": "1"}}),
+    )
+    with pytest.raises(ReviewError, match="unavailable") as exc:
+        lookup_model_rates(["missing-id"])
+    assert "missing-id" in exc.value.http_detail
+    assert "AI_REVIEW_MODEL_COSTS_JSON" in exc.value.http_detail
+
+
+def test_lookup_model_rates_requires_non_empty_list(monkeypatch):
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON", json.dumps({"default": {"input_per_million": "0"}}))
+    with pytest.raises(ReviewError, match="invalid_request"):
+        lookup_model_rates([])
 
 
 def test_complete_flat_cost(monkeypatch):
@@ -110,6 +160,66 @@ async def test_begin_attempt_rejects_negative_or_non_finite_rates(
     with pytest.raises(ReviewError, match="unavailable") as exc:
         await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
     assert exc.value.http_detail == "AI_REVIEW_MODEL_COSTS_JSON is invalid"
+
+
+@pytest.mark.asyncio
+async def test_begin_attempt_with_model_rejects_missing_rate(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"other-model": {"input_per_million": "1", "output_per_million": "1"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"pre-call").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    with pytest.raises(ReviewError, match="unavailable") as exc:
+        await journal.begin_attempt(
+            tenant, request_id, attempt=1, platform_only=False, model="no-rate",
+        )
+    assert "no-rate" in exc.value.http_detail
+
+
+@pytest.mark.asyncio
+async def test_begin_attempt_without_model_stays_compatible(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "1", "output_per_million": "1"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"legacy").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    assert (
+        await journal.begin_attempt(tenant, request_id, attempt=1, platform_only=False)
+        == {"accepted": True}
+    )
+
+
+@pytest.mark.asyncio
+async def test_begin_attempt_with_model_accepts_via_default(review_engine, monkeypatch):
+    _engine, dsn = review_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "0.5", "output_per_million": "0.5"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    journal = PostgresReviewJournal(dsn)
+    fp = hashlib.sha256(b"selected").hexdigest()
+    await journal.prepare(
+        tenant, request_id, input_fingerprint=fp, review_class="aiuditor.review", subject={"tenant_id": str(tenant)},
+    )
+    assert (
+        await journal.begin_attempt(
+            tenant, request_id, attempt=1, platform_only=False, model="registry-pick",
+        )
+        == {"accepted": True}
+    )
 
 
 @pytest.mark.asyncio
