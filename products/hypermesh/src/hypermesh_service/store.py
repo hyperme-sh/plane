@@ -340,6 +340,16 @@ class HypermeshStore:
             "tenant_id",
         )
 
+    def save_heartbeat(self, device: Device, health: DeviceHealth) -> None:
+        tenant = device.tenant_id
+        if (health.tenant_id != tenant or health.device_id != device.id
+                or health.received_at != device.last_heartbeat_at):
+            raise ValueError("Heartbeat and health must describe the same observation")
+        self._persist.upsert_heartbeat(dump_for_persist(device), dump_for_persist(health))
+        self.devices.setdefault(tenant, {})[device.id] = device
+        self.device_health.setdefault(tenant, {})[device.id] = health
+        self._note_read_cache("devices", tenant)
+
     def devices_with_current_health(self, tenant_id: uuid.UUID) -> dict[uuid.UUID, Device]:
         """Return devices paired with the health rows used by attach_host_health.
 

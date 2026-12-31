@@ -446,8 +446,21 @@ def test_health_round_trip_survives_a_new_store() -> None:
 
 @pytest.mark.asyncio
 async def test_heartbeat_stores_health_and_ignores_a_later_heartbeat_without_it(
-    http_client, app, tenant_headers
+    http_client, app, tenant_headers, monkeypatch
 ) -> None:
+    from hypermesh_service.interfaces.api import routes
+    from hypermesh_service.store import HypermeshStore
+
+    observed = []
+
+    async def observe_before_notification_returns(url, tenant, identifier):
+        reader = HypermeshStore(app.state.hm_store._persist)
+        device = reader.devices_with_current_health(tenant)[identifier]
+        health = reader.device_health_for(tenant).get(identifier)
+        observed.append((device.last_heartbeat_at, health.received_at if health else None))
+
+    monkeypatch.setattr(routes, "notify_device_heartbeat", observe_before_notification_returns)
+    monkeypatch.setattr(app.state, "heartbeat_notify_url", "https://notify.invalid", raising=False)
     device_id, secret = await _enroll(
         http_client,
         tenant_headers,
@@ -472,6 +485,7 @@ async def test_heartbeat_stores_health_and_ignores_a_later_heartbeat_without_it(
     assert row.build_commit == "ab" * 20
     assert not hasattr(row, "extra_field")
     received = row.received_at
+    assert observed == [(received, received)]
     bare = await http_client.post(
         "/api/v1/hypermesh/agent/heartbeat",
         headers=headers,
