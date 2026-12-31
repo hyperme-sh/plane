@@ -25,25 +25,26 @@ SCOPE = text("""
 """)
 
 
-def verified(capacity, *, maintenance=False):
+def outcome(capacity, *, maintenance=False):
     if not capacity or not capacity.database_source or len(CLASSES) != 5 or set(aliases()) != set(CLASSES):
-        return False
+        return "scope"
     _, window, labs = lab_heartbeat_windows.sample()
     if set(labs) != set(CLASSES) or not 0 < window <= 180:
-        return False
+        return "scope"
     expected = {(TENANT, device) for device, _, status in labs.values() if status == "current"}
     if len(expected) != 5:
-        return False
+        return "scope"
     with capacity.engine.begin() as db:
         db.execute(text("SET TRANSACTION READ ONLY"))
         if db.scalar(SCOPE) is not True:
-            return False
-        if maintenance and db.scalar(text(MAINTENANCE)) is not True:
-            return False
+            return "scope"
+        result = db.scalar(text(MAINTENANCE)) if maintenance else "ready"
         rows = db.execute(text("SELECT tenant_id, device_id FROM host_capacity.my_devices() LIMIT 6")).all()
     now = datetime.now(UTC)
-    return (len(rows) == 5 and set(rows) == expected and
-            all(timedelta(0) <= now - seen <= timedelta(seconds=window) for _, seen, _ in labs.values()))
+    if (len(rows) != 5 or set(rows) != expected or
+            not all(timedelta(0) <= now - seen <= timedelta(seconds=window) for _, seen, _ in labs.values())):
+        return "scope"
+    return result
 
 
 def local_request(request):
@@ -66,11 +67,16 @@ def _probe(request, *, maintenance):
     if not local_request(request):
         return Response(status_code=404)
     try:
-        ready = verified(request.app.state.hm_store.shared_capacity, maintenance=maintenance)
+        result = outcome(request.app.state.hm_store.shared_capacity, maintenance=maintenance)
     except Exception:
         # Never expose identity, connection or inventory details in probe output.
-        ready = False
-    return Response(status_code=204 if ready else 503, headers={"Cache-Control": "no-store"})
+        result = "unavailable"
+    headers = {"Cache-Control": "no-store"}
+    if maintenance:
+        headers["X-Test-Maintenance"] = (
+            result if result in ("ready", "missing", "incompatible", "denied", "scope") else "unavailable"
+        )
+    return Response(status_code=204 if result == "ready" else 503, headers=headers)
 
 
 @router.post("/hypermesh/internal/test/qualify-gateway")
