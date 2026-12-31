@@ -446,6 +446,16 @@ the controller can release its unused reservation without staging. Retry `occupi
 never authorizes staging. Release that same operation only after the remote
 helper has stopped. The release response is `released`, including on replay.
 
+For an enrolled, matching slot with no recorded heartbeat, the owner can
+sign action `first-start` instead of `acquire`, including before lab
+designation. This also covers agx64-1 and j4012-1. It reserves the same
+physical capacity and preserves all work and hold checks. It neither grants
+lab status nor authorizes a build change. Ordinary acquire remains limited
+to the three admitted profiles above. Retry a lost response with the same
+action and operation. Use `release` with the original operation even if
+the heartbeat arrived in the meantime. See
+[host-health #16](https://github.com/FyberLabs/host-health/issues/16).
+
 Install the capacity migration before enabling the owner job. An interrupted
 owner retains its reservation. Never release based on elapsed time. See
 [shared capacity](../../deployment/shared-host-capacity.md) and
