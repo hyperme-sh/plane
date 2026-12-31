@@ -83,3 +83,19 @@ def tenant_role(body: RoleChange, request: Request):
             return result(**body.model_dump(mode="json"), user=dict(row))
     except SQLAlchemyError:
         raise HTTPException(503, "Role change unavailable") from None
+
+
+class TenantProfile(DirectoryQuery):
+    subject: str = Field(min_length=1, max_length=512)
+
+
+@router.post("/tenant-profile")
+def tenant_profile(body: TenantProfile, request: Request):
+    if not body.subject.strip() or "\x00" in body.subject:
+        raise HTTPException(422, "Verified subject required")
+    with snapshot(request, body.tenant_id, USER_TENANT_DIRECTORY) as db:
+        row = db.execute(text("SELECT " + USER_FIELDS + """
+            FROM users WHERE tenant_id=:tenant_id AND keycloak_sub=:subject
+              AND is_active AND deleted_at IS NULL
+        """), body.model_dump()).mappings().one_or_none()
+        return result(**body.model_dump(mode="json"), user=dict(row) if row is not None else None)
