@@ -549,3 +549,35 @@ def test_delegation_pairs_current_heartbeat_with_current_health(rows, name, phas
     # A matching cache cannot mask missing health in the durable snapshot.
     store._persist.delete("device_health", TENANT, "host")
     assert not delegation.still_eligible(store, row, {scope}, certified, observed)
+
+
+@pytest.mark.parametrize("name", ["renter", "control"])
+@pytest.mark.parametrize("phase", ["STARTING", "ACTIVE"])
+def test_gateway_grant_uses_post_snapshot_clock(rows, monkeypatch, name, phase):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from hypermesh_service import startup_delegation as delegation
+    from hypermesh_service.domain.models import LeaseStatus
+
+    scope = capacity.SCOPES[name]
+    host = rows["devices"]["host"]
+    host.update(host_org_id=capacity.PRIMARY, class_id=scope.hardware, loaded_catalog_id=scope.catalog)
+    rows["catalog"] = {scope.catalog: dict(rows["catalog"][CATALOG], id=scope.catalog, class_id=scope.hardware)}
+    observed = host["last_heartbeat_at"]
+    lease = delegation.contract(name, host["id"], observed).model_copy(update={"status": LeaseStatus[phase]})
+    tunnel = rows["tunnels"]["test"]
+    tunnel["lease_id"] = lease.id
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    monkeypatch.setattr(delegation, "enabled", lambda: True)
+    monkeypatch.setattr(delegation, "recipients", lambda _: {scope})
+    monkeypatch.setattr(delegation, "certified_catalog_ids_by_device", lambda *_: {host["id"]: {scope.catalog}})
+    monkeypatch.setattr(store, "primary_gateway", lambda _: SimpleNamespace(id=tunnel["assigned_gateway_id"]))
+    monkeypatch.setattr(delegation, "owns", AsyncMock(return_value=True))
+
+    # A heartbeat landed while the sweep or ticket pull was processing another Host.
+    started = observed - timedelta(seconds=1)
+    assert asyncio.run(delegation.authorized(store, lease, started))
+    assert not asyncio.run(delegation.authorized(store, lease, lease.contract_until))
+    delegation.owns.return_value = False
+    assert not asyncio.run(delegation.authorized(store, lease, started))

@@ -188,3 +188,7 @@ mismatched health record still fails eligibility. Read errors propagate so
 the owner can retry without treating unavailable data as loss of eligibility.
 The hourly contract deadline, paid-work priority and peer acknowledgement
 requirements are unchanged.
+
+Activation and Gateway ticket distribution require a ready tunnel in that
+same Host assessment. A starting lease may wait for a tunnel during
+reconciliation, but cannot activate or receive a ticket while waiting.

@@ -79,7 +79,7 @@ def beneficiary(lease):
     return None
 
 
-def still_eligible(store, lease, bound, certified, now):
+def still_eligible(store, lease, bound, certified, now, *, require_tunnel=False):
     from hypermesh_service.host_certification import device_available_to_schedule
     from hypermesh_service.updates.freshness import host_update_overdue
 
@@ -92,7 +92,8 @@ def still_eligible(store, lease, bound, certified, now):
     if lease.contract_until <= now:
         return False
     entry = store.catalog_for(TENANT).get(scope.catalog)
-    allowed = ("candidate", "tunnel_pending") if lease.status in (LeaseStatus.PAID, LeaseStatus.STARTING) else ("candidate",)
+    waiting = not require_tunnel and lease.status in (LeaseStatus.PAID, LeaseStatus.STARTING)
+    allowed = ("candidate", "tunnel_pending") if waiting else ("candidate",)
     return bool(device and device.tenant_id == TENANT and device.host_org_id == PRIMARY
                 and device.role == PlaneRole.HOST and not device.archived_at and not device.reboot_required and not device.selling_held
                 and device.class_id == scope.hardware and entry and entry.tenant_id == TENANT and entry.certified
@@ -114,10 +115,9 @@ async def authorized(store, lease, now):
     """Recheck the grant at activation and before distributing an active ticket."""
     if not enabled() or lease.status not in (LeaseStatus.STARTING, LeaseStatus.ACTIVE):
         return False
-    if not still_eligible(store, lease, recipients(store), certified_catalog_ids_by_device(store, TENANT), now):
-        return False
-    device = store.devices_for(TENANT)[lease.device_id]
-    if host_state(store, device, now, current=lease.id) != "candidate":
+    # Evaluate readiness once against the same device, health and observation time.
+    if not still_eligible(store, lease, recipients(store), certified_catalog_ids_by_device(store, TENANT),
+                          now, require_tunnel=True):
         return False
     peer = store.tunnel_for_lease(TENANT, lease.id)
     gateway = store.primary_gateway(TENANT)
