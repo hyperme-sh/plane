@@ -718,3 +718,29 @@ def test_maintenance_inventory_is_read_only_and_scoped(rows, monkeypatch, pendin
     assert not capacity.maintenance_inventory(session, {"host": host | {"tenant_id": uuid4()}})
     assert not capacity.maintenance_inventory(session, {"host": host, "other": host | {"id": uuid4()}})
     session.scalar.assert_not_called()
+
+
+@pytest.mark.parametrize("alias", ["halo395-1", "halo495-1"])
+def test_halo_build_requires_current_test_health(rows, alias):
+    from hypermesh_service.managed_lab_fixture import CLASSES
+
+    now = datetime.now(UTC)
+    hardware = CLASSES[alias]
+    rows["devices"]["host"].update(host_name=alias, class_id=hardware, lab=True,
+        serial="managed-fleet:shared:" + alias, host_org_id=capacity.PRIMARY, path_b_state="uncertified")
+
+    def builds(**changes):
+        original = rows["device_health"]["host"]
+        rows["device_health"]["host"] = original | changes
+        store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+        devices = list(store.devices_for(TENANT).values())
+        lines = list(capacity.lab_report(store, devices, [alias], now=now))
+        rows["device_health"]["host"] = original
+        return [line for line in lines if line.startswith("TEST halo-build ")]
+
+    assert builds() == [f"TEST halo-build {hardware} 0.0.101 {'a' * 40} uncertified"]
+    assert not builds(build_channel="prod")
+    assert not builds(build_commit="unknown")
+    assert not builds(build_version="0.0.100")
+    assert not builds(received_at=now - timedelta(seconds=121))
+    assert not builds(received_at=now + timedelta(seconds=1))

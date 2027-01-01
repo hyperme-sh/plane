@@ -465,6 +465,15 @@ owner retains its reservation. Never release based on elapsed time. See
 
 See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).
 
+### TEST Halo build observation
+
+Startup inventory emits an optional `TEST halo-build <class> <version> <commit> <state>`
+line for each uniquely enrolled Halo with a current heartbeat and TEST health
+received in the last two minutes. Compare both versions and commits with the
+moving signed TEST release while the state is still uncertified. Missing rows
+do not show whether an update happened. This read never reserves capacity
+or starts certification.
+
 ### Shared Halo reboot recovery in TEST
 
 Automatic native certification for an enrolled, reboot-held shared Halo requires
