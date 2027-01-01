@@ -15,6 +15,7 @@ from sqlalchemy import text
 from hypermesh_service.api_keys import transaction
 from hypermesh_service.credential_guard import check_strength
 from hypermesh_service.data_credentials import ACL_STARTUP, USER_STARTUP, authorize_data
+from hypermesh_service.operator_bans import _scope
 from hypermesh_service.startup_lease import LEASE, ORG, OWNER, TENANT, database, matches_lease
 
 router = APIRouter(prefix="/hypermesh/internal", include_in_schema=False)
@@ -156,6 +157,25 @@ def bind(request: Request, command: Bind):
     return dict(status="bound", person_id=OWNER, broker_subject=subject, mapping_sha256=command.mapping_sha256)
 
 
+def startup_actor_allowed(db):
+    """Check both IDs for the bound TEST person without requiring a platform row."""
+    _scope(db)
+    platform = db.execute(text("""
+        SELECT id, is_active AND deleted_at IS NULL AS active
+        FROM users WHERE tenant_id IS NULL AND keycloak_sub=:subject FOR SHARE
+    """), {"subject": SUBJECT}).mappings().one_or_none()
+    _scope(db, TENANT)
+    if platform is not None and not platform["active"]:
+        return False
+    return db.scalar(text("""
+        SELECT NOT EXISTS (
+            SELECT FROM operator_bans
+            WHERE tenant_id=:tenant AND subject_kind='user' AND lifted_at IS NULL
+              AND subject_id IN (:owner, :platform)
+        )
+    """), {"tenant": TENANT, "owner": OWNER, "platform": platform["id"] if platform else None}) is True
+
+
 @router.post(USER + "scope")
 def scope(request: Request, command: Scope):
     from hypermesh_service import marketplace_fixture as fixture
@@ -176,7 +196,7 @@ def scope(request: Request, command: Scope):
     if command.subject != SUBJECT or command.tenant_id != TENANT or command.organization_id not in ORGS.values():
         return None
     with transaction(request, TENANT) as db:
-        if current(db, command.mapping_sha256) != SUBJECT:
+        if current(db, command.mapping_sha256) != SUBJECT or not startup_actor_allowed(db):
             return None
         params = dict(lease=LEASE, tenant=TENANT, owner=OWNER, org=ORG)
         lease = LEASE if command.organization_id == ORG and matches_lease(db, params) else None
