@@ -109,3 +109,21 @@ async def test_discovery_preserves_tenant_without_database_checkout(monkeypatch)
         assert (await asyncio.wait_for(dispatch(), 1)).status_code == 403
         monkeypatch.setattr(middleware, "rls_tenant_id", lambda request: "bound")
         assert (await asyncio.wait_for(dispatch(), 1)).status_code == 200
+
+
+def test_violation_guard_checkout_fails_fast(monkeypatch):
+    from unittest.mock import Mock
+    import sqlalchemy
+    from hypermesh_service.violation_operations import violation_operation
+
+    engine = Mock()
+    engine.connect.side_effect = sqlalchemy.exc.TimeoutError()
+    factory = Mock(return_value=engine)
+    monkeypatch.setattr(sqlalchemy, "create_engine", factory)
+    persist = SimpleNamespace(_session_factory=SimpleNamespace(
+        kw={"bind": SimpleNamespace(url="postgresql://example/plane")}))
+    with pytest.raises(middleware.HTTPException) as error:
+        with violation_operation(persist, "tenant", "lease", "operation", "stop", "reason"):
+            pytest.fail("unexpected enforcement")
+    assert error.value.status_code == 503
+    factory.assert_called_once_with("postgresql://example/plane", pool_timeout=0)

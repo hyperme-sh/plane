@@ -31,7 +31,8 @@ def violation_operation(persist, tenant, lease, operation, action, reason):
     with _engine_lock:
         engine = persist.__dict__.get('_violation_lock_engine')
         if engine is None:
-            engine = create_engine(persist._session_factory.kw['bind'].url)
+            # Guards span awaits. Waiting here would block the event loop that releases them.
+            engine = create_engine(persist._session_factory.kw['bind'].url, pool_timeout=0)
             persist._violation_lock_engine = engine
     try:
         connection = engine.connect()
