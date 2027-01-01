@@ -497,3 +497,11 @@ agent and releases the reservation. This operation never changes the reboot
 flag, grants a lease or certifies the host. Certification requires the updated
 collector and its own exclusive reservation after maintenance. An ordinary
 `acquire` continues to respect the reboot condition.
+
+### Maintenance before automatic Halo certification
+
+For shared TEST Halos, Plane checks [shared maintenance](../../deployment/shared-host-capacity.md#test-halo-maintenance-visibility)
+before setting `native_certification_due` and again on automatic planning
+in case maintenance began after the heartbeat. A held or unknown slot
+defers the request. An updated build alone does not clear the reboot
+checkpoint or resume selling.

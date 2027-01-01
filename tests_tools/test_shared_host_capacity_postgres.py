@@ -182,6 +182,18 @@ def test_participant_permissions_and_replay(existing):
             test = next(row for row in rows if row[0] == ROLES["test"])
             prod = next(row for row in rows if row[0] == ROLES["production"])
 
+            def clear(actor, participant):
+                with conn.transaction():
+                    conn.execute(psycopg.sql.SQL("SET LOCAL SESSION AUTHORIZATION {}").format(
+                        psycopg.sql.Identifier(actor[0])))
+                    return conn.execute("SELECT host_capacity.maintenance_clear(%s, %s)",
+                                        participant[1:3]).fetchone()[0]
+
+            assert clear(test, test)
+            assert not clear(test, prod)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                clear(prod, prod)
+
             def invoke(actor, function, operation, action=None):
                 with conn.transaction():
                     conn.execute(psycopg.sql.SQL("SET LOCAL SESSION AUTHORIZATION {}").format(
@@ -203,6 +215,7 @@ def test_participant_permissions_and_replay(existing):
             assert invoke(test, "release_certification", run)
             for _ in range(2):
                 assert invoke(test, "maintenance", operation, "acquire") == "held"
+            assert not clear(test, test)
             assert invoke(test, "maintenance", operation, "busy") == "held"
             assert invoke(test, "maintenance", uuid4(), "busy") == "occupied"
             assert invoke(test, "maintenance", uuid4(), "release") == "unknown"
@@ -210,6 +223,7 @@ def test_participant_permissions_and_replay(existing):
             assert not invoke(test, "reserve_certification", uuid4())
             for _ in range(2):
                 assert invoke(test, "maintenance", operation, "release") == "released"
+            assert clear(test, test)
             assert invoke(test, "maintenance", operation, "acquire") == "released"
             with pytest.raises(ValueError):
                 install(conn, {(role, tenant, device, uuid4()) for role, tenant, device, _ in rows})

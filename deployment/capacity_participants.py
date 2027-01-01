@@ -129,6 +129,7 @@ def prepare_schema(conn):
         ("-assignments", "to_regclass('host_capacity.device_assignment')"),
         ("-devices", "to_regprocedure('host_capacity.my_devices()')"),
         ("-maintenance", "to_regprocedure('host_capacity.maintenance(uuid,uuid,uuid,text)')"),
+        ("-maintenance-clear", "to_regprocedure('host_capacity.maintenance_clear(uuid,uuid)')"),
     )
     for suffix, marker in migrations:
         if conn.execute(sql.SQL("SELECT {} IS NOT NULL").format(sql.SQL(marker))).fetchone()[0]:
@@ -160,6 +161,21 @@ def install(conn, rows):
         """)
         conn.execute("""
             GRANT EXECUTE ON FUNCTION host_capacity.maintenance(uuid,uuid,uuid,text)
+            TO plane_capacity_test
+        """)
+        if conn.execute("""
+            SELECT proowner = current_user::regrole AND prokind = 'f' AND prosecdef
+                   AND prorettype = 'bool'::regtype AND NOT proretset
+            FROM pg_catalog.pg_proc
+            WHERE oid = to_regprocedure('host_capacity.maintenance_clear(uuid,uuid)')
+        """).fetchone() != (True,):
+            raise ValueError("Incompatible maintenance observer or owner")
+        conn.execute("""
+            REVOKE EXECUTE ON FUNCTION host_capacity.maintenance_clear(uuid,uuid)
+            FROM PUBLIC, plane_capacity_production
+        """)
+        conn.execute("""
+            GRANT EXECUTE ON FUNCTION host_capacity.maintenance_clear(uuid,uuid)
             TO plane_capacity_test
         """)
         reconcile(conn, rows)
