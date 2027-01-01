@@ -30,6 +30,12 @@ def validate_settings(credential: str) -> None:
         raise InvalidSetting("MARKETPLACE_TENANT_ID")
     if not re.fullmatch(r"hm_gw_[A-Za-z0-9_-]{32}", credential):
         raise InvalidSetting("HYPERMESH_GATEWAY_SERVICE_SECRET")
+    try:
+        from hypermesh_service.platform_identity import configured_primary_gateway_id
+
+        configured_primary_gateway_id()
+    except ValueError:
+        raise InvalidSetting("HYPERMESH_PRIMARY_GATEWAY_ID") from None
 
 
 def register(store: "HypermeshStore", credential: str) -> uuid.UUID:
@@ -41,7 +47,11 @@ def register(store: "HypermeshStore", credential: str) -> uuid.UUID:
         gateway_secret_prefix,
         hash_gateway_secret,
     )
-    from hypermesh_service.platform_identity import FYBER_TEST_GATEWAY_ID, MARKETPLACE_TENANT_ID
+    from hypermesh_service.platform_identity import (
+        FYBER_TEST_GATEWAY_ID,
+        MARKETPLACE_TENANT_ID,
+        configured_primary_gateway_id,
+    )
 
     tenant = MARKETPLACE_TENANT_ID
     with store.tunnel_allocation_lock(tenant):
@@ -50,23 +60,21 @@ def register(store: "HypermeshStore", credential: str) -> uuid.UUID:
         fixture = registry.get(FYBER_TEST_GATEWAY_ID)
         if fixture and fixture.secret_hash and gateway_secret_matches(credential, fixture.secret_hash):
             raise ValueError("Credential already registered to TEST")
+        gateway_id = configured_primary_gateway_id()
         existing = [row for row in registry.values() if row.id != FYBER_TEST_GATEWAY_ID]
         if existing:
             row = existing[0]
             if (
                 len(existing) == 1
+                and row.id == gateway_id
                 and row.tenant_id == tenant
                 and row.name == NAME
                 and row.role == PlaneRole.GATEWAY
-                and store.primary_gateway_id in (None, row.id)
                 and row.secret_hash
                 and gateway_secret_matches(credential, row.secret_hash)
             ):
                 return row.id
             raise ValueError("Existing marketplace Gateway registration conflicts")
-        if store.primary_gateway_id is not None:
-            raise ValueError("Declared Gateway is missing")
-        gateway_id = uuid.uuid4()
         registry[gateway_id] = GatewayRecord(
             id=gateway_id,
             tenant_id=tenant,

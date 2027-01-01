@@ -315,7 +315,7 @@ Authorization: Bearer hm_dev_…
 
 `active` + `hypermesh.lease.started.v1` only after tunnel ack **and** `lease_start` `passed=true` with a non-empty result `image_hash`. Empty `image_hash` does not go `ACTIVE` and does not issue a ticket. `lease_stop` detaches the ticket and does not drop the host peer. Path B fail / `POST /devices/{id}/deenroll` is the host-level peer drop.
 
-**Tunnel.** One WireGuard peer per HOST. First allocate mints the **server** keypair + `client_address`; later leases reuse them. The **host** generates its private key on the box and POSTs only the public key. Endpoint is `HYPERMESH_WG_ENDPOINT` / `wg.test.hyperme.sh:51820`.
+**Tunnel.** One WireGuard peer per HOST. First allocate mints the **server** keypair + `client_address`; later leases reuse them. The **host** generates its private key on the box and POSTs only the public key. TEST and local development use `HYPERMESH_WG_ENDPOINT` (default `wg.test.hyperme.sh:51820`) and `HYPERMESH_WG_OVERLAY` (default `10.77.0.0/24`). With `HYPERMESH_DEPLOYMENT_TIER=production`, Plane does not seed the TEST gateway row and refuses to start without `HYPERMESH_PRIMARY_GATEWAY_ID`, `HYPERMESH_PRODUCTION_WG_ENDPOINT`, and `HYPERMESH_PRODUCTION_WG_OVERLAY`; marketplace host tunnels use only those production values. Register the production Gateway credential with the owner `register_gateway` job using the same `HYPERMESH_PRIMARY_GATEWAY_ID` as the service (see [gateway registration](../../docs/features/gateway-registration.md)).
 
 ```http
 GET /api/v1/hypermesh/agent/tunnel

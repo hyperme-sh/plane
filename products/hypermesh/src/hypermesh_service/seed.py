@@ -286,26 +286,27 @@ def seed_marketplace(store) -> None:
         )
 
     gateways = store.gateways_for(tenant_id)
-    if FYBER_TEST_GATEWAY_ID not in gateways:
-        raw = _seed_gateway_secret()
-        gateways[FYBER_TEST_GATEWAY_ID] = GatewayRecord(
-            id=FYBER_TEST_GATEWAY_ID,
-            tenant_id=tenant_id,
-            name=FYBER_GATEWAY_NAME,
-            secret_hash=hash_gateway_secret(raw),
-            credential_prefix=gateway_secret_prefix(raw),
-            role=PlaneRole.GATEWAY,
-            created_at=now,
-        )
-    elif os.environ.get("HYPERMESH_GATEWAY_SERVICE_SECRET"):
-        raw = os.environ["HYPERMESH_GATEWAY_SERVICE_SECRET"]
-        existing = gateways[FYBER_TEST_GATEWAY_ID]
-        gateways[FYBER_TEST_GATEWAY_ID] = existing.model_copy(
-            update={
-                "secret_hash": hash_gateway_secret(raw),
-                "credential_prefix": gateway_secret_prefix(raw),
-            }
-        )
+    if os.environ.get("HYPERMESH_DEPLOYMENT_TIER") != "production":
+        if FYBER_TEST_GATEWAY_ID not in gateways:
+            raw = _seed_gateway_secret()
+            gateways[FYBER_TEST_GATEWAY_ID] = GatewayRecord(
+                id=FYBER_TEST_GATEWAY_ID,
+                tenant_id=tenant_id,
+                name=FYBER_GATEWAY_NAME,
+                secret_hash=hash_gateway_secret(raw),
+                credential_prefix=gateway_secret_prefix(raw),
+                role=PlaneRole.GATEWAY,
+                created_at=now,
+            )
+        elif os.environ.get("HYPERMESH_GATEWAY_SERVICE_SECRET"):
+            raw = os.environ["HYPERMESH_GATEWAY_SERVICE_SECRET"]
+            existing = gateways[FYBER_TEST_GATEWAY_ID]
+            gateways[FYBER_TEST_GATEWAY_ID] = existing.model_copy(
+                update={
+                    "secret_hash": hash_gateway_secret(raw),
+                    "credential_prefix": gateway_secret_prefix(raw),
+                }
+            )
 
     from hypermesh_service.fleet_health import ensure_fleet_health_config
 
