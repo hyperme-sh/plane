@@ -174,6 +174,13 @@ contract identity and cannot extend the hour. Already active commitments
 are left alone. The workflow checks both Gateway model lists independently.
 A successful sweep alone does not establish visibility or tenant isolation.
 
+The loopback client retries only HTTP 409 and 503 after one and three seconds.
+Attempts share a 40-second budget and stop at minute 50 or an hour change.
+Transport failures have unknown outcomes and are never replayed. Infra reads
+only the exit code. Codes 20–27 indicate the time window, timeout, transport,
+authorization, unavailable route, unexpected HTTP response, busy sweep and
+service unavailability, respectively.
+
 ### TEST maintenance readiness
 
 On the Plane loopback interface, GET `/api/v1/hypermesh/internal/test/maintenance-ready`

@@ -175,3 +175,35 @@ def test_qualification_requires_local_test_owner(monkeypatch, case, expected):
         sweep.assert_awaited_once_with(request.app.state.hm_store, on_demand=True)
     else:
         sweep.assert_not_awaited()
+
+
+@pytest.mark.parametrize("responses,expected", [
+    ([202], 0), ([409, 202], 0), ([503, 409, 202], 0),
+    ([409] * 3, 26), ([503] * 3, 27), ([401], 23), ([403], 23),
+    ([404], 24), ([500], 25), ([TimeoutError()], 21), ([OSError()], 22),
+])
+def test_sweep_retries_only_explicit_transient_responses(monkeypatch, responses, expected):
+    from hypermesh_service import startup_qualification as client
+
+    call = MagicMock(side_effect=responses)
+    sleep = MagicMock()
+    monkeypatch.setattr(client, "request", call)
+    monkeypatch.setattr(client, "utc_now", lambda: NOW)
+    monkeypatch.setattr(client, "time", MagicMock(sleep=sleep, monotonic=lambda: 0))
+    assert client.sweep() == expected
+    assert call.call_count == len(responses)
+    assert [c.args[0] for c in sleep.call_args_list] == [1, 3][:len(responses) - 1]
+
+
+@pytest.mark.parametrize("next_time,elapsed,expected", [
+    (NOW.replace(minute=50), 1, 20), (NOW + timedelta(hours=1), 1, 20), (NOW, 40, 21),
+])
+def test_sweep_cannot_retry_outside_budget(monkeypatch, next_time, elapsed, expected):
+    from hypermesh_service import startup_qualification as client
+
+    call = MagicMock(return_value=409)
+    monkeypatch.setattr(client, "request", call)
+    monkeypatch.setattr(client, "utc_now", MagicMock(side_effect=[NOW, NOW, next_time]))
+    monkeypatch.setattr(client, "time", MagicMock(monotonic=MagicMock(side_effect=[0, 0, elapsed])))
+    assert client.sweep() == expected
+    call.assert_called_once_with(40)
