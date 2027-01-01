@@ -743,7 +743,6 @@ def _domain_schema(connection):
         ("ai_decision_tasks", base.with_name("0085.sql")),
         ("native_machine_binding", base.with_name("0086.sql")),
         ("payment_usd_events", base.with_name("0087.sql")),
-        ("existing_membership_grants", base.with_name("0088.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

@@ -4073,32 +4073,3 @@ def test_organization_membership_changes(directory_membership, monkeypatch):
                 VALUES (:ban,:tenant,'user',:platform,'fixture','fixture',now())
             """), ids)
         assert invite(org) == 403
-
-
-def test_existing_membership_grants(directory_membership):
-    engine, ids = directory_membership
-    ids.update({key: uuid.uuid4() for key in ("org", "revoked", "removed")})
-    ddl = (Path(schema_startup.__file__).parent / "migrations/0088.sql").read_text()
-    with engine.begin() as db:
-        db.execute(text("""INSERT INTO organizations(id,tenant_id,legal_name) VALUES
-            (:org,:tenant,'A'),(:revoked,:tenant,'B'),(:removed,:tenant,'C')"""), ids)
-        db.execute(text("""INSERT INTO identity_org_memberships VALUES
-            (:tenant,:revoked,:person,'admin',true,true),
-            (:tenant,:removed,:person,'admin',true,true)"""), ids)
-        db.exec_driver_sql(ddl)
-        assert db.scalar(text("SELECT count(*) FROM identity_org_memberships WHERE active")) == 2
-        db.exec_driver_sql("""CREATE TABLE organization_memberships (
-            tenant_id uuid, organization_id uuid, user_id uuid, role text,
-            can_purchase_leases boolean, enabled boolean)""")
-        db.execute(text("""INSERT INTO organization_memberships VALUES
-            (:tenant,:org,:person,'member',true,true),
-            (:tenant,:revoked,:person,'member',false,false)"""), ids)
-        db.exec_driver_sql(ddl)
-        assert set(db.execute(text("""
-            SELECT organization_id,role,can_purchase,active FROM identity_org_memberships
-            WHERE tenant_id=:tenant AND user_id=:person
-        """), ids)) == {
-            (ids["org"], "member", True, True),
-            (ids["revoked"], "member", False, False),
-            (ids["removed"], "admin", False, False),
-        }
