@@ -4,7 +4,7 @@ See the [shared membership contract](https://github.com/hyperme-sh/docs/blob/mai
 
 [Plane #270](https://github.com/hyperme-sh/plane/issues/270) uses the same
 `identity_org_memberships` rows as member organization discovery. The
-[private TEST listener](https://github.com/FyberLabs/infra/pull/5679)
+private User listener
 forwards POST requests under `/api/v1/hypermesh/internal/user/` with the
 matching tenant header.
 
