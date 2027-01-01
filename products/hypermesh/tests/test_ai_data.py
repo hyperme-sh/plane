@@ -128,3 +128,32 @@ def test_ai_inbox_token_stays_on_plane(monkeypatch):
     assert start_ai_relay("db", None, blocked=None, engine=None) is None
     monkeypatch.setenv("AI_EVENTS_INGEST_URL", "https://other.invalid/events")
     assert start_ai_relay("db", None, blocked=None, engine=None) is None
+
+
+def test_decision_task_is_read_only_and_scoped(monkeypatch):
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    app.state.hm_persist = MagicMock()
+    token = hashlib.sha256(b"decision-task-fixture").hexdigest()
+    monkeypatch.setenv(ai_data.AI, token)
+    tenant, task, user = uuid4(), uuid4(), uuid4()
+    url = f"/hypermesh/internal/ai/{tenant}/decision-tasks/{task}"
+    db = app.state.hm_persist.engine.begin.return_value.__enter__.return_value
+    fetch = db.execute.return_value.mappings.return_value.one_or_none
+    with TestClient(app) as client:
+        body = {"caller": "conductor"}
+        assert client.post(url, json=body).status_code == 403
+        client.headers.update({"Authorization": "Bearer " + token, "X-Tenant-ID": str(uuid4())})
+        assert client.post(url, json=body).status_code == 403
+        client.headers["X-Tenant-ID"] = str(tenant)
+        assert client.post(url, json=dict(body, billing="platform")).status_code == 422
+        db.execute.assert_not_called()
+        fetch.return_value = None
+        assert client.post(url, json=body).status_code == 404
+        fetch.return_value = dict(billing="token", user_id=user, organization_id=None,
+                                  allowed_models=[], capable_models=["a"], performance_pin=None)
+        response = client.post(url, json=body)
+        assert response.status_code == 200
+        assert response.json()["user_id"] == str(user)
+        assert response.json()["allowed_models"] == []
+        assert db.execute.call_args.args[1] == {"tenant": tenant, "caller": "conductor", "task": task}

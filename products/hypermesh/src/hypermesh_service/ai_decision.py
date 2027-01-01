@@ -36,7 +36,9 @@ DECISION_CLASSES = frozenset({
     "decision.pricing_advice",
     "decision.placement_advice",
 })
-ENABLED_DECISION_CLASSES = frozenset({"decision.model_review"})
+ENABLED_DECISION_CLASSES = frozenset({
+    "decision.model_review", "decision.model_selection", "decision.pricing_advice",
+})
 
 
 def _stale(row: dict[str, Any]) -> bool:
@@ -125,6 +127,36 @@ def _task_id(subject: dict[str, Any]) -> UUID | None:
         raise ReviewError("invalid_request") from None
 
 
+async def _bind_task(conn, tenant_id, caller, row):
+    subject = row["subject"]
+    task_id = _task_id(subject)
+    if task_id is None:
+        return
+    cursor = await conn.execute(
+        """SELECT billing, user_id, organization_id FROM ai_decision_tasks
+           WHERE tenant_id=%s AND caller=%s AND task_id=%s AND expires_at > clock_timestamp()""",
+        (tenant_id, caller, task_id),
+    )
+    binding = await cursor.fetchone()
+    if binding is None:
+        raise ReviewError("not_found")
+    billing, user_id, organization_id = binding
+    row["task_billing"] = billing
+    for key, value in (("user_id", user_id), ("organization_id", organization_id)):
+        subject[key] = str(value) if value is not None else None
+
+
+def _check_task_metering(row, flags, *, failed_first=False):
+    billing = row.get("task_billing")
+    if billing is None:
+        return
+    expected = (billing == "platform", billing == "hourly", billing == "customer_key")
+    if failed_first:
+        expected = (True, False, False)
+    if flags != expected:
+        raise ReviewError("invalid_request")
+
+
 class PostgresDecisionJournal:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn
@@ -205,6 +237,8 @@ class PostgresDecisionJournal:
                     measurements = dict(expired.get("measurements") or {})
                     if hydrated:
                         measurements.update(hydrated.get("measurements") or {})
+                    if "task_billing" in expired:
+                        recovery["task_billing"] = expired["task_billing"]
                     recovery["begun_attempts"] = begun
                     recovery["measurements"] = measurements
                     if begun:
@@ -290,6 +324,9 @@ class PostgresDecisionJournal:
                 if row.get("stage") != "prepared":
                     row.clear()
                     row.update(initial)
+                if _task_id(row["subject"]) != _task_id(subject):
+                    raise ReviewError("input_conflict")
+                await _bind_task(_conn, tenant_id, caller, row)
                 row["prepared_at"] = _now()
                 result = {"stage": "prepared", "input_fingerprint": row["input_fingerprint"]}
         return result
@@ -325,6 +362,8 @@ class PostgresDecisionJournal:
             begun = list(row.get("begun_attempts") or [])
             if attempt in begun:
                 raise ReviewError("attempt_conflict")
+            await _bind_task(_conn, tenant_id, caller, row)
+            _check_task_metering(row, (platform_only, hourly_internal, customer_key))
             begun.append(attempt)
             row["begun_attempts"] = begun
             row["attempts_started"] = max(int(row.get("attempts_started") or 0), attempt)
@@ -370,6 +409,7 @@ class PostgresDecisionJournal:
             begun = row.get("begun_attempts") or []
             if attempt not in begun:
                 raise ReviewError("conflict")
+            _check_task_metering(row, metered, failed_first=attempt == 1 and outcome != "complete")
             measurements: dict[str, Any] = dict(row.get("measurements") or {})
             key = str(attempt)
             if key in measurements:

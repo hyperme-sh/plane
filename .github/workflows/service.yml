@@ -137,6 +137,7 @@ jobs:
         run: >-
           bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -q
           products/hypermesh/tests/test_host_setup_operator_postgres.py
+          products/hypermesh/tests/test_ai_decision.py
           products/hypermesh/tests/test_neutral_accounting.py::test_internal_offer_defaults_to_renter_without_authorization
           products/hypermesh/tests/test_neutral_accounting.py::test_competing_internal_offers_claim_host_once
           products/hypermesh/tests/test_quota_grants.py

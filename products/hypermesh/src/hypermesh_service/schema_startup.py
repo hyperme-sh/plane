@@ -740,6 +740,7 @@ def _domain_schema(connection):
         ("conversation_messages", base.with_name("0082.sql")),
         ("ai_review_journal", base.with_name("0083.sql")),
         ("ai_decision_journal", base.with_name("0084.sql")),
+        ("ai_decision_tasks", base.with_name("0085.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()

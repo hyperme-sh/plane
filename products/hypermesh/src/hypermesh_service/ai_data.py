@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from controlplane_accounting import AccountingError, Scope
@@ -10,14 +10,14 @@ from controlplane_accounting.config import configured_backend
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
 from fastapi.encoders import jsonable_encoder
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
 from hypermesh_service.ai_accounting import InferenceAccounting
 from hypermesh_service.ai_journal import PostgresJournal
 from hypermesh_service.ai_decision import PostgresDecisionJournal
 from hypermesh_service.ai_review import PostgresReviewJournal, ReviewError, lookup_model_rates
-from hypermesh_service.data_credentials import AI, AI_PURCHASE, authorize_data
+from hypermesh_service.data_credentials import AI, AI_PURCHASE, AI_TASK_ISSUER, authorize_data
 from hypermesh_service.private_data import result
 
 
@@ -123,6 +123,35 @@ DecisionClass = Literal[
     "decision.pricing_advice",
     "decision.placement_advice",
 ]
+
+
+class DecisionTaskRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    caller: Literal["conductor", "pricing"]
+
+
+ModelName = Annotated[str, Field(min_length=1, max_length=256)]
+ModelList = Annotated[list[ModelName], Field(max_length=128)]
+
+
+class DecisionTaskContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    billing: Literal["platform", "token", "hourly", "customer_key"]
+    user_id: UUID | None
+    organization_id: UUID | None
+    allowed_models: ModelList | None
+    capable_models: ModelList | None
+    performance_pin: ModelName | None
+
+
+class DecisionTaskBinding(DecisionTaskContext, DecisionTaskRead):
+    expires_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def customer_owner(self):
+        if self.billing != "platform" and self.user_id is None:
+            raise ValueError("Customer billing requires a task owner")
+        return self
 
 
 class DecisionScope(BaseModel):
@@ -239,6 +268,46 @@ async def review_request(
         return result(**row)
     except ReviewError as exc:
         raise HTTPException(exc.status_code, exc.http_detail) from None
+
+
+@router.put("/decision-tasks/{task_id}", dependencies=authority(AI_TASK_ISSUER))
+def bind_decision_task(request: Request, tenant: UUID, task_id: UUID, body: DecisionTaskBinding):
+    params = dict(tenant=tenant, task=task_id, **body.model_dump())
+    with transaction(request, tenant) as db:
+        inserted = db.execute(text("""
+            INSERT INTO ai_decision_tasks
+                (tenant_id, caller, task_id, billing, user_id, organization_id,
+                 allowed_models, capable_models, performance_pin, expires_at)
+            VALUES (:tenant, :caller, :task, :billing, :user_id, :organization_id,
+                    :allowed_models, :capable_models, :performance_pin, :expires_at)
+            ON CONFLICT (tenant_id, caller, task_id) DO NOTHING
+            RETURNING task_id
+        """), params).scalar_one_or_none()
+        if inserted is None:
+            existing = db.execute(text("""
+                SELECT caller, billing, user_id, organization_id, allowed_models,
+                       capable_models, performance_pin, expires_at
+                FROM ai_decision_tasks
+                WHERE tenant_id = :tenant AND caller = :caller AND task_id = :task
+            """), params).mappings().one()
+            if dict(existing) != body.model_dump():
+                raise HTTPException(409, "Decision task already bound")
+    return result(accepted=True)
+
+
+@router.post("/decision-tasks/{task_id}", dependencies=service, response_model=DecisionTaskContext)
+def decision_task(request: Request, tenant: UUID, task_id: UUID, body: DecisionTaskRead):
+    with transaction(request, tenant) as db:
+        row = db.execute(text("""
+            SELECT billing, user_id, organization_id, allowed_models, capable_models, performance_pin
+            FROM ai_decision_tasks
+            WHERE tenant_id = :tenant AND caller = :caller AND task_id = :task
+              AND expires_at > CURRENT_TIMESTAMP
+        """), {"tenant": tenant, "caller": body.caller, "task": task_id}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Decision task unavailable")
+    context = DecisionTaskContext.model_validate(dict(row))
+    return result(**context.model_dump(mode="json"))
 
 
 @router.post("/decision-requests/{request_id}", dependencies=service)

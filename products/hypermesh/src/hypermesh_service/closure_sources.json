@@ -13,6 +13,7 @@
     "accounting_scope_state": "other_owner_or_payload",
     "ai_accounting_requests": "other_owner_or_payload",
     "ai_decision_requests": "other_owner_or_payload",
+    "ai_decision_tasks": "other_owner_or_payload",
     "ai_review_requests": "other_owner_or_payload",
     "acl_authority_checkpoint": "other_owner_or_payload",
     "acl_casbin_rules": "other_owner_or_payload",

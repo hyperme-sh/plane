@@ -31,8 +31,9 @@ Model rates use the same `AI_REVIEW_MODEL_COSTS_JSON` and `POST …/model-rates`
 
 ## Classes
 
-Schema accepts all four `decision.*` classes. Only `decision.model_review` is enabled
-until sibling issues ship the other callers.
+The journal accepts decision.model_review and decision.model_selection for
+Conductor and decision.pricing_advice for Pricing. ai-service authenticates
+callers and checks class assignments. Placement remains disabled pending HM-022.
 
 ## Metering
 
@@ -48,3 +49,32 @@ callers do not supply a payer.
 
 Per-attempt rows in `plane_ai_decision_attempts` include `caller`, `decision_class`,
 optional `task_id`, model, provider, tokens, and cost.
+## Issuer task binding
+
+Migration 0085 adds tenant-scoped decision tasks. The trusted task issuer
+writes a binding before handing a task UUID to a caller. It uses
+`PUT /api/v1/hypermesh/internal/ai/{tenant}/decision-tasks/{task_id}` with
+matching X-Tenant-ID and a dedicated PLANE_AI_TASK_ISSUER_TOKEN bearer.
+Configure this role only on Plane and the trusted issuer. The issuer derives
+the following fields from its authoritative task and customer settings.
+
+| Field | Value |
+| --- | --- |
+| caller | conductor or pricing |
+| billing | platform, token, hourly or customer_key |
+| user_id, organization_id | UUIDs or null. Customer billing requires a user |
+| allowed_models, capable_models | Model lists. Null means unrestricted and an empty list permits none |
+| performance_pin | Selector model or null |
+| expires_at | Timestamp with time zone |
+
+An identical PUT is idempotent. A conflicting PUT returns 409, including
+after expiry. Issue a fresh UUID for changed terms. No prompt or result is stored.
+
+The [ai-service decision API](https://github.com/hyperme-sh/ai-service/blob/main/docs/features/platform-decision-api.md)
+uses PLANE_AI_TOKEN to POST only the caller to the same path. It receives the
+binding without caller or expiry. Unknown, expired or differently scoped
+tasks return 404. The journal checks the task again at preparation and
+admission, takes the user and organization from the binding and checks
+metering against that billing mode. A failed first attempt is platform cost.
+Already admitted work can still report usage after expiry. Background work
+without a linked task continues to use the existing journal.
