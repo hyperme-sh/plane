@@ -7,7 +7,7 @@ from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 from fastapi import HTTPException
@@ -29,7 +29,7 @@ class LabRequest(BaseModel):
     alias: str = Field(pattern=r"^[a-z0-9-]{1,63}$")
     issued: int = Field(strict=True, gt=0)
     device_id: UUID | None = None
-    signature: str = Field(max_length=256)
+    signature: str = Field(max_length=6172)  # Base64 of a 4627-byte ML-DSA-87 signature
 
     def message(self):
         action = f"grant/{self.device_id}" if self.device_id else "observe"
@@ -45,7 +45,8 @@ def authorize(body, tenant, now):
         if not 0 <= now - body.issued < 60:
             raise ValueError
         signature = base64.b64decode(body.signature, validate=True)
-        if isinstance(public, Ed25519PublicKey):
+        if isinstance(public, (Ed25519PublicKey, mldsa.MLDSA44PublicKey,
+                               mldsa.MLDSA65PublicKey, mldsa.MLDSA87PublicKey)):
             public.verify(signature, body.message())
         elif isinstance(public, ec.EllipticCurvePublicKey) and public.key_size >= 384:
             public.verify(signature, body.message(), ec.ECDSA(hashes.SHA384()))
