@@ -720,8 +720,11 @@ def test_maintenance_inventory_is_read_only_and_scoped(rows, monkeypatch, pendin
     session.scalar.assert_not_called()
 
 
-@pytest.mark.parametrize("alias", ["halo395-1", "halo495-1"])
-def test_halo_build_requires_current_test_health(rows, alias):
+@pytest.mark.parametrize("alias,kind", [
+    ("halo395-1", "halo-build"), ("halo495-1", "halo-build"),
+    ("agx64-1", "jetson-build"), ("j4012-1", "jetson-build"),
+])
+def test_lab_build_requires_current_test_health(rows, alias, kind):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
     now = datetime.now(UTC)
@@ -736,9 +739,9 @@ def test_halo_build_requires_current_test_health(rows, alias):
         devices = list(store.devices_for(TENANT).values())
         lines = list(capacity.lab_report(store, devices, [alias], now=now))
         rows["device_health"]["host"] = original
-        return [line for line in lines if line.startswith("TEST halo-build ")]
+        return [line for line in lines if line.startswith(f"TEST {kind} ")]
 
-    assert builds() == [f"TEST halo-build {hardware} 0.0.101 {'a' * 40} uncertified"]
+    assert builds() == [f"TEST {kind} {hardware} 0.0.101 {'a' * 40} uncertified"]
     assert not builds(build_channel="prod")
     assert not builds(build_commit="unknown")
     assert not builds(build_version="0.0.100")
