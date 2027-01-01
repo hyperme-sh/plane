@@ -746,6 +746,7 @@ def _domain_schema(connection):
         ("native_machine_reference", base.with_name("0088.sql")),
         ("payment_card_country_counts", base.with_name("0089.sql")),
         ("verification_status", base.with_name("0090.sql")),
+        ("api_key_owner_closures", base.with_name("0091.sql")),
     ):
         ddl = path.read_text()
         digest = hashlib.sha256(ddl.encode()).hexdigest()
