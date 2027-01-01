@@ -3949,3 +3949,41 @@ def test_obligation_fixture_postgres(owner_schema, monkeypatch):
         db.execute(text("UPDATE payment_allocations SET refunded=true WHERE payout_rail='usd'"))
         with pytest.raises(ValueError, match="Conflicting TEST obligation"):
             fixture.prepare_obligations(db)
+
+
+def test_payment_usd_events_postgres(journal_record):
+    from sqlalchemy.exc import IntegrityError
+
+    engine, tenant, billing, seed = journal_record
+    seed({})
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    scope = text("SELECT set_config('app.current_tenant_id', :tenant, true)")
+    insert = text("""
+        INSERT INTO payment_usd_events (tenant_id, event_id, payload_sha256, billing_record_id)
+        VALUES (:tenant, :event, :digest, :billing)
+    """)
+    params = dict(tenant=tenant, event="evt_replay", digest="a" * 64, billing=billing)
+    with engine.begin() as db:
+        for migration in ("0079.sql", "0087.sql"):
+            db.exec_driver_sql((migrations / migration).read_text())
+        db.execute(scope, params)
+        with db.begin_nested() as pending:
+            db.execute(insert, params)
+            pending.rollback()
+        db.execute(insert, params)
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.execute(insert, dict(params, digest="b" * 64))
+        other = dict(params, tenant=str(uuid.uuid4()))
+        db.execute(scope, other)
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.execute(insert, other)
+        other["billing"] = str(uuid.uuid4())
+        db.execute(text("""
+            INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status)
+            VALUES (:billing,:tenant,'invoice','user','stripe_invoice','usd','succeeded')
+        """), other)
+        db.execute(insert, other)
+        assert db.scalar(text("""
+            SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
+            WHERE oid='payment_usd_events'::regclass
+        """))
