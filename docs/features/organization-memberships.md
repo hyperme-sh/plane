@@ -1,0 +1,21 @@
+# Organization memberships
+
+[Plane #270](https://github.com/hyperme-sh/plane/issues/270) uses the same
+`identity_org_memberships` rows as member organization discovery. The
+[private TEST listener](https://github.com/FyberLabs/infra/pull/5679)
+forwards POST requests under `/api/v1/hypermesh/internal/user/` with the
+matching tenant header.
+
+* `organization-member` reads one active subject binding. User checks the
+  actor and bans before using the returned role and purchase permission.
+* `organization-members` checks administrator authority and lists grants
+  including disabled rows. Both reads use `PLANE_USER_ORG_DIRECTORY_TOKEN`.
+* `organization-membership/change` uses `PLANE_USER_ORG_MEMBERSHIP_WRITE_TOKEN`.
+  The verified subject identifies the administrator. A set requires active
+  tenant and platform identities for the target. The transaction locks the
+  tenant profile before checking other memberships. Only tenant or network
+  administrators can invite an existing member into another organization.
+  A revoke disables only the selected grant and preserves its stored role.
+
+The API echoes the submitted scope. User retains public authorization and
+must switch its membership consumers before enabling full User in TEST.
