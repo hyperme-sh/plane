@@ -354,6 +354,11 @@ async def plan_native(request, body, tid, digest):
         native_device(device)
         await inactive_native(session, tid, device, current, registration_key(body), automatic=body.automatic)
         class_id = device.class_id
+        if body.automatic:
+            from hypermesh_service.shared_capacity import native_maintenance_clear
+
+            if not await native_maintenance_clear(request.app.state.hm_store, device):
+                raise HTTPException(409, "Wait for shared TEST maintenance release")
         release_collector = None
         moving_collector = uses_published_test_collector(
             device, automatic=body.automatic, first_reference=body.first_reference)

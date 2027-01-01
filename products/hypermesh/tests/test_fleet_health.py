@@ -802,3 +802,41 @@ async def test_update_grace_is_channel_specific_and_source_outage_preserves_snap
     assert host_update_status(store, host, now=deadline)["update_overdue"]
     host.build_channel = "prod"
     assert not host_update_status(store, host, now=deadline)["update_overdue"]
+
+
+@pytest.mark.asyncio
+async def test_halo_heartbeat_waits_for_shared_maintenance_release(
+    http_client, app, tenant_headers, monkeypatch
+):
+    from unittest.mock import AsyncMock, Mock
+
+    from hypermesh_service import certification_shape_registry
+    from hypermesh_service.shared_capacity import SharedCapacity
+
+    device_id, secret = await _enroll(
+        http_client, tenant_headers, serial="HALO-RECOVERY", host_org_id=FYBER_HOST_ORG_ID,
+    )
+    store = app.state.hm_store
+    devices = store.devices_for(MARKETPLACE_TENANT_ID)
+    key = uuid.UUID(device_id)
+    devices[key] = devices[key].model_copy(update={
+        "host_name": "halo395-1", "serial": "managed-fleet:shared:halo395-1",
+        "class_id": "amd-ryzen-ai-max-395", "hardware_shape_signature": "sha256:" + "a" * 64,
+        "reboot_required": True, "path_b_state": PathBState.UNCERTIFIED,
+    })
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setattr(certification_shape_registry, "approved", AsyncMock(return_value=True))
+    authority = SharedCapacity({(MARKETPLACE_TENANT_ID, key)}, Mock())
+    monkeypatch.setattr(store, "shared_capacity", authority)
+    read = Mock(side_effect=[[(False,)], HTTPException(503, "unavailable"), [(True,)]])
+    monkeypatch.setattr(authority, "_read", read)
+    for due in (False, False, True):
+        response = await http_client.post(
+            "/api/v1/hypermesh/agent/heartbeat",
+            headers=agent_headers(tenant_headers, secret),
+            json={"device_id": device_id, "environment_hash": "sha256:" + "b" * 64},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["native_certification_due"] is due
+        assert not response.json()["reboot_certification_current"]
+    assert read.call_count == 3

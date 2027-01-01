@@ -2138,6 +2138,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
 
         category = certification_block_category(store, updated, now=now)
         from hypermesh_service.recertification import reboot_certification_current
+        from hypermesh_service.shared_capacity import native_maintenance_clear
 
         recovering = updated.reboot_required and updated.class_id in VULKAN_CLASSES
         current = (reboot_certification_current(updated, now=now) if recovering
@@ -2149,6 +2150,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
             and not placement_blocked(updated)
             and not current
             and not occupied_for_certification(store, updated)
+            and await native_maintenance_clear(store, updated)
         )
         return AgentHeartbeatResponse(
             device_id=updated.id,

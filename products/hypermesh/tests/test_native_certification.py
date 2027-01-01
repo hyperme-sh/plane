@@ -558,8 +558,9 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     store = state.app.state.hm_store
     store.device_health_for = lambda tenant: {state.device.id: health}
     reservation = AsyncMock()
+    clear = AsyncMock(return_value=True)
     store.shared_capacity = SimpleNamespace(
-        devices={(state.tid, state.device.id)}, certification_reservation=reservation,
+        maintenance_clear=clear, devices={(state.tid, state.device.id)}, certification_reservation=reservation,
     )
 
     if alias:
@@ -577,6 +578,17 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     reservation.assert_not_awaited()
 
     health.build_number, health.build_commit = 217, "c" * 40
+    if alias:
+        for failure in (None, HTTPException(503, "capacity unavailable")):
+            clear.side_effect = failure
+            clear.return_value = False
+            held = await native_client.post(BASE + "/plan", json=state.body)
+            assert held.status_code == 409 and not state.runs
+            assert held.json()["detail"] == "Wait for shared TEST maintenance release"
+            clear.assert_awaited_with(state.tid, state.device.id)
+            reservation.assert_not_awaited()
+        clear.side_effect = None
+        clear.return_value = True
     if bootstrap:
         state.program["unverified_baseline"] = True
         assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 409

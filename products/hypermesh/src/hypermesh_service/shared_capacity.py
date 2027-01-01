@@ -147,6 +147,13 @@ class SharedCapacity:
                           tenant=tenant, device=device, operation=operation, action=action)
         return rows[0][0]
 
+    async def maintenance_clear(self, tenant, device):
+        rows = await asyncio.to_thread(
+            self._read, 'SELECT host_capacity.maintenance_clear(:tenant, :device)',
+            tenant=tenant, device=device,
+        )
+        return len(rows) == 1 and rows[0][0] is True
+
     async def reserve(self, lease):
         rows = await asyncio.to_thread(self._read, 'SELECT host_capacity.reserve(:tenant, :device, :lease)',
                                        tenant=lease.tenant_id, device=lease.device_id, lease=lease.id)
@@ -293,6 +300,23 @@ def _capacity_released(store, tenant, device, lease):
             HypermeshLease.status.in_(['failed', 'refunded', 'ended', 'suspended']),
             refund_closed, local_close | stopped | finished_benchmark,
         )) is not None
+
+
+async def native_maintenance_clear(store, device):
+    """Defer automatic TEST Halo certification when shared maintenance is unknown or active."""
+    from hypermesh_service.strix_vulkan import VULKAN_HARDWARE_CLASSES
+
+    if (os.environ.get("HYPERMESH_DEPLOYMENT_TIER") != "test"
+            or device.class_id not in VULKAN_HARDWARE_CLASSES
+            or not device.serial.startswith(SHARED_SERIAL_PREFIX)):
+        return True
+    authority = store.shared_capacity
+    try:
+        return (authority is not None and (device.tenant_id, device.id) in authority.devices
+                and await authority.maintenance_clear(device.tenant_id, device.id))
+    except HTTPException:
+        # Capacity discovery or the owner migration may still be pending.
+        return False
 
 
 def authority_for(store, lease):

@@ -49,3 +49,16 @@ environments' bookings and certification. Lease and certification cleanup
 ignore it. A completed operation cannot reacquire that slot. Reconcile an
 interruption with the owner before retrying the signed release for the
 same operation. Do not clear another participant's work.
+
+### TEST Halo maintenance visibility
+
+Replay the participant installer with the existing inventory before rolling
+out the heartbeat change. It installs `host_capacity.maintenance_clear(uuid,uuid)`
+for the TEST login. The result is true only for the caller's participant
+when its physical slot has no live maintenance reservation. The query
+returns no operation IDs and cannot acquire or release capacity.
+
+Missing discovery, an unavailable function or an active maintenance
+reservation defers automatic native planning. Heartbeats continue. The
+next heartbeat after release can request certification. The atomic
+certification reservation remains mandatory before dispatch.
