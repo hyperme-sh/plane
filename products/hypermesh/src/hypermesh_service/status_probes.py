@@ -8,10 +8,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
-from controlplane_identity.security.api_key_exchange_jwt import try_decode_api_key_session_jwt
-from hypermesh_service.site_auth import bearer_secret
+import os
+
+from hypermesh_service.service_access import require_service
 from hypermesh_service.storage_data import transact
-from hypermesh_service.tenant import TENANT_CLAIM, require_tenant_id
 
 router = APIRouter(prefix="/hypermesh/status")
 SERVICES = ("fyberlabs", "hypermesh", "brewnix", "s3rch", "gitlab", "erp")
@@ -45,14 +45,14 @@ class Batch(BaseModel):
 
 
 def authorize(request: Request, action: str) -> UUID:
-    secret = bearer_secret(request)
-    claims = try_decode_api_key_session_jwt(secret) if secret else None
-    if not claims or claims.get("purpose") != "service":
-        raise HTTPException(401, "Service API key required")
-    tenant = require_tenant_id(request)
-    if (claims.get(TENANT_CLAIM) != str(tenant)
-            or f"status:probes:{action}" not in str(claims.get("scope", "")).split()):
-        raise HTTPException(403, "Status probe permission required")
+    require_service(request, "svc-status-worker", "spanopticon", f"spanopticon.status.{action}")
+    try:
+        tenant = UUID(os.getenv("STATUS_SPANOPTICON_TENANT_ID", ""))
+    except ValueError:
+        raise HTTPException(503, "Invalid STATUS_SPANOPTICON_TENANT_ID") from None
+    if not tenant.int or request.headers.getlist("x-tenant-id") != [str(tenant)]:
+        raise HTTPException(403, "Status tenant mismatch")
+    request.state.tenant_id = tenant
     return tenant
 
 
