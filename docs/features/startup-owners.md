@@ -9,7 +9,10 @@ fixed X-Tenant-ID and a distinct bearer credential for that service.
 posts mapping_sha256 to /api/v1/hypermesh/internal/user/startup/reconcile
 or status for the fixed tenant, person and three organizations. Bind adds
 subject. Scope adds subject, tenant_id and organization_id and returns
-the current non-purchasing membership or null.
+the current non-purchasing membership or null. For the startup owner,
+a disabled or deleted platform identity or an active user ban in the
+startup tenant on either the tenant or platform ID returns null without
+lease information. A separate platform profile is optional.
 
 [ACL](https://github.com/hyperme-sh/acl-service/blob/main/docs/features/staged-startup.md)
 uses /api/v1/hypermesh/internal/acl/{tenant}/startup-listing/{person}

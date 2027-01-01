@@ -4065,6 +4065,43 @@ def test_payment_usd_events_postgres(journal_record):
         """))
 
 
+def test_startup_actor_bans(directory_membership):
+    from hypermesh_service import startup_owners as api
+    from hypermesh_service.operator_bans import _scope
+
+    engine, ids = directory_membership
+    args = dict(owner=api.OWNER, tenant=api.TENANT, subject=api.SUBJECT,
+                other=ids["other"], platform=uuid.uuid4())
+    with engine.begin() as db:
+        _scope(db, api.TENANT)
+        api.current(db, "a" * 64, provision=True, bind=True)
+        assert api.startup_actor_allowed(db)
+        _scope(db)
+        db.execute(text("""
+            INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active)
+            VALUES (:platform,NULL,:subject,'Test','Owner','platform@example.org','unknown',false)
+        """), args)
+        assert not api.startup_actor_allowed(db)
+        _scope(db)
+        db.execute(text("UPDATE users SET is_active=true, deleted_at=now() WHERE id=:platform"), args)
+        assert not api.startup_actor_allowed(db)
+        _scope(db)
+        db.execute(text("UPDATE users SET deleted_at=NULL WHERE id=:platform"), args)
+        for tenant, target in [(ids["other"], api.OWNER), (api.TENANT, api.OWNER),
+                               (api.TENANT, args["platform"])]:
+            _scope(db, tenant)
+            ban = uuid.uuid4()
+            db.execute(text("""
+                INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
+                VALUES (:id,:tenant,'user',:target,'fixture','fixture',now())
+            """), dict(id=ban, tenant=tenant, target=target))
+            assert api.startup_actor_allowed(db) == (tenant != api.TENANT)
+            assert db.scalar(text("SELECT current_setting('app.current_tenant_id')")) == str(api.TENANT)
+            if tenant == api.TENANT:
+                db.execute(text("UPDATE operator_bans SET lifted_at=now() WHERE id=:id"), {"id": ban})
+                assert api.startup_actor_allowed(db)
+
+
 def test_organization_membership_changes(directory_membership, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from secrets import token_hex

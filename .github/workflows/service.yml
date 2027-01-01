@@ -245,6 +245,7 @@ jobs:
           PLANE_INTERNAL_OFFER_CONTRACT: "1"
         run: >-
           bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -v
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_startup_actor_bans
           products/hypermesh/tests/test_schema_startup_postgres.py::test_organization_membership_changes
 
   operator-directory-postgres:
