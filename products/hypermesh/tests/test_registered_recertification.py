@@ -80,7 +80,8 @@ async def test_no_ordinary_foreign_stale_or_unassigned_work(recovering,change):
     store,device,headers,http_client=recovering
     assigned(store,device,**change)
     response=await http_client.get('/api/v1/hypermesh/agent/jobs',params={'device_id':str(device.id)},headers=headers)
-    assert response.status_code==403,response.text
+    assert response.status_code == 204, response.text
+    assert response.content == b""
 
 
 def sample(store,device,job):
@@ -120,7 +121,8 @@ async def test_recovery_does_not_preempt_a_live_lease(recovering):
     store.leases_for(device.tenant_id)[lease.id]=lease
     job=assigned(store,device)
     response=await http_client.get('/api/v1/hypermesh/agent/jobs',params={'device_id':str(device.id)},headers=headers)
-    assert response.status_code==403
+    assert response.status_code == 204, response.text
+    assert response.content == b""
     assert store.jobs_for(device.tenant_id)[job.id].status is JobStatus.PENDING
     assert store.leases_for(device.tenant_id)[lease.id].status is LeaseStatus.ACTIVE
 
@@ -133,7 +135,8 @@ async def test_recovery_preserves_a_pending_model_pull_disk_hold(recovering,monk
     monkeypatch.setattr(lab_pull_disk,'reported_disk_space',lambda *_:(0,0))
     monkeypatch.setattr(lab_pull_disk,'_emit_hold',lambda *_:None)
     response=await http_client.get('/api/v1/hypermesh/agent/jobs',params={'device_id':str(device.id)},headers=headers)
-    assert response.status_code==403
+    assert response.status_code == 204, response.text
+    assert response.content == b""
     assert 'waiting on lab_pull' in store.jobs_for(device.tenant_id)[job.id].dispatch_skip_reason
 
 
@@ -185,3 +188,13 @@ async def test_recovery_samples_cannot_reprice_catalog_before_pass(recovering,ve
     # A later ordinary refresh must not pick up the staged recovery sample.
     refresh_catalog_tokens(recovered,device.tenant_id,CATALOG_LLAMA_8B,incoming_qualifies=True)
     assert recovered.catalog_for(device.tenant_id)[CATALOG_LLAMA_8B].tokens_per_sec!=999999
+
+
+async def test_empty_recovery_poll_is_idle_without_changing_qualification(recovering):
+    store, device, headers, client = recovering
+    response = await client.get(
+        "/api/v1/hypermesh/agent/jobs", params={"device_id": str(device.id)}, headers=headers
+    )
+    assert response.status_code == 204, response.text
+    assert response.content == b""
+    assert store.devices_for(device.tenant_id)[device.id].path_b_state is PathBState.SUSPENDED

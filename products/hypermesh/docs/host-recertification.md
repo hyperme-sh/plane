@@ -1,5 +1,10 @@
 # Recurring certification and software changes
 
+An authenticated Host with accepted intake awaiting recertification can poll
+only for its own eligible certification work. When no such work can dispatch,
+`GET /api/v1/hypermesh/agent/jobs` returns HTTP 204 with an empty body.
+This does not authorize ordinary work or an unassigned scorecard.
+
 The control plane renews a host's compact certification after 24 hours or a change
 in its reported software inventory. New placement and payment/start eligibility
 require a current certificate for that inventory. Existing lease commitments can
