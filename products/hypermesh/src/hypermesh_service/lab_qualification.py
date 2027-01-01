@@ -208,11 +208,11 @@ async def review_queue(request: Request, response: Response, before: uuid.UUID |
                 "next_cursor": str(rows[49].id) if len(rows) > 50 else None}
 
 
-async def bound_lab(session, tid, body):
+async def bound_lab(session, tid, body, *, machine=False):
     run = await session.scalar(select(cert.HypermeshOnboardingRun).where(
         cert.HypermeshOnboardingRun.tenant_id == tid, cert.HypermeshOnboardingRun.id == body.run_id,
         cert.HypermeshOnboardingRun.device_id == body.device_id,
-        cert.HypermeshOnboardingRun.registration_id == body.request_id,
+        cert.HypermeshOnboardingRun.registration_id == (None if machine else body.request_id),
     ).with_for_update())
     lab_run(run)
     if cert.sha(run.manifest) != run.manifest_sha256:
@@ -381,8 +381,16 @@ async def publish_recorded_reference(request, body, tenant, digest):
     # Persist completed_at and immutable measurements before the remote write.
     # A lost reply must replay the exact timestamp under the same run identity.
     async with cert.transaction(tenant) as session:
-        device, _ = await cert.authenticated_snapshot(session, tenant, digest, body, lock=True)
-        run = await bound_lab(session, tenant, body)
+        from hypermesh_service import native_certification as native
+
+        machine = isinstance(body, native.ResultRequest) and native.registration_key(body) is None
+        if machine:
+            device, current = await native.native_snapshot(session, tenant, digest, body, lock=True)
+            await native.inactive_native(session, tenant, device, current, None, automatic=True)
+            await cert.no_jobs_or_leases(session, tenant, device.id)
+        else:
+            device, _ = await cert.authenticated_snapshot(session, tenant, digest, body, lock=True)
+        run = await bound_lab(session, tenant, body, machine=machine)
         if run.approved_at is not None:
             return
         await reconcile_reference(session, request, device, run)
@@ -392,6 +400,12 @@ async def reconcile_reference(session, request, device, run):
     manifest = run.manifest
     protocol = manifest.get("measurement_protocol")
     reference = None
+    if run.registration_id is None:
+        from hypermesh_service.native_certification import check_machine_catalog, managed_halo_recovery
+
+        if not managed_halo_recovery(device) or run.agent_claim_id != run.id:
+            raise HTTPException(409, "Managed Halo enrollment changed")
+        check_machine_catalog(device, manifest["catalog_id"])
     if protocol:
         from hypermesh_service.native_certification import VULKAN_PROTOCOL, program, runtime_policy, vulkan_policy
 
@@ -421,12 +435,22 @@ async def inspect(request: Request, run_id: uuid.UUID, response: Response):
         return review_row(run)
 
 
+def qualification_identity(device, run):
+    if run.registration_id is not None:
+        return (device.path_a or {}).get("identity") == str(run.registration_id)
+    from hypermesh_service.native_certification import managed_halo_recovery
+
+    return (run.agent_claim_id == run.id and managed_halo_recovery(device)
+            and device.path_a.get("intake_result") == "accepted"
+            and device.path_a.get("identity") == device.serial)
+
+
 def prepared_intake(device, run, reviewer, reviewed_at):
     # Preserve the exact enrollment binding when reconciling published measurements.
     if (device.id != run.device_id or device.tenant_id != run.tenant_id
             or device.class_id != run.manifest.get("class_id")
             or not device.enrolled or device.archived_at is not None
-            or (device.path_a or {}).get("identity") != str(run.registration_id)
+            or not qualification_identity(device, run)
             or run.manifest.get("purpose") != PURPOSE or run.state != "passed"
             or not reviewed_at or not reviewer
             or cert.sha(run.manifest) != run.manifest_sha256 or not run.evidence):
