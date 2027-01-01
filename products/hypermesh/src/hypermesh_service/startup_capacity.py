@@ -1,10 +1,11 @@
 """Read-only TEST inventory for the startup consumers' two catalog targets."""
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import logging
 import os
+import re
 import sys
 from uuid import UUID
 
@@ -300,13 +301,32 @@ def heartbeat_status(store, devices, alias, state, now):
     return "stale" if device_is_heartbeat_stale(store, device, now=now) else "current"
 
 
+def halo_build(store, devices, alias, now):
+    device = next(d for d in devices if d.archived_at is None and d.host_name == alias)
+    health = store.device_health_for(TENANT).get(device.id)
+    if (health is None or health.tenant_id != TENANT or health.device_id != device.id
+            or health.build_channel != "test" or not health.build_number
+            or health.build_version != f"0.0.{health.build_number}"
+            or not re.fullmatch("[0-9a-f]{40}", health.build_commit or "")):
+        return None
+    seen = health.received_at
+    if not timedelta(0) <= now - (seen if seen.tzinfo else seen.replace(tzinfo=UTC)) <= timedelta(minutes=2):
+        return None
+    return f"{health.build_version} {health.build_commit} {device.path_b_state.value}"
+
+
 def lab_report(store, devices, declared, *, now):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
     for alias, hardware in CLASSES.items():
         state = lab_state(devices, alias, hardware) if alias in declared else "undeclared"
         yield f"TEST lab {hardware} {state}"
-        yield f"TEST heartbeat {hardware} {heartbeat_status(store, devices, alias, state, now)}"
+        heartbeat = heartbeat_status(store, devices, alias, state, now)
+        yield f"TEST heartbeat {hardware} {heartbeat}"
+        if alias in ("halo395-1", "halo495-1") and state == "lab" and heartbeat == "current":
+            build = halo_build(store, devices, alias, now)
+            if build:
+                yield f"TEST halo-build {hardware} {build}"
     for catalog in CATALOGS:
         entry = store.catalog_for(TENANT).get(catalog)
         state = "registered" if entry and entry.benchmark_revision else "no_revision"

@@ -497,3 +497,11 @@ agent and releases the reservation. This operation never changes the reboot
 flag, grants a lease or certifies the host. Certification requires the updated
 collector and its own exclusive reservation after maintenance. An ordinary
 `acquire` continues to respect the reboot condition.
+
+### TEST Halo build observation
+
+Startup inventory emits an optional `TEST halo-build <class> <version> <commit> <state>`
+line for each uniquely enrolled Halo with a current heartbeat and TEST health
+received in the last two minutes. Compare both versions and commits with the
+moving signed TEST release while the state is still uncertified. Missing rows
+provide no update evidence. This read never reserves capacity or starts certification.
