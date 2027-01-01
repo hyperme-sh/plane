@@ -64,6 +64,15 @@ def _configure_service_logging() -> None:
     service_logger.propagate = True
 
 
+def _session_engines(url):
+    # Middleware keeps a tenant transaction open across the handler. Give
+    # nested transactions an independent pool so outer requests cannot
+    # occupy all of their connections. Keep in-memory SQLite on one engine.
+    engine = create_async_engine(url)
+    outer = create_async_engine(url) if str(url).startswith("postgresql") else engine
+    return engine, outer
+
+
 def create_app(
     *,
     test_event_sink: list | None = None,
@@ -227,13 +236,10 @@ def create_app(
             )
         app.state.pricing_round_stop = pricing_stop
         app.state.pricing_round_task = pricing_task
-        engine = None
+        engine = outer = None
         if enable_db_middleware:
-            # The tenant transaction stays open while handlers acquire independent
-            # sessions. Allow a nested checkout even when all idle slots are in use.
-            url = normalize_database_url(settings.database_url)
-            options = {"max_overflow": -1} if str(url).startswith("postgresql") else {}
-            engine = create_async_engine(url, **options)
+            engine, outer = _session_engines(normalize_database_url(settings.database_url))
+            app.state.request_session_maker = async_sessionmaker(outer, expire_on_commit=False, autoflush=False)
             maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
             configure_session_maker(maker)
             app.state.async_engine = engine
@@ -401,6 +407,8 @@ def create_app(
                 await agent_updates.aclose()
             if neutral is not None and hasattr(neutral.backend,'aclose'):
                 await neutral.backend.aclose()
+            if outer is not None and outer is not engine:
+                await outer.dispose()
             if engine is not None:
                 await engine.dispose()
             billing_engine = getattr(app.state, "hm_billing_engine", None)

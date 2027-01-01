@@ -127,3 +127,24 @@ def test_violation_guard_checkout_fails_fast(monkeypatch):
             pytest.fail("unexpected enforcement")
     assert error.value.status_code == 503
     factory.assert_called_once_with("postgresql://example/plane", pool_timeout=0)
+
+
+@pytest.mark.parametrize("url, separate", [
+    ("postgresql+asyncpg://example/plane", True),
+    ("sqlite+aiosqlite:///:memory:", False),
+])
+def test_outer_transaction_leaves_nested_pool_available(url, separate):
+    from unittest.mock import patch
+    from hypermesh_service.app import _session_engines
+
+    created = []
+
+    def create(target):
+        assert target == url
+        created.append(object())
+        return created[-1]
+
+    with patch("hypermesh_service.app.create_async_engine", create):
+        handler, outer = _session_engines(url)
+    assert (handler is not outer) == separate
+    assert len(created) == (2 if separate else 1)

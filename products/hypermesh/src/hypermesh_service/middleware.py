@@ -152,7 +152,7 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
             self._discovery_admission.release()
 
     async def _dispatch_transaction(self, request: Request, call_next):
-        maker = get_session_maker()
+        maker = getattr(request.app.state, "request_session_maker", None) or get_session_maker()
         async with maker() as session:
             token = set_db_session(session)
             try:
