@@ -149,6 +149,7 @@
     "payment_outcome_inbox": "other_owner_or_payload",
     "payment_provider_settings": "other_owner_or_payload",
     "payment_settlement_intents": "other_owner_or_payload",
+    "payment_usd_events": "other_owner_or_payload",
     "plane_ai_budget_audit": "other_owner_or_payload",
     "plane_ai_entitlements": "other_owner_or_payload",
     "plane_ai_usage": "other_owner_or_payload",
