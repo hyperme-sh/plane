@@ -483,3 +483,17 @@ agent-claimed native Halo Vulkan certificates. Each plan, reservation and result
 rechecks the machine token, declared slot, lab authority and active hold. Browser
 registration IDs keep the installer path. A device secret cannot authorize this
 machine request. No first-reference or manual operation is available on that path.
+
+### Update the legacy TEST Halo before certification
+
+The signed controller action `recover-287` requests exclusive maintenance
+for HALO395-1 or HALO495-1. The latest tenant and device health row must
+report TEST 0.0.287, zero lease containers and a heartbeat within two minutes.
+Only the reboot condition may remain. A pause, suspension, selling hold,
+live lease, pending job or shared reservation still prevents staging.
+
+Host-health verifies the signed moving TEST release, updates the dedicated
+agent and releases the reservation. This operation never changes the reboot
+flag, grants a lease or certifies the host. Certification requires the updated
+collector and its own exclusive reservation after maintenance. An ordinary
+`acquire` continues to respect the reboot condition.
