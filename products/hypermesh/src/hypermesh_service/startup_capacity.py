@@ -116,8 +116,10 @@ def snapshot(env, *, fleet=False):
             source = SqlPersistSession(lambda: nullcontext(session))
             rows = source.load_rows_snapshot(TABLES, TENANT)
             shapes = {}
+            maintenance = {}
             if fleet and env.get("PLANE_TEST_MANAGED_LABS"):
                 shapes = shape_inventory(session, rows["devices"])
+                maintenance = maintenance_inventory(session, rows["devices"])
             reserved = source.reserved_lab_devices(TENANT)
             # Read before bindings switches the transaction to recipient tenants.
             benchmarks = {}
@@ -131,6 +133,8 @@ def snapshot(env, *, fleet=False):
                 states["recipients"] = delegation_bindings(session, env)
                 if shapes and states["marketplace"] == "active":
                     states["shapes"] = shapes
+                if maintenance and states["marketplace"] == "active":
+                    states["maintenance"] = maintenance
     finally:
         engine.dispose()
     return HypermeshStore(Inventory(rows, reserved)), states
@@ -237,6 +241,25 @@ def lab_state(devices, alias, hardware):
     if not device.last_heartbeat_at:
         return "heartbeat_missing"
     return "lab" if device.lab else "not_lab"
+
+
+def maintenance_inventory(session, rows):
+    from hypermesh_service.lab_controller import maintenance_blockers
+    from hypermesh_service.managed_lab_fixture import CLASSES, aliases
+    from hypermesh_service.persist import _device_from_row
+
+    devices = [_device_from_row(row) for row in rows.values()]
+    devices = [d for d in devices if d.tenant_id == TENANT and d.archived_at is None]
+    results = {}
+    for alias in aliases():
+        if alias not in ("halo395-1", "halo495-1", "macmini-1"):
+            continue
+        hardware = CLASSES[alias]
+        if lab_state(devices, alias, hardware) != "lab":
+            continue
+        device = next(d for d in devices if d.host_name == alias)
+        results[hardware] = maintenance_blockers(session, device, alias) or ["no_local_blocker"]
+    return results
 
 
 def shape_inventory(session, rows):
@@ -435,11 +458,14 @@ def report(store, bindings, *, fleet=False):
     if fleet and recipients is not None:
         lines.extend(delegation_report(store, states["marketplace"], recipients, eligible, certified, now))
     shapes = states.pop("shapes", {})
+    maintenance = states.pop("maintenance", {})
     if fleet:
         if os.environ.get("PLANE_TEST_MANAGED_LABS") and states["marketplace"] == "active":
             from hypermesh_service.managed_lab_fixture import aliases
             declared = aliases()
             lines.extend(lab_report(store, devices, declared, now=now))
+            for hardware, reasons in maintenance.items():
+                lines.extend(f"TEST maintenance {hardware} {reason}" for reason in reasons)
             lines.extend(placement_details(store, devices, declared, eligible, certified, exclusions, now))
             lines.extend(f"TEST shape {hardware} {status}" for hardware, status in shapes.items())
         hosts = [d for d in devices if d.role == PlaneRole.HOST and d.archived_at is None]

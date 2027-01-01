@@ -193,32 +193,42 @@ class MaintenanceRequest(LabRequest):
                 f"{self.device_id}/{self.operation}/{self.action}/{self.issued}").encode()
 
 
-def reserve_maintenance(session, row, body, capacity):
+def maintenance_blockers(session, row, alias):
+    """Local reasons only. The shared slot still requires an atomic reservation."""
     from hypermesh_service.models import HypermeshJob, HypermeshLease
     from hypermesh_service.domain.models import LeaseStatus
 
+    reasons = []
+    if not row.enrolled or not row.lab or row.host_name != alias:
+        reasons.append("registration")
+    if row.sell_state not in ("selling", "n/a"):
+        reasons.append("sell_state")
+    if row.leaser_selling_hold or row.admin_selling_hold:
+        reasons.append("selling_hold")
+    if row.reboot_required:
+        reasons.append("reboot_required")
+    if row.path_b_state == "suspended":
+        reasons.append("suspended")
+    for model, busy, reason in (
+        (HypermeshLease, HypermeshLease.status.notin_(
+            (LeaseStatus.ENDED, LeaseStatus.FAILED, LeaseStatus.REFUNDED)), "live_lease"),
+        (HypermeshJob, HypermeshJob.status == "pending", "pending_job"),
+    ):
+        if session.scalar(select(model.id).where(
+                model.tenant_id == row.tenant_id, model.device_id == row.id, busy).limit(1)):
+            reasons.append(reason)
+    return reasons
+
+
+def reserve_maintenance(session, row, body, capacity):
     if row.id != body.device_id or not body.operation.int or not 0 <= time.time() - body.issued < 60:
         raise HTTPException(409, "Expected current TEST device and operation")
     if capacity is None or (row.tenant_id, row.id) not in capacity.devices:
         raise HTTPException(503, "TEST shared capacity unavailable")
     action = body.action
-    if action == "acquire":
-        if (not row.enrolled or not row.lab or row.host_name != body.alias
-                or row.sell_state not in ("selling", "n/a") or row.leaser_selling_hold
-                or row.admin_selling_hold or row.reboot_required or row.path_b_state == "suspended"):
-            action = "busy"
-        for model, busy in (
-            (HypermeshLease, HypermeshLease.status.notin_((LeaseStatus.ENDED, LeaseStatus.FAILED, LeaseStatus.REFUNDED))),
-            (HypermeshJob, HypermeshJob.status == "pending"),
-            # Halo plans take shared certification capacity at dispatch.
-            # Mac fleet jobs reserve a lease. A plan alone is not active work.
-        ):
-            if session.scalar(select(model.id).where(
-                    model.tenant_id == row.tenant_id, model.device_id == row.id, busy).limit(1)):
-                # A preceding acquire reply may have been lost. Never tell
-                # the caller to discard an operation that holds the slot.
-                action = "busy"
-                break
+    if action == "acquire" and maintenance_blockers(session, row, body.alias):
+        # A lost acquire reply may have left this operation holding the slot.
+        action = "busy"
     status = capacity.maintenance(row.tenant_id, row.id, body.operation, action)
     if status not in (("held", "occupied") if body.action == "acquire" else ("released",)):
         raise HTTPException(409, "Incompatible TEST maintenance operation")

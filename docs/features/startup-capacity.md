@@ -232,3 +232,15 @@ or `transaction`. Inventory includes heartbeat sampling. Checkout includes
 connection validation. Transaction includes scoped participant discovery.
 An HTTP timeout without a response still requires checking the guest process
 and Plane event loop. A timeout does not establish a missing migration.
+
+### TEST recovery occupancy
+
+For each declared, enrolled Halo or Mac mini lab slot, the fleet report emits
+`TEST maintenance <hardware> <reason>` for each local condition that would
+block maintenance. The read-only inventory checks the same host posture,
+selling holds, reboot flag, suspension, live leases and pending jobs as the
+controller. It prints no device, lease or job identifiers.
+
+`no_local_blocker` describes the snapshot only. The controller still has to
+reserve the physical slot. Another participant can hold that slot even when
+all local checks pass. Never release a reservation based on this report.

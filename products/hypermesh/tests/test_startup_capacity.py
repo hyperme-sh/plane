@@ -686,3 +686,35 @@ def test_probe_deadline_does_not_queue_or_reuse_a_late_result(monkeypatch):
         assert (await probe.readiness(request)).status_code == 204
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("pending,expected", [(False, ["no_local_blocker"]), (True, ["pending_job"])])
+def test_maintenance_inventory_is_read_only_and_scoped(rows, monkeypatch, pending, expected):
+    from hypermesh_service import managed_lab_fixture
+
+    alias = "halo395-1"
+    hardware = managed_lab_fixture.CLASSES[alias]
+    host = rows["devices"]["host"]
+    host.update(serial="managed-fleet:shared:" + alias, host_org_id=capacity.PRIMARY, lab=True,
+                host_name=alias, class_id=hardware)
+    monkeypatch.setenv("PLANE_TEST_MANAGED_LABS", json.dumps([alias]))
+    monkeypatch.setattr(managed_lab_fixture, "aliases", lambda: [alias])
+    session = MagicMock()
+    session.scalar.side_effect = [None, uuid4() if pending else None]
+    results = capacity.maintenance_inventory(session, rows["devices"])
+    assert results == {hardware: expected}
+    for call in session.scalar.call_args_list:
+        query = call.args[0]
+        assert query.is_select
+        values = query.compile().params.values()
+        assert host["id"] in values and TENANT in values
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    states = dict(STATES, maintenance=results)
+    lines = capacity.report(store, states, fleet=True).splitlines()
+    assert [s for s in lines if s.startswith("TEST maintenance ")] == [
+        f"TEST maintenance {hardware} {expected[0]}"]
+    assert "TEST maintenance " not in capacity.report(store, states)
+    session.reset_mock()
+    assert not capacity.maintenance_inventory(session, {"host": host | {"tenant_id": uuid4()}})
+    assert not capacity.maintenance_inventory(session, {"host": host, "other": host | {"id": uuid4()}})
+    session.scalar.assert_not_called()
