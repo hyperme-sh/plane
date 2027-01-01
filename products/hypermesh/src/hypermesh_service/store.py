@@ -1205,6 +1205,8 @@ class HypermeshStore:
         return None
 
     def gateway_by_secret(self, tenant_id: uuid.UUID, secret: str) -> GatewayRecord | None:
+        # A separate Plane owner job can register the Gateway after startup.
+        self.reload_gateways(tenant_id)
         for gateway in self.gateways_for(tenant_id).values():
             if gateway.secret_hash and gateway_secret_matches(secret, gateway.secret_hash):
                 return gateway
