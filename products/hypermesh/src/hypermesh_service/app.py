@@ -229,7 +229,11 @@ def create_app(
         app.state.pricing_round_task = pricing_task
         engine = None
         if enable_db_middleware:
-            engine = create_async_engine(normalize_database_url(settings.database_url))
+            # The tenant transaction stays open while handlers acquire independent
+            # sessions. Allow a nested checkout even when all idle slots are in use.
+            url = normalize_database_url(settings.database_url)
+            options = {"max_overflow": -1} if str(url).startswith("postgresql") else {}
+            engine = create_async_engine(url, **options)
             maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
             configure_session_maker(maker)
             app.state.async_engine = engine

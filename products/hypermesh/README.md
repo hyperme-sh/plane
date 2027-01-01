@@ -418,7 +418,7 @@ Ticket signing requires `HYPERMESH_TICKET_ED25519_PRIVATE_KEY_FILE`; self-host c
 
 ### PostgreSQL connections
 
-Plane uses native driver pools. Persistence, billing and relays share the primary engine.
+The PostgreSQL HTTP pool permits overflow so handlers can open nested transactions while middleware holds tenant sessions. Persistence, billing and relays share the primary engine.
 
 
 ## Tests
