@@ -4,29 +4,46 @@ import os
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from hypermesh_service.domain.models import (
-    GatewayRecord,
-    PlaneRole,
-    gateway_secret_matches,
-    gateway_secret_prefix,
-    hash_gateway_secret,
-)
-from hypermesh_service.persist import SqlPersistSession
-from hypermesh_service.platform_identity import FYBER_TEST_GATEWAY_ID, MARKETPLACE_TENANT_ID
-from hypermesh_service.store import HypermeshStore
+if TYPE_CHECKING:
+    from hypermesh_service.store import HypermeshStore
 
 NAME = "fyber-production-gateway"
 
 
-def register(store: HypermeshStore, credential: str) -> uuid.UUID:
+class InvalidSetting(ValueError):
+    """Only the setting name may appear in the job log."""
+
+
+def validate_settings(credential: str) -> None:
+    if os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "production":
+        raise InvalidSetting("HYPERMESH_DEPLOYMENT_TIER")
+    # The tenancy module parses the UUID on import.
+    try:
+        uuid.UUID(os.getenv("MARKETPLACE_TENANT_ID", ""))
+    except ValueError:
+        raise InvalidSetting("MARKETPLACE_TENANT_ID") from None
+    from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID
+
+    if os.getenv("MARKETPLACE_TENANT_ID") != str(MARKETPLACE_TENANT_ID):
+        raise InvalidSetting("MARKETPLACE_TENANT_ID")
+    if not re.fullmatch(r"hm_gw_[A-Za-z0-9_-]{32}", credential):
+        raise InvalidSetting("HYPERMESH_GATEWAY_SERVICE_SECRET")
+
+
+def register(store: "HypermeshStore", credential: str) -> uuid.UUID:
+    validate_settings(credential)
+    from hypermesh_service.domain.models import (
+        GatewayRecord,
+        PlaneRole,
+        gateway_secret_matches,
+        gateway_secret_prefix,
+        hash_gateway_secret,
+    )
+    from hypermesh_service.platform_identity import FYBER_TEST_GATEWAY_ID, MARKETPLACE_TENANT_ID
+
     tenant = MARKETPLACE_TENANT_ID
-    if (
-        os.getenv("HYPERMESH_DEPLOYMENT_TIER") != "production"
-        or os.getenv("MARKETPLACE_TENANT_ID") != str(tenant)
-        or not re.fullmatch(r"hm_gw_[A-Za-z0-9_-]{32}", credential)
-    ):
-        raise ValueError("Expected production marketplace and Gateway credential")
     with store.tunnel_allocation_lock(tenant):
         store.reload_gateways(tenant)
         registry = store.gateways_for(tenant)
@@ -66,14 +83,21 @@ def register(store: HypermeshStore, credential: str) -> uuid.UUID:
 
 def main() -> None:
     try:
-        url = os.environ["DATABASE_URL"]
+        url = os.getenv("DATABASE_URL", "")
         if not url.startswith(("postgresql://", "postgresql+psycopg://", "postgresql+asyncpg://")):
-            raise ValueError("Expected PostgreSQL")
+            raise InvalidSetting("DATABASE_URL")
+        credential = os.getenv("HYPERMESH_GATEWAY_SERVICE_SECRET", "")
+        validate_settings(credential)
+        from hypermesh_service.persist import SqlPersistSession
+        from hypermesh_service.store import HypermeshStore
+
         persist = SqlPersistSession.from_url(url, pool_size=2)
         try:
-            gateway_id = register(HypermeshStore(persist), os.environ["HYPERMESH_GATEWAY_SERVICE_SECRET"])
+            gateway_id = register(HypermeshStore(persist), credential)
         finally:
             persist.dispose()
+    except InvalidSetting as exc:
+        raise SystemExit(f"Missing or invalid {exc}") from None
     except Exception:
         raise SystemExit("Plane Gateway registration failed") from None
     print(f"Registered marketplace Gateway {gateway_id}")

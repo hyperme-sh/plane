@@ -56,3 +56,21 @@ def test_fixture_cannot_supply_the_production_credential(production, monkeypatch
     original = store.gateways_for(MARKETPLACE_TENANT_ID)[FYBER_TEST_GATEWAY_ID]
     assert register(store, new_gateway_secret()) != FYBER_TEST_GATEWAY_ID
     assert store.gateways_for(MARKETPLACE_TENANT_ID)[FYBER_TEST_GATEWAY_ID] == original
+
+
+@pytest.mark.parametrize("key", [
+    "DATABASE_URL", "HYPERMESH_GATEWAY_SERVICE_SECRET", "MARKETPLACE_TENANT_ID", "HYPERMESH_DEPLOYMENT_TIER",
+])
+@pytest.mark.parametrize("value", [None, "invalid-private-value"])
+def test_command_reports_setting_name_only(production, monkeypatch, key, value):
+    from hypermesh_service.register_gateway import main
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/plane")
+    monkeypatch.setenv("HYPERMESH_GATEWAY_SERVICE_SECRET", new_gateway_secret())
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert str(error.value) == f"Missing or invalid {key}"
