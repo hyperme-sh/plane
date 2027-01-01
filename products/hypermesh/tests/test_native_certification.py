@@ -648,7 +648,7 @@ async def test_reviewed_halo_catalog_is_separate_and_never_overwrites(hardware):
     from unittest.mock import AsyncMock, Mock
     from hypermesh_service import benchmark_fixture as fixture
     draft = next(row for row in fixture.initial_drafts() if row["classes"] == [hardware])
-    session = Mock(scalar=AsyncMock(return_value=None))
+    session = Mock(execute=AsyncMock(), scalar=AsyncMock(return_value=None))
     tenant = uuid.uuid4()
     await fixture.native_catalog(session, tenant, SimpleNamespace(**draft))
     entry = session.add.call_args.args[0]
