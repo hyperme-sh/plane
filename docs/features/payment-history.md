@@ -120,8 +120,10 @@ Payment posts billing_record_id, organization_id, user_id and subject to
 /api/v1/hypermesh/internal/payments/{tenant}/usd-status with PLANE_PAYMENT_USD_STATUS_TOKEN.
 The read-only snapshot echoes those identities and tenant_id. A null payment
 means the record is missing or outside the USD lease scope. Principal mismatch
-returns 403 and inconsistent frozen bindings return 409. Only status, IDs and
-cent amounts leave Plane. Migration 0079 provisions tenant-bound card attempts.
+returns 403 and inconsistent frozen bindings return 409. The attempt must
+carry a valid payment intent ID if present and match any intent ID already
+recorded on the bill. A conflict returns 409 without exposing either value.
+Only status, IDs and cent amounts leave Plane. Migration 0079 provisions tenant-bound card attempts.
 It does not import legacy Payment data, open cards or contact a provider.
 
 ### USD and USDC obligations
