@@ -2137,17 +2137,24 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
         )
 
         category = certification_block_category(store, updated, now=now)
+        from hypermesh_service.recertification import reboot_certification_current
+
+        recovering = updated.reboot_required and updated.class_id in VULKAN_CLASSES
+        current = (reboot_certification_current(updated, now=now) if recovering
+                   else certification_current(updated, now=now))
         native_due = bool(
             certifications_enabled and shape_signature and updated.observed_environment_hash
             and (updated.class_id == DARWIN_LAB_CLASS_ID or updated.class_id in VULKAN_CLASSES)
             and (updated.sell_state in ("paused", "n/a", "selling") or updated.reboot_required)
             and not placement_blocked(updated)
-            and not certification_current(updated, now=now)
+            and not current
             and not occupied_for_certification(store, updated)
         )
         return AgentHeartbeatResponse(
             device_id=updated.id,
             native_certification_due=native_due,
+            reboot_certification_current=bool(recovering and current and certifications_enabled
+                                              and shape_signature and not placement_blocked(updated)),
             hardware_shape_signature=shape_signature,
             hardware_shape_approved=shape_approved,
             path_b_state=updated.path_b_state,
