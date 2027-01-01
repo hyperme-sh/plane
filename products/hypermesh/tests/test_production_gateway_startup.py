@@ -1,10 +1,14 @@
 """Production Plane refuses TEST gateway fallbacks at startup."""
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 
+from hypermesh_service.domain.models import GatewayRecord, PlaneRole
+from hypermesh_service.domain.models import DEFAULT_WG_ENDPOINT, WG_OVERLAY_NET
 from hypermesh_service.platform_identity import FYBER_TEST_GATEWAY_ID, MARKETPLACE_TENANT_ID
 from hypermesh_service.store import new_seeded_store
+from hypermesh_service.tunnels import allocate_tunnel, generate_wg_keypair
 
 _PRODUCTION_ENV = {
     "HYPERMESH_DEPLOYMENT_TIER": "production",
@@ -50,3 +54,25 @@ def test_test_tier_still_seeds_test_gateway(monkeypatch):
 def test_production_does_not_seed_test_gateway(monkeypatch, production_env):
     store = new_seeded_store()
     assert FYBER_TEST_GATEWAY_ID not in store.gateways_for(MARKETPLACE_TENANT_ID)
+
+
+def test_non_marketplace_production_tunnel_uses_production_wireguard(monkeypatch, production_env):
+    store = new_seeded_store()
+    tenant_id = uuid.uuid4()
+    _, public = generate_wg_keypair()
+    gateway = GatewayRecord(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="tenant-gateway",
+        role=PlaneRole.GATEWAY,
+        wg_public_key=public,
+        created_at=datetime.now(UTC),
+    )
+    store.gateways_for(tenant_id)[gateway.id] = gateway
+    tunnel = allocate_tunnel(
+        store, tenant_id=tenant_id, lease_id=uuid.uuid4(), device_id=uuid.uuid4(),
+    )
+    assert tunnel.endpoint == "wireguard.example.com:51820"
+    assert tunnel.endpoint != DEFAULT_WG_ENDPOINT
+    assert WG_OVERLAY_NET not in tunnel.allowed_ips
+    assert tunnel.client_address.startswith("10.78.")

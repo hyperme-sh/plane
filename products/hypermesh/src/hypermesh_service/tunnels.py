@@ -88,12 +88,11 @@ def production_marketplace_wireguard_route() -> tuple[str, IPv4Network]:
 
 
 def production_wireguard_route(tenant_id: uuid.UUID) -> tuple[str, IPv4Network] | None:
-    if tenant_id != MARKETPLACE_TENANT_ID:
-        return None
     if os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "production":
-        configured_primary_gateway_id()
+        if tenant_id == MARKETPLACE_TENANT_ID:
+            configured_primary_gateway_id()
         return production_marketplace_wireguard_route()
-    if configured_primary_gateway_id() is None:
+    if tenant_id != MARKETPLACE_TENANT_ID or configured_primary_gateway_id() is None:
         return None
     return production_marketplace_wireguard_route()
 
