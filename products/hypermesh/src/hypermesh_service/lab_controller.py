@@ -187,7 +187,7 @@ class MaintenanceRequest(LabRequest):
     alias: Literal["halo395-1", "halo495-1", "macmini-1", "agx64-1", "j4012-1"]
     device_id: UUID
     operation: UUID
-    action: Literal["acquire", "first-start", "release"]
+    action: Literal["acquire", "first-start", "recover-287", "release"]
 
     def message(self):
         return (f"plane-lab-maintenance-v1/{TENANT}/{PRIMARY}/{self.alias}/"
@@ -223,18 +223,32 @@ def maintenance_blockers(session, row, alias, *, first_start=False):
     return reasons
 
 
+def legacy_halo_update(session, row, alias, blockers):
+    """Only the signed updater may reserve a reboot-held, idle TEST Halo."""
+    from datetime import UTC, datetime, timedelta
+    from hypermesh_service.models import HypermeshDeviceHealth
+
+    if alias not in ("halo395-1", "halo495-1") or any(b != "reboot_required" for b in blockers):
+        return False
+    health = session.scalar(select(HypermeshDeviceHealth).where(
+        HypermeshDeviceHealth.tenant_id == row.tenant_id, HypermeshDeviceHealth.device_id == row.id))
+    return (health is not None and health.build_channel == "test" and health.build_number == 287
+            and health.build_version == "0.0.287" and health.lease_container_count == 0
+            and timedelta(0) <= datetime.now(UTC) - health.received_at <= timedelta(minutes=2))
+
+
 def reserve_maintenance(session, row, body, capacity):
     if row.id != body.device_id or not body.operation.int or not 0 <= time.time() - body.issued < 60:
         raise HTTPException(409, "Expected current TEST device and operation")
     if capacity is None or (row.tenant_id, row.id) not in capacity.devices:
         raise HTTPException(503, "TEST shared capacity unavailable")
-    action = body.action
-    if action == "first-start":
-        action = "acquire"
-    if action == "acquire" and maintenance_blockers(
-            session, row, body.alias, first_start=body.action == "first-start"):
-        # A lost acquire reply may have left this operation holding the slot.
-        action = "busy"
+    action = "release"
+    if body.action != "release":
+        blockers = maintenance_blockers(session, row, body.alias, first_start=body.action == "first-start")
+        eligible = (legacy_halo_update(session, row, body.alias, blockers)
+                    if body.action == "recover-287" else not blockers)
+        # Busy still resolves a lost acquire reply for this exact operation.
+        action = "acquire" if eligible else "busy"
     status = capacity.maintenance(row.tenant_id, row.id, body.operation, action)
     if status not in (("held", "occupied") if body.action != "release" else ("released",)):
         raise HTTPException(409, "Incompatible TEST maintenance operation")

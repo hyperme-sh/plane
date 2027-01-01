@@ -2,7 +2,7 @@ import base64
 import time
 from types import SimpleNamespace
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -249,3 +249,40 @@ def test_maintenance_reports_overlapping_reasons_without_reserving():
     session.scalar.side_effect = [uuid4(), uuid4()]
     assert lab.maintenance_blockers(session, row, row.host_name) == [
         "sell_state", "selling_hold", "reboot_required", "suspended", "live_lease", "pending_job"]
+
+
+@pytest.mark.parametrize("alias", ["halo395-1", "halo495-1"])
+def test_signed_legacy_update_reserves_without_clearing_reboot(alias):
+    row = SimpleNamespace(id=uuid4(), tenant_id=UUID(lab.TENANT), host_name=alias, enrolled=True,
+                          lab=True, leaser_selling_hold=False, admin_selling_hold=False, reboot_required=True,
+                          path_b_state="uncertified", sell_state="n/a")
+    body = lab.MaintenanceRequest(alias=alias, device_id=row.id, issued=int(time.time()),
+                                  operation=uuid4(), action="recover-287", signature="")
+    health = dict(build_channel="test", build_version="0.0.287", build_number=287,
+                  received_at=datetime.now(UTC), lease_container_count=0)
+    session = Mock()
+    capacity = Mock(devices={(row.tenant_id, row.id)})
+
+    def reserve(expected, result="held", *, lease=None, job=None, **changes):
+        session.scalar.side_effect = [lease, job, SimpleNamespace(**(health | changes))]
+        capacity.maintenance.return_value = result
+        response = lab.reserve_maintenance(session, row, body, capacity)
+        capacity.maintenance.assert_called_with(row.tenant_id, row.id, body.operation, expected)
+        assert row.reboot_required
+        return response
+
+    assert b"/recover-287/" in body.message()
+    assert body.model_copy(update={"action": "acquire"}).message() != body.message()
+    assert reserve("acquire") == ("held", True)
+    assert reserve("acquire", "occupied") == ("occupied", False)
+    for change in (dict(build_channel="prod"), dict(build_number=319), dict(build_version="0.0.319"),
+                   dict(received_at=datetime.now(UTC) - timedelta(minutes=3)), dict(lease_container_count=1),
+                   dict(lease_container_count=None), dict(lease=uuid4()), dict(job=uuid4())):
+        assert reserve("busy", **change) == ("held", False)
+    for field, value in (("admin_selling_hold", True), ("leaser_selling_hold", True), ("lab", False),
+                         ("enrolled", False), ("sell_state", "paused"), ("path_b_state", "suspended")):
+        with patch.object(row, field, value):
+            assert reserve("busy", "occupied") == ("occupied", False)
+    assert not lab.legacy_halo_update(session, row, "macmini-1", [])
+    body.action = "acquire"
+    assert reserve("busy") == ("held", False)
