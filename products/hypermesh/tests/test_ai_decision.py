@@ -485,6 +485,7 @@ async def test_mixed_metering_still_records_customer_tokens(decision_engine, mon
         usage = db.execute(text("SELECT input_tokens FROM plane_ai_usage")).scalar()
         flags = db.execute(text("SELECT customer_key FROM plane_ai_decision_usage")).scalar()
     assert usage == 200_000
+    assert await journal.hourly_cost_usd(tenant, CALLER_A, DECISION_CLASS, request_id) == 0
     assert flags is True
 
 
@@ -791,3 +792,43 @@ async def test_unknown_or_expired_task_never_admitted(decision_engine, monkeypat
     with pytest.raises(ReviewError, match="not_found"):
         await journal.begin_attempt(*key, attempt=1, platform_only=False, hourly_internal=True)
     assert (await journal.read(*key))["attempts_started"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other_mode", ["platform_only", "customer_key", "token", "hourly_internal"])
+async def test_hourly_cost_uses_only_hourly_attempts(decision_engine, monkeypatch, other_mode):
+    from sqlalchemy import text
+
+    engine, dsn = decision_engine
+    monkeypatch.setenv(
+        "AI_REVIEW_MODEL_COSTS_JSON",
+        json.dumps({"default": {"input_per_million": "1", "output_per_million": "0"}}),
+    )
+    tenant, request_id = uuid.uuid4(), uuid.uuid4()
+    key = (tenant, CALLER_A, DECISION_CLASS, request_id)
+    journal = PostgresDecisionJournal(dsn)
+    await _prepare(journal, tenant, request_id, subject={"tenant_id": str(tenant), "user_id": str(uuid.uuid4())})
+    for attempt, mode, tokens in ((1, other_mode, 300_000), (2, "hourly_internal", 100_000)):
+        flags = {name: mode == name for name in ("platform_only", "customer_key", "hourly_internal")}
+        await journal.begin_attempt(*key, attempt=attempt, **flags)
+        await journal.measured(
+            *key, attempt=attempt, outcome="complete", model="m", provider="p",
+            input_tokens=tokens, output_tokens=0, **flags,
+        )
+    await journal.finish(
+        *key, status="decided", reason=None, attempts=2, model_used="m",
+        usage={"input_tokens": 400_000, "output_tokens": 0},
+    )
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :t, true)"), {"t": str(tenant)})
+        summary = db.execute(text(
+            "SELECT hourly_internal, platform_only, customer_key, cost_usd FROM plane_ai_decision_usage"
+        )).one()
+    assert summary.hourly_internal
+    assert summary.platform_only == (other_mode == "platform_only")
+    assert summary.customer_key == (other_mode == "customer_key")
+    assert summary.cost_usd == Decimal("0.1" if other_mode == "platform_only" else "0.4")
+    assert await journal.hourly_cost_usd(*key) == Decimal("0.4" if other_mode == "hourly_internal" else "0.1")
+    assert await journal.hourly_cost_usd(uuid.uuid4(), *key[1:]) == 0
+    assert await journal.hourly_cost_usd(tenant, CALLER_B, DECISION_CLASS, request_id) == 0
+    assert await journal.hourly_cost_usd(tenant, CALLER_A, DECISION_CLASS, uuid.uuid4()) == 0

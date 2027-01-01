@@ -26,3 +26,11 @@ For billing selection, `organization-member` accepts `purchase_only=true`
 and a specific or null organization ID. It returns up to two current
 purchasing organization IDs so User can distinguish no grant, one grant
 and ambiguous selection without downloading all memberships.
+
+Plane applies 0088 once with legacy User writers stopped. When the shared
+schema contains User's organization_memberships, that table is authoritative
+for all tenants. Plane copies roles, purchase rights and enabled state and
+disables grants missing from User. A Plane-only installation retains its own
+grants. A separate legacy database must be consolidated into the shared schema
+before upgrade. Absence of the table does not prove a separate source is empty.
+Keep full User disabled until the source and migration have been verified.

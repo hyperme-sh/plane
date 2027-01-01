@@ -147,3 +147,13 @@ refund disagree on the payout method, either affected filter returns 409.
 A caller can distinguish this conflict from an empty list.
 
 TEST marketplace startup prepares the usage commitment alongside one zero-value USD and one USDC obligation for the primary payer. Repeated prep checks both records and stops on a conflict. Neither record creates a transfer or a usable wallet.
+
+## USD event replay
+
+Migration 0087 reserves one event ID per tenant in payment_usd_events.
+Each row links a payload digest to a billing record in the same tenant.
+A future settlement or invoice operation must insert this row in the same
+transaction as the billing change. There is no standalone event write API.
+Payment still owns the active transaction until those writes and existing
+records move together. This migration neither imports events nor changes
+the status reader.

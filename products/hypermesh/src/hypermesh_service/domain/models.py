@@ -1279,6 +1279,7 @@ class AgentHeartbeatRequest(BaseModel):
 
 
 class AgentHeartbeatResponse(BaseModel):
+    reboot_certification_current: bool = False
     native_certification_due: bool = False
     hardware_shape_signature: str | None = None
     hardware_shape_approved: bool | None = None

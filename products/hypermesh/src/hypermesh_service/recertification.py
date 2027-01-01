@@ -29,6 +29,12 @@ def certification_current(device, *, now=None):
     )
 
 
+def reboot_certification_current(device, *, now):
+    """Never use legacy inventory fallback or an aged green verdict to release a reboot hold."""
+    return bool(device.observed_environment_hash and certification_current(device, now=now)
+                and now - device.last_path_b_at < CERT_MAX_AGE)
+
+
 def certified_seller_filter(device, now):
     """SQL counterpart of green status plus certification_current for fleet counts."""
     from sqlalchemy import and_, or_

@@ -464,3 +464,36 @@ owner retains its reservation. Never release based on elapsed time. See
 ## Private hosting
 
 See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).
+
+### Shared Halo reboot recovery in TEST
+
+Automatic native certification for an enrolled, reboot-held shared Halo requires
+its matching fleet alias and hardware class, accepted intake, scoped enrollment,
+current machine credential, fresh published TEST collector, reviewed per-class Vulkan inputs,
+existing reference and exclusive reservation. Missing inputs keep the host held.
+A passing measurement updates certification only. The heartbeat reports
+`reboot_certification_current` for an environment-matched green result under
+24 hours old. Host must still verify the changed boot, OS marker, idle state and
+runtime and send explicit readiness on a subsequent heartbeat. This path neither
+creates registrations nor authorizes ordinary jobs during recovery.
+
+The machine request uses the device UUID as its signing context and request ID.
+Migration 0086 retains the installer foreign key and allows its absence only for
+agent-claimed native Halo Vulkan certificates. Each plan, reservation and result
+rechecks the machine token, declared slot, lab authority and active hold. Browser
+registration IDs keep the installer path. A device secret cannot authorize this
+machine request. No first-reference or manual operation is available on that path.
+
+### Update the legacy TEST Halo before certification
+
+The signed controller action `recover-287` requests exclusive maintenance
+for HALO395-1 or HALO495-1. The latest tenant and device health row must
+report TEST 0.0.287, zero lease containers and a heartbeat within two minutes.
+Only the reboot condition may remain. A pause, suspension, selling hold,
+live lease, pending job or shared reservation still prevents staging.
+
+Host-health verifies the signed moving TEST release, updates the dedicated
+agent and releases the reservation. This operation never changes the reboot
+flag, grants a lease or certifies the host. Certification requires the updated
+collector and its own exclusive reservation after maintenance. An ordinary
+`acquire` continues to respect the reboot condition.

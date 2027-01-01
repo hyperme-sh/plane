@@ -74,12 +74,12 @@ def credential(request):
     from hypermesh_service.machine_identity import token_digest
     return require_tenant_id(request), token_digest(secret)
 
-def inactive(device, snapshot, *, activation=False, retry=False, reboot_recovery=False):
+def inactive(device, snapshot, *, activation=False, retry=False, reboot_recovery=False, managed_recovery=False):
     held_for_reboot = reboot_recovery and getattr(device, "reboot_required", False)
     if (not snapshot["class_available"] or (device.sell_state not in ("paused", "n/a", "selling") and not held_for_reboot)
             or device.path_b_state not in (("uncertified", "green", "suspended") if retry else ("uncertified", "green"))
             or device.loaded_instance_state != "none" or device.loaded_catalog_id
-            or device.lab or placement_blocked(device)
+            or (device.lab and not (held_for_reboot and managed_recovery)) or placement_blocked(device)
             or snapshot["path_a_state"] not in (("accepted",) if activation else ("pending", "accepted"))):
         raise HTTPException(409, "Resolve intake, certification, hold or selling state before onboarding")
 
@@ -137,7 +137,7 @@ class BoundRun(RunRequest):
 def public_run(run, body):
     return {"protocol_version": 1, "nonce": body.nonce, "run_id": str(run.id),
             "tenant_id": str(run.tenant_id), "device_id": str(run.device_id),
-            "request_id": str(run.registration_id), "manifest": stored_image_to_wire(run.manifest),
+            "request_id": str(run.registration_id or run.device_id), "manifest": stored_image_to_wire(run.manifest),
             "manifest_sha256": run.manifest_sha256, "state": run.state,
             "expires_at": run.expires_at.isoformat(), "selling_allowed": False}
 

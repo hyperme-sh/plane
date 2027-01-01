@@ -33,6 +33,8 @@ async def native_client(state, monkeypatch):
             entity=stmt.column_descriptions[0]['entity'];params=stmt.compile().params
             if entity is cert.HypermeshCatalogEntry:return state.entry
             if entity is cert.HypermeshDevice:return state.device
+            from hypermesh_service.models import HypermeshHardwareClass
+            if entity is HypermeshHardwareClass:return uuid.uuid4()
             if entity is cert.HypermeshOnboardingRun:
                 if 'planned' in params.values():return SimpleNamespace(manifest={'purpose':'lab-qualification-v1'}) if state.other_pending else next((r for r in state.runs.values() if r.state=='planned'),None)
                 if "passed" in params.values() and native.VULKAN_PROTOCOL in params.values():
@@ -52,7 +54,7 @@ async def native_client(state, monkeypatch):
     async def auth(session,tid,digest,body,**kwargs):
         if tid!=state.tid or body.device_id!=state.device.id or body.request_id!=state.registration_id:
             raise HTTPException(401,'identity mismatch')
-        return state.device,dict(class_available=True,path_a_state='pending')
+        return state.device,dict(class_available=True,path_a_state=getattr(state, 'intake_state', 'pending'))
     async def guc(*args):pass
     async def program(*args,**kwargs):
         assert kwargs['expected_runtime']==state.reference_runtime
@@ -496,8 +498,9 @@ async def test_halo_requires_reservation_before_dispatch_and_result(
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("alias", [None, *native.HALO_CLASSES])
 async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold(
-    native_client, state, monkeypatch,
+    native_client, state, monkeypatch, alias,
 ):
     import json
     from unittest.mock import AsyncMock
@@ -506,6 +509,21 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     state.device.host_name = "HALO395-1"
     state.device.serial = f"installation:{state.registration_id}"
     state.device.class_id = state.entry.class_id = native.HALO_TEST_CLASS
+    if alias:
+        from hypermesh_service import machine_identity, managed_lab_fixture
+        state.device.path_a = {"intake_result": "accepted"}
+        state.body["request_id"] = str(state.device.id)
+        state.device.observed_environment_hash = "sha256:" + "e" * 64
+        state.device.environment_changed_at = datetime.now(UTC)
+        monkeypatch.setattr(managed_lab_fixture, "matches", lambda row: row is state.device)
+        access = AsyncMock(return_value=False)
+        monkeypatch.setattr(machine_identity, "access_allowed", access)
+        monkeypatch.setattr(machine_identity, "legacy_snapshot", AsyncMock())
+        state.device.lab = True
+        state.device.admin_selling_hold = state.device.leaser_selling_hold = False
+        state.device.host_name = alias.upper()
+        state.device.serial = "managed-fleet:shared:" + alias
+        state.device.class_id = state.entry.class_id = native.HALO_CLASSES[alias]
     state.device.sell_state = "draining"
     state.device.reboot_required = True
     state.device.hardware_shape_signature = "sha256:" + "a" * 64
@@ -518,7 +536,7 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
                       hardware_fingerprint="f" * 64)
     monkeypatch.setenv("HYPERMESH_HALO_VULKAN_TEST_FIXTURE", "1")
     monkeypatch.setenv("HYPERMESH_NATIVE_VULKAN_POLICY", json.dumps({
-        native.HALO_CLASSES["halo395-1"]: {"runtime_sha256": "b" * 64, "collector_commit": "d" * 40},
+        native.HALO_CLASSES[alias or "halo395-1"]: {"runtime_sha256": "b" * 64, "collector_commit": "d" * 40},
     }))
     monkeypatch.setattr(registry, "approved_in_session", AsyncMock(return_value=True))
     release = AsyncMock(return_value={"build": 217, "commit": "c" * 40})
@@ -532,6 +550,16 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
         devices={(state.tid, state.device.id)}, certification_reservation=reservation,
     )
 
+    if alias:
+        assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 401
+        native_client.headers["Authorization"] = f"Bearer hm_msi_{state.device.id}." + "a" * 43
+        assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 401
+        access.return_value = True
+        manual = await native_client.post(BASE + "/plan", json={**state.body, "automatic": False})
+        assert manual.status_code == 409 and not state.runs
+        state.device.admin_selling_hold = True
+        assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 409
+        state.device.admin_selling_hold = False
     outdated = await native_client.post(BASE + "/plan", json=state.body)
     assert outdated.status_code == 409 and not state.runs
     reservation.assert_not_awaited()
@@ -550,9 +578,28 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     body["evidence"].update(os="linux", arch="amd64", collector_commit="c" * 40)
     for sample in body["evidence"]["samples"]:
         sample.update(backend="vulkan", device="Vulkan0")
+    if alias:
+        assert assigned["request_id"] == str(state.device.id)
+        assert state.runs[uuid.UUID(assigned["run_id"])].registration_id is None
+        access.return_value = False
+        assert (await native_client.post(BASE + "/result", json=body)).status_code == 401
+        access.return_value = True
     result = await native_client.post(BASE + "/result", json=body)
     assert result.status_code == 200 and result.json()["state"] == "passed", result.text
     assert state.device.path_b_state == "green"
     assert state.device.reboot_required is True
     assert state.device.sell_state == "draining"
     assert reservation.await_args.kwargs == {"reserve": False}
+
+
+def test_reboot_requires_current_environment_and_recent_pass():
+    from hypermesh_service.recertification import CERT_MAX_AGE, reboot_certification_current
+
+    now = datetime.now(UTC)
+    device = SimpleNamespace(path_b_state="green", observed_environment_hash="current",
+                             certified_environment_hash="current", last_path_b_at=now)
+    assert reboot_certification_current(device, now=now)
+    assert not reboot_certification_current(device, now=now + CERT_MAX_AGE)
+    assert not reboot_certification_current(device, now=now - timedelta(seconds=1))
+    device.observed_environment_hash = "changed"
+    assert not reboot_certification_current(device, now=now)

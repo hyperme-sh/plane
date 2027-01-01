@@ -3951,6 +3951,44 @@ def test_obligation_fixture_postgres(owner_schema, monkeypatch):
             fixture.prepare_obligations(db)
 
 
+def test_payment_usd_events_postgres(journal_record):
+    from sqlalchemy.exc import IntegrityError
+
+    engine, tenant, billing, seed = journal_record
+    seed({})
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    scope = text("SELECT set_config('app.current_tenant_id', :tenant, true)")
+    insert = text("""
+        INSERT INTO payment_usd_events (tenant_id, event_id, payload_sha256, billing_record_id)
+        VALUES (:tenant, :event, :digest, :billing)
+    """)
+    params = dict(tenant=tenant, event="evt_replay", digest="a" * 64, billing=billing)
+    with engine.begin() as db:
+        for migration in ("0079.sql", "0087.sql"):
+            db.exec_driver_sql((migrations / migration).read_text())
+        db.execute(scope, params)
+        with db.begin_nested() as pending:
+            db.execute(insert, params)
+            pending.rollback()
+        db.execute(insert, params)
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.execute(insert, dict(params, digest="b" * 64))
+        other = dict(params, tenant=str(uuid.uuid4()))
+        db.execute(scope, other)
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.execute(insert, other)
+        other["billing"] = str(uuid.uuid4())
+        db.execute(text("""
+            INSERT INTO billing_records (id, tenant_id, scope, actor, payment_type, currency, status)
+            VALUES (:billing,:tenant,'invoice','user','stripe_invoice','usd','succeeded')
+        """), other)
+        db.execute(insert, other)
+        assert db.scalar(text("""
+            SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
+            WHERE oid='payment_usd_events'::regclass
+        """))
+
+
 def test_organization_membership_changes(directory_membership, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from secrets import token_hex
@@ -4035,3 +4073,32 @@ def test_organization_membership_changes(directory_membership, monkeypatch):
                 VALUES (:ban,:tenant,'user',:platform,'fixture','fixture',now())
             """), ids)
         assert invite(org) == 403
+
+
+def test_existing_membership_grants(directory_membership):
+    engine, ids = directory_membership
+    ids.update({key: uuid.uuid4() for key in ("org", "revoked", "removed")})
+    ddl = (Path(schema_startup.__file__).parent / "migrations/0088.sql").read_text()
+    with engine.begin() as db:
+        db.execute(text("""INSERT INTO organizations(id,tenant_id,legal_name) VALUES
+            (:org,:tenant,'A'),(:revoked,:tenant,'B'),(:removed,:tenant,'C')"""), ids)
+        db.execute(text("""INSERT INTO identity_org_memberships VALUES
+            (:tenant,:revoked,:person,'admin',true,true),
+            (:tenant,:removed,:person,'admin',true,true)"""), ids)
+        db.exec_driver_sql(ddl)
+        assert db.scalar(text("SELECT count(*) FROM identity_org_memberships WHERE active")) == 2
+        db.exec_driver_sql("""CREATE TABLE organization_memberships (
+            tenant_id uuid, organization_id uuid, user_id uuid, role text,
+            can_purchase_leases boolean, enabled boolean)""")
+        db.execute(text("""INSERT INTO organization_memberships VALUES
+            (:tenant,:org,:person,'member',true,true),
+            (:tenant,:revoked,:person,'member',false,false)"""), ids)
+        db.exec_driver_sql(ddl)
+        assert set(db.execute(text("""
+            SELECT organization_id,role,can_purchase,active FROM identity_org_memberships
+            WHERE tenant_id=:tenant AND user_id=:person
+        """), ids)) == {
+            (ids["org"], "member", True, True),
+            (ids["revoked"], "member", False, False),
+            (ids["removed"], "admin", False, False),
+        }

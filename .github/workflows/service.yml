@@ -190,6 +190,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_capture_journal_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_payment_payouts_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_payment_usd_status_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_payment_usd_events_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_credential_domain_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_room_inbox_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_contact_journal_postgres
@@ -226,6 +227,23 @@ jobs:
           (cd acl-source/admission && npm ci --ignore-scripts --no-audit)
           (cd acl-source/admission && node squad-projection.mjs) |
             PYTHONPATH=products/hypermesh/src .venv/bin/python scripts/check-squad-projection.py
+
+  organization-membership-postgres:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *fixture-checkout
+      - *fixture-uv
+      - *fixture-build
+      - *fixture-install
+      - name: Verify membership migration and administration
+        env:
+          PLANE_INTERNAL_OFFER_CONTRACT: "1"
+        run: >-
+          bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -v
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_organization_membership_changes
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_existing_membership_grants
 
   operator-directory-postgres:
     if: github.event_name == 'workflow_dispatch'
