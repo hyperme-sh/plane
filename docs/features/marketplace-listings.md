@@ -5,7 +5,7 @@
 
 Marketplace authenticates the person and authorizes creation before calling
 `/api/v1/hypermesh/internal/marketplace/{tenant}/listings` with its dedicated
-`PLANE_MARKETPLACE_TOKEN` bearer and matching canonical `X-Tenant-ID`. The
+[listing grant](listing-grants.md) and matching canonical `X-Tenant-ID`. The
 FastAPI OpenAPI schema describes POST, collection GET and GET by listing UUID.
 The service supplies the verified seller UUID. A repeated operation UUID for
 that seller and tenant returns the original listing or 409 on different facts.
