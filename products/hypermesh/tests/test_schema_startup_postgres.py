@@ -3853,8 +3853,10 @@ def test_card_mix_postgres(owner_schema):
             pending.rollback()
         for value in (True, False, None):
             count_settlement(db, **scope, international=value)
-    with engine.begin() as db:
         assert card_mix(db, **scope) == {"cards": 4, "international": 2}
+    with engine.begin() as db:
+        # The exact 90-day boundary from the first transaction has now expired.
+        assert card_mix(db, **scope) == {"cards": 2, "international": 1}
         for live, platform in ((True, None), (False, "acct_other")):
             assert card_mix(db, livemode=live, platform=platform) == {"cards": 0, "international": 0}
 
