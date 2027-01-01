@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, StrictBool, field_validator
 from sqlalchemy import text
 
-from hypermesh_service.data_credentials import USER_ORG_DIRECTORY, USER_ORG_MEMBERSHIP_WRITE
+from hypermesh_service.data_credentials import USER_ORG_DIRECTORY, USER_MEMBERSHIP_WRITE
 from hypermesh_service.directory_reads import snapshot
 from hypermesh_service.operator_bans import _scope, _SETUP_SUBJECT
 from hypermesh_service.organization_directory import Detail
@@ -116,7 +116,7 @@ def members(body: Lookup, request: Request):
 @router.post("/organization-membership/change")
 def change(body: Change, request: Request):
     params = body.model_dump()
-    with write(request, body.tenant_id, USER_ORG_MEMBERSHIP_WRITE) as db:
+    with write(request, body.tenant_id, USER_MEMBERSHIP_WRITE) as db:
         # Lock the same tenant profile even for invitations to different organizations.
         target = db.execute(text("""
             SELECT keycloak_sub, is_active, deleted_at FROM users

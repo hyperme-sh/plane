@@ -10,7 +10,7 @@ matching tenant header.
   actor and bans before using the returned role and purchase permission.
 * `organization-members` checks administrator authority and lists grants
   including disabled rows. Both reads use `PLANE_USER_ORG_DIRECTORY_TOKEN`.
-* `organization-membership/change` uses `PLANE_USER_ORG_MEMBERSHIP_WRITE_TOKEN`.
+* `organization-membership/change` uses `PLANE_USER_MEMBERSHIP_WRITE_TOKEN`.
   The verified subject identifies the administrator. A set requires active
   tenant and platform identities for the target. The transaction locks the
   tenant profile before checking other memberships. Only tenant or network

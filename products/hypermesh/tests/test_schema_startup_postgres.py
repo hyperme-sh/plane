@@ -3981,7 +3981,7 @@ def test_organization_membership_changes(directory_membership, monkeypatch):
     app.state.hm_persist = SimpleNamespace(engine=engine)
     read, write = token_hex(32), token_hex(32)
     monkeypatch.setenv(api.USER_ORG_DIRECTORY, read)
-    monkeypatch.setenv(api.USER_ORG_MEMBERSHIP_WRITE, write)
+    monkeypatch.setenv(api.USER_MEMBERSHIP_WRITE, write)
     tenant, person = str(ids["tenant"]), str(ids["person"])
     orgs = [str(ids[key]) for key in ("org", "second")]
     lookup = dict(tenant_id=tenant, subject="verified")
