@@ -1,4 +1,4 @@
-"""Accounting serialization and independent callback routing."""
+"""Independent accounting scopes and independent callback routing."""
 
 import asyncio
 from types import SimpleNamespace
@@ -12,38 +12,19 @@ from hypermesh_service.accounting import LeaseAccounting
 
 
 @pytest.mark.asyncio
-async def test_accounting_connections_wait_and_release_after_failure():
-    opened, peak = 0, 0
-    release = asyncio.Event()
-    first_opened = asyncio.Event()
+async def test_independent_accounting_scopes_run_concurrently():
+    barrier = asyncio.Barrier(2)
 
-    async def transaction(*, fail=False):
-        nonlocal opened, peak
-        opened += 1
-        peak = max(peak, opened)
-        try:
-            if fail:
-                first_opened.set()
-                await release.wait()
-                raise RuntimeError("simulated failure")
-            assert release.is_set()
-        finally:
-            opened -= 1
+    async def entitlement(scope, resource):
+        await barrier.wait()
+        return resource
 
-    owner = LeaseAccounting(SimpleNamespace(transaction=transaction), mode="internal")
-
-    async def first():
-        with pytest.raises(RuntimeError, match="simulated failure"):
-            await owner._call(owner.backend.transaction, fail=True)
-
-    first_task = asyncio.create_task(first())
-    await asyncio.wait_for(first_opened.wait(), timeout=1)
-    second_task = asyncio.create_task(owner._call(owner.backend.transaction))
-    await asyncio.sleep(0)
-    assert not second_task.done()
-    release.set()
-    await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=1)
-    assert (peak, opened) == (1, 0)
+    owner = LeaseAccounting(SimpleNamespace(entitlement=entitlement), mode="internal")
+    leases = [SimpleNamespace(id=i, tenant_id=i, renter_user_id=i, accounting_backend="internal")
+              for i in (1, 2)]
+    async with asyncio.timeout(5):
+        results = await asyncio.gather(*(owner.entitlement(lease, None) for lease in leases))
+    assert results == ["lease:1", "lease:2"]
 
 
 @pytest.fixture
@@ -59,15 +40,13 @@ async def test_user_ban_callback_can_finish_without_database_checkout(monkeypatc
     instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
     monkeypatch.setattr(middleware, "get_session_maker", lambda: pytest.fail("unused HTTP checkout"))
     monkeypatch.setattr(middleware, "rls_tenant_id", lambda req: "bound")
-    entered = asyncio.Event()
-    release = asyncio.Event()
+    barrier = asyncio.Barrier(2)
     calls = []
 
     async def read(request):
         assert request.state.tenant_id == "bound"
         calls.append(request.url.path)
-        entered.set()
-        await release.wait()
+        await barrier.wait()
         return Response(status_code=200)
 
     def dispatch(target=path):
@@ -75,19 +54,13 @@ async def test_user_ban_callback_can_finish_without_database_checkout(monkeypatc
         return instance.dispatch(request, read)
 
     async with asyncio.timeout(5):
-        first = asyncio.create_task(dispatch())
-        await asyncio.wait_for(entered.wait(), 1)
-        second = asyncio.create_task(dispatch())
-        await asyncio.sleep(0)
-        assert calls == [path]
-        release.set()
-        responses = await asyncio.wait_for(asyncio.gather(first, second), 1)
+        responses = await asyncio.gather(dispatch(), dispatch())
         assert [response.status_code for response in responses] == [200, 200]
         assert calls == [path, path]
 
 
 @pytest.mark.asyncio
-async def test_ban_callback_rejects_tenant_error_and_releases_permit(monkeypatch, callback_headers):
+async def test_ban_callback_rejects_tenant_error(monkeypatch, callback_headers):
     instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
     request = Request({"type": "http", "method": "POST", "headers": callback_headers,
                        "path": "/api/v1/hypermesh/internal/user/active-ban"})
@@ -102,16 +75,15 @@ async def test_ban_callback_rejects_tenant_error_and_releases_permit(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_ban_callback_checks_service_credential_before_admission(callback_headers):
+async def test_ban_callback_checks_service_credential_before_read(callback_headers):
     instance = middleware.HypermeshServiceDbMiddleware(lambda *_args: None)
-    async with instance._ban_admission:
-        for headers in ([], [(b"authorization", b"Bearer unrelated")], callback_headers * 2):
-            request = Request({"type": "http", "method": "POST", "headers": headers,
-                               "path": "/api/v1/hypermesh/internal/user/active-ban"})
-            response = await asyncio.wait_for(
-                instance.dispatch(request, lambda _: pytest.fail("unexpected read")), 1
-            )
-            assert response.status_code == 403
+    for headers in ([], [(b"authorization", b"Bearer unrelated")], callback_headers * 2):
+        request = Request({"type": "http", "method": "POST", "headers": headers,
+                           "path": "/api/v1/hypermesh/internal/user/active-ban"})
+        response = await asyncio.wait_for(
+            instance.dispatch(request, lambda _: pytest.fail("unexpected read")), 1
+        )
+        assert response.status_code == 403
 
 
 @pytest.mark.asyncio
