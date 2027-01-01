@@ -3979,6 +3979,54 @@ def test_obligation_fixture_postgres(owner_schema, monkeypatch):
             fixture.prepare_obligations(db)
 
 
+def test_atomic_usd_event_postgres(journal_record):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from fastapi import HTTPException
+    from hypermesh_service.payment_usd_events import EventIdentity, apply_event
+
+    engine, tenant, billing, seed = journal_record
+    seed({})
+    tenant, billing = uuid.UUID(tenant), uuid.UUID(billing)
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    with engine.begin() as db:
+        for migration in ("0079.sql", "0087.sql"):
+            db.exec_driver_sql((migrations / migration).read_text())
+
+    event = EventIdentity(event_id="evt_capture", payload_sha256="a" * 64)
+    barrier = Barrier(2, timeout=15)
+
+    def change(db):
+        db.execute(text("""
+            UPDATE billing_records SET metadata=jsonb_set(metadata, '{changes}',
+                to_jsonb(COALESCE((metadata->>'changes')::int, 0) + 1))
+            WHERE tenant_id=:tenant AND id=:bill
+        """), dict(tenant=tenant, bill=billing))
+        return billing
+
+    def deliver():
+        barrier.wait()
+        return apply_event(engine, tenant, event, change, expected_bill=billing)
+
+    with pytest.raises(HTTPException) as mismatch:
+        apply_event(engine, tenant, event, change, expected_bill=uuid.uuid4())
+    assert mismatch.value.status_code == 409
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(deliver) for _ in range(2)]
+        assert sorted(job.result(timeout=30) for job in jobs) == [(billing, False), (billing, True)]
+    changed = EventIdentity(event_id=event.event_id, payload_sha256="b" * 64)
+    for identity, bill in ((changed, billing), (event, uuid.uuid4())):
+        with pytest.raises(HTTPException) as conflict:
+            apply_event(engine, tenant, identity, change, expected_bill=bill)
+        assert conflict.value.status_code == 409
+    assert apply_event(engine, tenant, event, change) == (billing, True)
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": str(tenant)})
+        assert db.scalar(text("SELECT metadata->>'changes' FROM billing_records WHERE id=:bill"),
+                         {"bill": billing}) == "1"
+
+
 def test_payment_usd_events_postgres(journal_record):
     from sqlalchemy.exc import IntegrityError
 

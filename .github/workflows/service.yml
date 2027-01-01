@@ -193,6 +193,7 @@ jobs:
           products/hypermesh/tests/test_schema_startup_postgres.py::test_verification_status_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_payment_usd_status_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_payment_usd_events_postgres
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_atomic_usd_event_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_credential_domain_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_room_inbox_postgres
           products/hypermesh/tests/test_schema_startup_postgres.py::test_contact_journal_postgres

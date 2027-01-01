@@ -164,3 +164,9 @@ transaction as the billing change. There is no standalone event write API.
 Payment still owns the active transaction until those writes and existing
 records move together. This migration neither imports events nor changes
 the status reader.
+
+Plane's internal apply_event runs the billing change on the same connection
+as the receipt. A matching replay returns the original bill without repeating
+the change. A changed digest or card billing ID returns 409. Invoice changes
+may resolve the bill inside the transaction. The callback must use only the
+supplied connection and must never commit or contact a provider.
