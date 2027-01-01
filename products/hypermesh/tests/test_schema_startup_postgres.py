@@ -4013,11 +4013,16 @@ def test_organization_membership_changes(directory_membership, monkeypatch):
         target = dict(lookup, organization_id=org)
         assert post("organization-member", target).json()["member"] == dict(
             user_id=person, role="member", can_purchase_leases=True)
+        purchases = dict(lookup, organization_id=None, purchase_only=True)
+        assert post("organization-member", purchases).json()["organizations"] == [org]
+        foreign = dict(purchases, organization_id=orgs[statuses.index(403)])
+        assert post("organization-member", foreign).json()["organizations"] == []
         assert post("organization-members", target).status_code == 403
         assert post("member-organizations", lookup).json()["total"] == 1
         edit = dict(change, organization_id=org, role="admin", can_purchase_leases=False)
         assert post(path, edit, write).json() == dict(edit, enabled=True)
         assert post("organization-member", target).json()["member"]["role"] == "admin"
+        assert post("organization-member", purchases).json()["organizations"] == []
         revoke = dict(edit, operation="revoke")
         assert post(path, revoke, write).json() == dict(revoke, enabled=False)
         assert post("organization-member", target).json()["member"] is None

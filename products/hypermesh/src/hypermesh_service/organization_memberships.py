@@ -7,7 +7,7 @@ from pydantic import Field, StrictBool, field_validator
 from sqlalchemy import text
 
 from hypermesh_service.data_credentials import USER_ORG_DIRECTORY, USER_MEMBERSHIP_WRITE
-from hypermesh_service.directory_reads import snapshot
+from hypermesh_service.directory_reads import DirectoryQuery, snapshot
 from hypermesh_service.operator_bans import _scope, _SETUP_SUBJECT
 from hypermesh_service.organization_directory import Detail
 from hypermesh_service.organization_links import write
@@ -16,7 +16,7 @@ from hypermesh_service.private_data import result
 router = APIRouter(prefix="/hypermesh/internal/user", include_in_schema=False)
 
 
-class Lookup(Detail):
+class Actor(DirectoryQuery):
     subject: str = Field(min_length=1, max_length=512)
 
     @field_validator("subject")
@@ -25,6 +25,15 @@ class Lookup(Detail):
         if not value.strip() or "\x00" in value or value == _SETUP_SUBJECT:
             raise ValueError("Verified identity required")
         return value
+
+
+class Lookup(Actor, Detail):
+    pass
+
+
+class Purchases(Actor):
+    purchase_only: Literal[True]
+    organization_id: UUID | None
 
 
 class Change(Lookup):
@@ -89,8 +98,19 @@ def administrator(db, body):
 
 
 @router.post("/organization-member")
-def member(body: Lookup, request: Request):
+def member(body: Lookup | Purchases, request: Request):
     with snapshot(request, body.tenant_id, USER_ORG_DIRECTORY) as db:
+        if isinstance(body, Purchases):
+            # Two results suffice to distinguish an ambiguous billing selection.
+            ids = db.scalars(text("""
+                SELECT m.organization_id::text FROM identity_org_memberships m
+                JOIN users u ON u.tenant_id=m.tenant_id AND u.id=m.user_id
+                WHERE m.tenant_id=:tenant_id AND m.active AND m.can_purchase
+                  AND u.keycloak_sub=:subject AND u.is_active AND u.deleted_at IS NULL
+                  AND (CAST(:organization_id AS uuid) IS NULL OR m.organization_id=:organization_id)
+                ORDER BY m.organization_id LIMIT 2
+            """), body.model_dump()).all()
+            return result(**body.model_dump(mode="json"), organizations=list(ids))
         row = db.execute(text("""
             SELECT m.user_id::text, m.role, m.can_purchase AS can_purchase_leases
             FROM identity_org_memberships m JOIN users u ON u.tenant_id=m.tenant_id AND u.id=m.user_id

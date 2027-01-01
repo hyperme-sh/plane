@@ -19,3 +19,8 @@ matching tenant header.
 
 The API echoes the submitted scope. User retains public authorization and
 must switch its membership consumers before enabling full User in TEST.
+
+For billing selection, `organization-member` accepts `purchase_only=true`
+and a specific or null organization ID. It returns up to two current
+purchasing organization IDs so User can distinguish no grant, one grant
+and ambiguous selection without downloading all memberships.
