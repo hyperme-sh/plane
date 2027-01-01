@@ -137,7 +137,7 @@ class BoundRun(RunRequest):
 def public_run(run, body):
     return {"protocol_version": 1, "nonce": body.nonce, "run_id": str(run.id),
             "tenant_id": str(run.tenant_id), "device_id": str(run.device_id),
-            "request_id": str(run.registration_id), "manifest": stored_image_to_wire(run.manifest),
+            "request_id": str(run.registration_id or run.device_id), "manifest": stored_image_to_wire(run.manifest),
             "manifest_sha256": run.manifest_sha256, "state": run.state,
             "expires_at": run.expires_at.isoformat(), "selling_allowed": False}
 

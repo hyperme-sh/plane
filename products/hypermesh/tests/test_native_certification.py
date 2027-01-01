@@ -33,6 +33,8 @@ async def native_client(state, monkeypatch):
             entity=stmt.column_descriptions[0]['entity'];params=stmt.compile().params
             if entity is cert.HypermeshCatalogEntry:return state.entry
             if entity is cert.HypermeshDevice:return state.device
+            from hypermesh_service.models import HypermeshHardwareClass
+            if entity is HypermeshHardwareClass:return uuid.uuid4()
             if entity is cert.HypermeshOnboardingRun:
                 if 'planned' in params.values():return SimpleNamespace(manifest={'purpose':'lab-qualification-v1'}) if state.other_pending else next((r for r in state.runs.values() if r.state=='planned'),None)
                 if "passed" in params.values() and native.VULKAN_PROTOCOL in params.values():
@@ -508,7 +510,15 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     state.device.serial = f"installation:{state.registration_id}"
     state.device.class_id = state.entry.class_id = native.HALO_TEST_CLASS
     if alias:
-        state.intake_state = "accepted"
+        from hypermesh_service import machine_identity, managed_lab_fixture
+        state.device.path_a = {"intake_result": "accepted"}
+        state.body["request_id"] = str(state.device.id)
+        state.device.observed_environment_hash = "sha256:" + "e" * 64
+        state.device.environment_changed_at = datetime.now(UTC)
+        monkeypatch.setattr(managed_lab_fixture, "matches", lambda row: row is state.device)
+        access = AsyncMock(return_value=False)
+        monkeypatch.setattr(machine_identity, "access_allowed", access)
+        monkeypatch.setattr(machine_identity, "legacy_snapshot", AsyncMock())
         state.device.lab = True
         state.device.admin_selling_hold = state.device.leaser_selling_hold = False
         state.device.host_name = alias.upper()
@@ -541,6 +551,10 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     )
 
     if alias:
+        assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 401
+        native_client.headers["Authorization"] = f"Bearer hm_msi_{state.device.id}." + "a" * 43
+        assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 401
+        access.return_value = True
         manual = await native_client.post(BASE + "/plan", json={**state.body, "automatic": False})
         assert manual.status_code == 409 and not state.runs
         state.device.admin_selling_hold = True
@@ -564,6 +578,12 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     body["evidence"].update(os="linux", arch="amd64", collector_commit="c" * 40)
     for sample in body["evidence"]["samples"]:
         sample.update(backend="vulkan", device="Vulkan0")
+    if alias:
+        assert assigned["request_id"] == str(state.device.id)
+        assert state.runs[uuid.UUID(assigned["run_id"])].registration_id is None
+        access.return_value = False
+        assert (await native_client.post(BASE + "/result", json=body)).status_code == 401
+        access.return_value = True
     result = await native_client.post(BASE + "/result", json=body)
     assert result.status_code == 200 and result.json()["state"] == "passed", result.text
     assert state.device.path_b_state == "green"
