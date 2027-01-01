@@ -506,7 +506,7 @@ the approved GGUF metadata. No container score, runtime image or certification
 is copied. AIuditor must serve the corresponding class and catalog suite.
 A missing review or conflicting catalog blocks registration.
 
-Migration 0089 allows a machine-bound automatic qualification for an empty
+Migration 0088 allows a machine-bound automatic qualification for an empty
 suite baseline. A missing verified reference requests a first-reference run.
 An unverified reference, mismatched class or stale policy blocks publication.
 The current TEST collector measures under exclusive reservation. Plane persists
