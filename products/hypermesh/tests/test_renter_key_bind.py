@@ -89,7 +89,12 @@ async def test_tenant_session_cannot_register_fingerprint(http_client, tenant_he
 
 
 @pytest.mark.asyncio
-async def test_revoke_drops_fingerprint_from_ticket_pull_and_index(http_client, tenant_headers):
+async def test_revoke_drops_fingerprint_from_ticket_pull_and_index(http_client, tenant_headers, monkeypatch):
+    def grant(request, client, audience, scope):
+        assert (client, audience, scope) == ("svc-gateway", "plane", "plane.gateway.index")
+        assert request.headers["authorization"] == "Bearer service"
+
+    monkeypatch.setattr("hypermesh_service.service_access.require_service", grant)
     fingerprint = renter_key_fingerprint("pk_live.revoke-me")
     registered = await http_client.post(
         "/api/v1/hypermesh/internal/renter-key-fingerprints",
@@ -100,7 +105,7 @@ async def test_revoke_drops_fingerprint_from_ticket_pull_and_index(http_client, 
 
     index = await http_client.get(
         "/api/v1/hypermesh/internal/renter-key-index",
-        headers={"X-Internal-Token": internal_settle_headers(MARKETPLACE_TENANT_ID)["X-Internal-Token"]},
+        headers={"Authorization": "Bearer service"},
     )
     assert index.status_code == 200, index.text
     assert any(row["fingerprint"] == fingerprint for row in index.json()["keys"])
@@ -129,6 +134,6 @@ async def test_revoke_drops_fingerprint_from_ticket_pull_and_index(http_client, 
     assert fingerprint in body["revoked_key_fingerprints"]
     again = await http_client.get(
         "/api/v1/hypermesh/internal/renter-key-index",
-        headers={"X-Internal-Token": internal_settle_headers(MARKETPLACE_TENANT_ID)["X-Internal-Token"]},
+        headers={"Authorization": "Bearer service"},
     )
     assert all(row["fingerprint"] != fingerprint for row in again.json()["keys"])

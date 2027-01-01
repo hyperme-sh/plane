@@ -931,8 +931,8 @@ dependencies = [
 
 [[package]]
 name = "controlplane-identity"
-version = "0.16.0"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.0#08a5eecc418499ae57e0f5a5fe1d830b4103aa7b" }
+version = "0.16.1"
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c2ae573637eb88465a85eaac14c88893f978f4e2#c2ae573637eb88465a85eaac14c88893f978f4e2" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -2027,7 +2027,7 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.4" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.0" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=c2ae573637eb88465a85eaac14c88893f978f4e2" },
     { name = "controlplane-tenancy", git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=v0.14.0" },
     { name = "cryptography", specifier = ">=47.0.0" },
     { name = "eth-account", specifier = ">=0.13.0" },
