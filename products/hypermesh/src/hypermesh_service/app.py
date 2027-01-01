@@ -707,8 +707,10 @@ def create_app(
     app.include_router(grant_router, prefix="/api/v1")
     from hypermesh_service.interfaces.api.quota_grant_routes import router as quota_grant_router
     app.include_router(quota_grant_router, prefix="/api/v1")
-    from hypermesh_service.api_keys import router as api_keys_router
+    from hypermesh_service.api_keys import no_store, router as api_keys_router
     app.include_router(api_keys_router, prefix="/api/v1")
+    from hypermesh_service.key_closure import router as key_closure_router
+    app.include_router(key_closure_router, prefix="/api/v1", dependencies=[Depends(no_store)])
     if os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test":
         from hypermesh_service.startup_owners import router as startup_router
         from hypermesh_service.capacity_readiness import router as capacity_router

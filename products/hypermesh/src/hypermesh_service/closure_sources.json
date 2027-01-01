@@ -43,6 +43,7 @@
     "acl_statement_scopes": "other_owner_or_payload",
     "acl_vault_pointers": "other_owner_or_payload",
     "api_key_discovery": "other_owner_or_payload",
+    "api_key_owner_closures": "other_owner_or_payload",
     "api_keys": "other_owner_or_payload",
     "auth_sea_enrollment": "other_owner_or_payload",
     "auth_token_issuance": "other_owner_or_payload",

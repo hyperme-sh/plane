@@ -159,7 +159,9 @@ async def create(request: Request, body: ApiKeyCreateRequest, selection=Depends(
                   fingerprint=hashlib.sha256(raw.encode()).hexdigest(), name=body.name,
                   purpose=body.purpose, scopes=json.dumps(body.scopes), expires=body.expires_at,
                   issuance=idempotency_key)
+    from hypermesh_service.key_closure import require_open
     with transaction(request, selection.tenant_id) as db:
+        require_open(db, selection.tenant_id, selection.subject)
         row = db.execute(text(f"""
             INSERT INTO api_keys(id,tenant_id,organization_id,network_id,created_by_sub,
                 scope_generation,scope_manifest_sha256,key_prefix,secret_hash,key_fingerprint,

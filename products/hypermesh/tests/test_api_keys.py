@@ -48,6 +48,7 @@ def api(monkeypatch):
 
 
 def test_scoped_crud(api):
+    api.db.scalar.return_value = None
     path = "/api/v1/api-keys"
     created = api.client.post(path, json={"name": "test"}, headers={"Idempotency-Key": str(uuid4())})
     assert created.status_code == 201 and created.headers["cache-control"] == "no-store"
@@ -164,3 +165,35 @@ def test_exchange_requires_scoped_authority(api, monkeypatch, setting):
     assert reply.status_code == 200 and reply.json()["valid"] is False
     api.db.execute.assert_not_called()
     api.db.scalar.assert_not_called()
+
+
+def test_closed_owner_cannot_mint(api):
+    api.db.scalar.return_value = datetime.now(UTC)
+    assert api.client.post("/api/v1/api-keys", json={"name": "test"}).status_code == 403
+    assert all("INSERT INTO api_keys" not in str(call.args[0]) for call in api.db.execute.call_args_list)
+
+
+def test_owner_closure_replay_and_mismatch(api, monkeypatch):
+    from hypermesh_service import key_closure
+
+    app = FastAPI()
+    app.include_router(key_closure.router)
+    client = TestClient(app)
+    closed = datetime.now(UTC) - timedelta(seconds=10)
+    body = {"subject": "person", "closed_at": closed.isoformat()}
+    headers = {"X-Tenant-ID": str(api.grant.tenant_id), "X-Account-Lifecycle-Token": "test"}
+    path = "/api-keys/internal/close-owner"
+    monkeypatch.setattr(key_closure.lifecycle, "authorized_call", lambda headers, mutation: mutation)
+    permit = AsyncMock()
+    monkeypatch.setattr(key_closure.lifecycle, "require_closure_permit", permit)
+    assert client.post(path, json=body).status_code == 403
+    api.db.scalar.side_effect = [None, closed, closed + timedelta(seconds=1)]
+    api.result.all.return_value = [{"id": api.row["id"], "purpose": "renter", "fingerprint": "a"*64}]
+    first = client.post(path, json=body, headers=headers)
+    assert first.status_code == 200 and first.json()["keys"][0]["id"] == str(api.row["id"])
+    assert client.post(path, json=body, headers=headers).json() == first.json()
+    assert client.post(path, json=body, headers=headers).status_code == 409
+    assert permit.await_count == 3
+    commands = [str(call.args[0]) for call in api.db.execute.call_args_list]
+    assert sum("INSERT INTO api_key_owner_closures" in sql for sql in commands) == 1
+    assert sum("UPDATE api_keys SET revoked_at" in sql for sql in commands) == 2

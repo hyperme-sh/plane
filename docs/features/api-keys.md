@@ -55,3 +55,18 @@ membership. This grants no startup lease, key, ticket or purchasing rights.
 The TEST control insert binds the user and tenant as UUIDs and the broker
 subject as text. PostgreSQL can then reuse the subject in the retirement
 checks and the user insert without conflicting parameter types.
+
+## Account closure
+
+Plane exposes POST operations under `/api/v1/api-keys/internal/` using the existing
+account coordinator contract. The guard calls `account-status` with a key ID.
+The operations caller submits the exact subject and original closure time to
+`owner-inventory`, `close-owner` and `purge-owner`. Plane verifies the permit
+with the coordinator. Inventory across tenants returns only tenant, key ID,
+purpose and fingerprint. Other calls require one tenant header.
+
+Migration 0091 records a permanent closure marker. Issuance and closure take
+the same transaction lock per tenant and subject. Revocation updates discovery
+in the same commit. Repeating closure with its original timestamp returns the
+inventory again. Purge requires a completed key inventory and permission to
+erase, and leaves the marker in place.
