@@ -182,6 +182,11 @@ def managed_halo_recovery(device):
             and getattr(device, "reboot_required", False) and device.lab and matches(device))
 
 
+def check_machine_catalog(device, catalog):
+    if catalog != "native-llama-3.1-8b-q4-" + device.class_id:
+        raise HTTPException(409, "Managed Halo suite does not match its class catalog")
+
+
 async def native_snapshot(session, tid, digest, body, *, lock=False):
     """Use the existing machine signing context for token-enrolled TEST slots only."""
     if registration_key(body) is not None:
@@ -200,7 +205,7 @@ async def native_snapshot(session, tid, digest, body, *, lock=False):
         raise HTTPException(403, "Declared reboot-held TEST Halo required")
     await legacy_snapshot(session, tid, device, None)
     if isinstance(body, PlanRequest) and (
-            not body.automatic or body.first_reference or body.environment_hash != device.observed_environment_hash):
+            not body.automatic or body.environment_hash != device.observed_environment_hash):
         raise HTTPException(409, "Automatic current-environment certification required")
     available = await session.scalar(select(HypermeshHardwareClass.id).where(
         HypermeshHardwareClass.tenant_id == tid, HypermeshHardwareClass.class_id == device.class_id))
@@ -238,7 +243,9 @@ async def published_test_collector(request, device):
 
 def vulkan_manifest(device, entry, reference, body, *, first_reference=False, collector=None, automatic=False):
     if first_reference:
-        if (device.class_id != HALO_TEST_CLASS or os.environ.get("HYPERMESH_DEPLOYMENT_TIER") != "test"
+        if ((device.class_id != HALO_TEST_CLASS and not (
+                automatic and collector and managed_halo_recovery(device)))
+                or os.environ.get("HYPERMESH_DEPLOYMENT_TIER") != "test"
                 or not reference.get("missing_baseline") or reference.get("unverified_baseline") or entry is None):
             raise HTTPException(409, "A first Halo reference requires an empty TEST suite baseline")
         reference = {**reference, "file_hash": entry.file_hash, "context_tokens": entry.advertised_context,
@@ -358,11 +365,13 @@ async def plan_native(request, body, tid, digest):
         release_collector = await published_test_collector(request, device)
     vulkan = class_id in VULKAN_CLASSES
     recover_reference = body.automatic and not body.first_reference and (
-        class_id == CLASS or (class_id == HALO_TEST_CLASS and os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test")
+        registration_key(body) is None or class_id == CLASS or (class_id == HALO_TEST_CLASS and os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test")
     )
     reference = await program(
         request, tid, body.nonce, first_reference=body.first_reference or recover_reference, class_id=class_id,
     )
+    if registration_key(body) is None:
+        check_machine_catalog(device, reference["catalog_id"])
     if recover_reference and reference.get("missing_baseline") and not reference.get("unverified_baseline"):
         from hypermesh_service.lab_qualification import resume_reference_publication
 
@@ -376,7 +385,7 @@ async def plan_native(request, body, tid, digest):
             if (device.class_id == class_id and getattr(device, "hardware_shape_signature", None)
                     and device.observed_environment_hash == body.environment_hash):
                 await resume_reference_publication(
-                    session, request, tid, device, body.request_id, protocol=VULKAN_PROTOCOL if vulkan else PROTOCOL,
+                    session, request, tid, device, registration_key(body), protocol=VULKAN_PROTOCOL if vulkan else PROTOCOL,
                 )
     if recover_reference and reference.get("missing_baseline"):
         reference = await program(request, tid, body.nonce, first_reference=True, class_id=class_id)
@@ -404,6 +413,8 @@ async def plan_native(request, body, tid, digest):
             collector = existing.manifest.get("collector_commit") if existing is not None else release_collector
             if not collector:
                 raise HTTPException(409, "TEST collector assignment changed; retry planning")
+        if registration_key(body) is None:
+            check_machine_catalog(device, reference["catalog_id"])
         entry = await entry_for(session, tid, reference["catalog_id"])
         manifest = (vulkan_manifest(device, entry, reference, body,
                                     first_reference=body.first_reference, collector=collector, automatic=body.automatic) if vulkan else
@@ -582,6 +593,8 @@ async def record_result(request, body, tid, digest):
         if (device.class_id != class_id or device.environment_changed_at is None
                 or device.observed_environment_hash != run.manifest["environment_hash"]):
             raise HTTPException(409, "Inventory or class changed; plan a fresh native run")
+        if registration_key(body) is None:
+            check_machine_catalog(device, reference["catalog_id"])
         entry = await entry_for(session, tid, reference["catalog_id"])
         manifest_reference = reference
         if first_reference and run.manifest.get("hardware_shape_signature") and not reference.get("unverified_baseline"):

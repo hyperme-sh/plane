@@ -48,6 +48,7 @@ async def apply_candidate(scope, draft, items):
         async with transaction(scope.tenant) as session:
             await register_initial(session, scope, body, startup_fixture=True,
                                    previous_id=UUID(previous) if previous else None)
+            await native_catalog(session, scope.tenant, body)
         return "registered"
     except (KeyError, ValueError, TypeError, HTTPException):
         return "blocked"
@@ -78,3 +79,28 @@ async def reconcile_fixture(persist, url):
         if target in targets:
             result = await apply_candidate(scope, draft, items)
             LOG.info("TEST benchmark fixture %s %s", target, result)
+
+
+async def native_catalog(session, tenant, body):
+    """Keep native measurements separate from the signed container benchmark."""
+    from sqlalchemy import select
+    from hypermesh_service.benchmark_matrix import lock_catalog
+    from hypermesh_service.models import HypermeshCatalogEntry as Catalog
+    from hypermesh_service.strix_vulkan import VULKAN_HARDWARE_CLASSES, VULKAN_PROTOCOL
+
+    hardware, = body.classes
+    if hardware not in VULKAN_HARDWARE_CLASSES or body.runtime != "vulkan":
+        return
+    key = "native-" + body.model_id
+    await lock_catalog(session, tenant, key)
+    row = await session.scalar(select(Catalog).where(
+        Catalog.tenant_id == tenant, Catalog.catalog_id == key).with_for_update())
+    pins = dict(class_id=hardware, runtime=VULKAN_PROTOCOL, image_ref=None, file_hash=body.file_hash,
+                origin="seed", admission_id=None, format="gguf", quant="Q4_K_M",
+                advertised_context=body.context_tokens, size_bytes=body.size_bytes,
+                onboarding_source_ref=body.source_ref, benchmark_revision=None)
+    if row is None:
+        session.add(Catalog(tenant_id=tenant, catalog_id=key, artifact_name=body.title,
+                            certified=False, per_1k_token_cents=0, loaded_hour_min_cents=0, **pins))
+    elif any(getattr(row, field) != value for field, value in pins.items()):
+        raise HTTPException(409, "Native TEST Halo catalog differs from reviewed pins")
