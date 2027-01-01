@@ -1,5 +1,7 @@
 # Organization memberships
 
+See the [shared membership contract](https://github.com/hyperme-sh/docs/blob/main/architecture/organization-memberships.md) for User and Plane responsibilities.
+
 [Plane #270](https://github.com/hyperme-sh/plane/issues/270) uses the same
 `identity_org_memberships` rows as member organization discovery. The
 [private TEST listener](https://github.com/FyberLabs/infra/pull/5679)

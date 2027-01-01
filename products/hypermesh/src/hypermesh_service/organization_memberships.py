@@ -137,11 +137,13 @@ def members(body: Lookup, request: Request):
 def change(body: Change, request: Request):
     params = body.model_dump()
     with write(request, body.tenant_id, USER_MEMBERSHIP_WRITE) as db:
-        # Lock the same tenant profile even for invitations to different organizations.
-        target = db.execute(text("""
-            SELECT keycloak_sub, is_active, deleted_at FROM users
-            WHERE tenant_id=:tenant_id AND id=:user_id FOR UPDATE
-        """), params).one_or_none()
+        # Reciprocal edits must lock both profiles in the same order.
+        profiles = db.execute(text("""
+            SELECT id, keycloak_sub, is_active, deleted_at FROM users
+            WHERE tenant_id=:tenant_id AND (id=:user_id OR keycloak_sub=:subject)
+            ORDER BY id FOR UPDATE
+        """), params)
+        target = next((row for row in profiles if row.id == body.user_id), None)
         broad = administrator(db, body)
         if body.operation == "revoke":
             db.execute(text("""
