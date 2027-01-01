@@ -3833,6 +3833,56 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
         assert page().status_code == 503
 
 
+def test_card_intent_postgres(journal_record):
+    from concurrent.futures import ThreadPoolExecutor
+    import json
+    from threading import Barrier
+
+    from fastapi import HTTPException
+    from hypermesh_service.payment_card_intent import bind_intent
+
+    engine, tenant, billing, seed = journal_record
+    seed({})
+    scope = text("SELECT set_config('app.current_tenant_id', :tenant, true)")
+    expected = dict(context={}, address={}, tax={"id": "taxcalc_test"}, product_id="product",
+                    livemode=False, platform_id=None, deadline=10, intent_id=None, fee_policy=None)
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0079.sql").read_text())
+        db.execute(scope, {"tenant": tenant})
+        db.execute(text("""
+            INSERT INTO payment_card_attempts
+                (tenant_id,billing_record_id,context,address,tax,product_id,livemode,deadline)
+            VALUES (:tenant,:billing,'{}','{}',CAST(:tax AS jsonb),'product',false,10)
+        """), dict(tenant=tenant, billing=billing, tax=json.dumps(expected["tax"])))
+        with pytest.raises(HTTPException) as missing:
+            bind_intent(db, uuid.uuid4(), billing, expected, "pi_test")
+        assert missing.value.status_code == 404
+        with pytest.raises(HTTPException) as stale:
+            bind_intent(db, tenant, billing, dict(expected, deadline=11), "pi_test")
+        assert stale.value.status_code == 409
+        with db.begin_nested() as pending:
+            assert bind_intent(db, tenant, billing, expected, "pi_rollback")
+            pending.rollback()
+
+    barrier = Barrier(2, timeout=15)
+
+    def deliver():
+        with engine.begin() as db:
+            db.execute(scope, {"tenant": tenant})
+            barrier.wait()
+            return bind_intent(db, tenant, billing, expected, "pi_test")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(deliver) for _ in range(2)]
+        assert sorted(job.result(timeout=30) for job in jobs) == [False, True]
+    with engine.begin() as db:
+        db.execute(scope, {"tenant": tenant})
+        with pytest.raises(HTTPException) as conflict:
+            bind_intent(db, tenant, billing, expected, "pi_other")
+        assert conflict.value.status_code == 409
+        assert not bind_intent(db, tenant, billing, expected, "pi_test")
+
+
 def test_card_mix_postgres(owner_schema):
     from hypermesh_service.payment_card_mix import card_mix, count_settlement
 
