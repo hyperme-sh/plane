@@ -21,6 +21,14 @@ def fixture(seed, suffix):
     return owner, forum, scope
 
 
+class Grant:
+    async def request(self, *, audience, scopes, request_id, deadline, send):
+        assert audience == "acl"
+        assert scopes == frozenset({"acl.squad.lookup"})
+        assert request_id
+        return await send("service-test", request_id)
+
+
 class JournalTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {
@@ -30,6 +38,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             'SQUAD_S3RCH_ORIGIN': 'https://site.example',
         }))
         os.environ.pop('SQUAD_ACL_SCOPE', None)
+        self.enterContext(patch.object(acl, "service_client", return_value=Grant()))
         self.client = self.enterContext(patch.object(acl.httpx, 'AsyncClient'))
         self.post = self.client.return_value.__aenter__.return_value.post
         self.snapshot = dict(completeThrough=101, audience='https://site.example', currentKey=fixture(3, 'a'*32)[0], rows=[])
@@ -52,7 +61,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
             self.post.assert_awaited_once_with(
                 f'https://acl.example/api/v1/acl/sociacl/agent-authority/{scope}/snapshot',
                 json={'forum': forum, 'delegationId': wanted},
-                headers={'X-Tenant-ID': os.environ['SQUAD_ACL_TENANT'], 'X-Api-Key': 'fixture',
+                headers={'X-Tenant-ID': os.environ['SQUAD_ACL_TENANT'], 'Authorization': 'Bearer service-test',
                          'Content-Type': 'application/json'})
             self.post.reset_mock()
 
