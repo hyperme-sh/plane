@@ -465,6 +465,15 @@ owner retains its reservation. Never release based on elapsed time. See
 
 See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).
 
+### TEST Halo build observation
+
+Startup inventory emits an optional `TEST halo-build <class> <version> <commit> <state>`
+line for each uniquely enrolled Halo with a current heartbeat and TEST health
+received in the last two minutes. Compare both versions and commits with the
+moving signed TEST release while the state is still uncertified. Missing rows
+do not show whether an update happened. This read never reserves capacity
+or starts certification.
+
 ### Shared Halo reboot recovery in TEST
 
 Automatic native certification for an enrolled, reboot-held shared Halo requires
@@ -482,7 +491,7 @@ Migration 0086 retains the installer foreign key and allows its absence only for
 agent-claimed native Halo Vulkan certificates. Each plan, reservation and result
 rechecks the machine token, declared slot, lab authority and active hold. Browser
 registration IDs keep the installer path. A device secret cannot authorize this
-machine request. No first-reference or manual operation is available on that path.
+machine request. Manual operations remain unavailable on that path.
 
 ### Update the legacy TEST Halo before certification
 
@@ -498,10 +507,18 @@ flag, grants a lease or certifies the host. Certification requires the updated
 collector and its own exclusive reservation after maintenance. An ordinary
 `acquire` continues to respect the reboot condition.
 
-### TEST Halo build observation
+### Measured TEST Halo reference bootstrap
 
-Startup inventory emits an optional `TEST halo-build <class> <version> <commit> <state>`
-line for each uniquely enrolled Halo with a current heartbeat and TEST health
-received in the last two minutes. Compare both versions and commits with the
-moving signed TEST release while the state is still uncertified. Missing rows
-provide no update evidence. This read never reserves capacity or starts certification.
+The TEST administrator uses each reviewed physical Halo Vulkan draft to
+register a separate native catalog, prefixed with `native-`. It shares only
+the approved GGUF metadata. No container score, runtime image or certification
+is copied. AIuditor must serve the corresponding class and catalog suite.
+A missing review or conflicting catalog blocks registration.
+
+Migration 0088 allows a machine-bound automatic qualification for an empty
+suite baseline. A missing verified reference requests a first-reference run.
+An unverified reference, mismatched class or stale policy blocks publication.
+The current TEST collector measures under exclusive reservation. Plane persists
+the measurements before conditional signed publication to AIuditor. Replays use
+the original run and timestamp. A second, independent certification run must
+pass against that reference before Host can report post-reboot readiness.

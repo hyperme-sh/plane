@@ -498,9 +498,11 @@ async def test_halo_requires_reservation_before_dispatch_and_result(
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("alias", [None, *native.HALO_CLASSES])
+@pytest.mark.parametrize("alias,bootstrap", [(None, False)] + [
+    (alias, bootstrap) for alias in native.HALO_CLASSES for bootstrap in (False, True)
+])
 async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold(
-    native_client, state, monkeypatch, alias,
+    native_client, state, monkeypatch, alias, bootstrap,
 ):
     import json
     from unittest.mock import AsyncMock
@@ -524,6 +526,16 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
         state.device.host_name = alias.upper()
         state.device.serial = "managed-fleet:shared:" + alias
         state.device.class_id = state.entry.class_id = native.HALO_CLASSES[alias]
+        state.device.path_a["identity"] = state.device.serial
+        state.program["catalog_id"] = state.entry.catalog_id = "native-llama-3.1-8b-q4-" + state.device.class_id
+        state.entry.quant = "Q4_K_M"
+        if bootstrap:
+            from unittest.mock import Mock
+            from hypermesh_service.program_client import HttpProgramClient
+            state.program["missing_baseline"] = True
+            client = Mock(spec=HttpProgramClient)
+            client.record_envelope.return_value = True
+            state.app.state.program_client = client
     state.device.sell_state = "draining"
     state.device.reboot_required = True
     state.device.hardware_shape_signature = "sha256:" + "a" * 64
@@ -565,16 +577,24 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
     reservation.assert_not_awaited()
 
     health.build_number, health.build_commit = 217, "c" * 40
+    if bootstrap:
+        state.program["unverified_baseline"] = True
+        assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 409
+        state.program.pop("unverified_baseline")
+        needed = await native_client.post(BASE + "/plan", json=state.body)
+        assert needed.status_code == 409 and "reference required" in needed.text
+        state.body["first_reference"] = True
     assigned = await plan(native_client, state)
     assert assigned["manifest"]["collector_commit"] == "c" * 40
     assert assigned["manifest"]["runtime_sha256"] == "b" * 64
     release.return_value = {"build": 218, "commit": "g" * 40}
     replay = await plan(native_client, state)
     assert replay["manifest"] == assigned["manifest"]
-    assert release.await_count == 2
+    assert release.await_count == (4 if bootstrap else 2)
 
     body = submission(state, assigned)
     body.pop("automatic")
+    body.pop("first_reference", None)
     body["evidence"].update(os="linux", arch="amd64", collector_commit="c" * 40)
     for sample in body["evidence"]["samples"]:
         sample.update(backend="vulkan", device="Vulkan0")
@@ -586,6 +606,24 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
         access.return_value = True
     result = await native_client.post(BASE + "/result", json=body)
     assert result.status_code == 200 and result.json()["state"] == "passed", result.text
+    if bootstrap:
+        assert state.device.path_b_state != "green" and state.device.reboot_required
+        fields = client.record_envelope.await_args.kwargs
+        assert fields["if_absent"] and fields["class_id"] == state.device.class_id
+        assert fields["catalog_id"] == state.entry.catalog_id
+        state.program.pop("missing_baseline")
+        state.body.pop("first_reference")
+        state.body["run_id"] = str(uuid.uuid4())
+        release.return_value = {"build": 217, "commit": "c" * 40}
+        certificate = await plan(native_client, state)
+        assert certificate["manifest"]["purpose"] == native.CERTIFICATION
+        retry = submission(state, certificate)
+        retry.pop("automatic")
+        retry["evidence"].update(os="linux", arch="amd64", collector_commit="c" * 40)
+        for sample in retry["evidence"]["samples"]:
+            sample.update(backend="vulkan", device="Vulkan0")
+        issued = await native_client.post(BASE + "/result", json=retry)
+        assert issued.status_code == 200, issued.text
     assert state.device.path_b_state == "green"
     assert state.device.reboot_required is True
     assert state.device.sell_state == "draining"
@@ -603,3 +641,25 @@ def test_reboot_requires_current_environment_and_recent_pass():
     assert not reboot_certification_current(device, now=now - timedelta(seconds=1))
     device.observed_environment_hash = "changed"
     assert not reboot_certification_current(device, now=now)
+
+
+@pytest.mark.parametrize("hardware", native.VULKAN_HARDWARE_CLASSES)
+async def test_reviewed_halo_catalog_is_separate_and_never_overwrites(hardware):
+    from unittest.mock import AsyncMock, Mock
+    from hypermesh_service import benchmark_fixture as fixture
+    draft = next(row for row in fixture.initial_drafts() if row["classes"] == [hardware])
+    session = Mock(execute=AsyncMock(), scalar=AsyncMock(return_value=None))
+    tenant = uuid.uuid4()
+    await fixture.native_catalog(session, tenant, SimpleNamespace(**draft))
+    entry = session.add.call_args.args[0]
+    assert entry.runtime == native.VULKAN_PROTOCOL and entry.image_ref is None and not entry.certified
+    device = SimpleNamespace(class_id=hardware)
+    native.check_machine_catalog(device, entry.catalog_id)
+    with pytest.raises(HTTPException):
+        native.check_machine_catalog(device, draft["model_id"])
+    session.scalar.return_value = entry
+    await fixture.native_catalog(session, tenant, SimpleNamespace(**draft))
+    session.add.assert_called_once()
+    entry.file_hash = "changed"
+    with pytest.raises(HTTPException):
+        await fixture.native_catalog(session, tenant, SimpleNamespace(**draft))
