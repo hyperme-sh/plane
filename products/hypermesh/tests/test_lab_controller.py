@@ -286,3 +286,41 @@ def test_signed_legacy_update_reserves_without_clearing_reboot(alias):
     assert not lab.legacy_halo_update(session, row, "macmini-1", [])
     body.action = "acquire"
     assert reserve("busy") == ("held", False)
+
+
+def test_reboot_reservation_keeps_holds_and_requires_idle_draining_halo():
+    row = SimpleNamespace(id=uuid4(), tenant_id=UUID(lab.TENANT), host_name="halo395-1", enrolled=True,
+                          lab=True, leaser_selling_hold=False, admin_selling_hold=False, reboot_required=True,
+                          path_b_state="uncertified", sell_state="draining")
+    body = lab.MaintenanceRequest(alias=row.host_name, device_id=row.id, issued=int(time.time()),
+                                  operation=uuid4(), action="reserve-reboot", signature="")
+    session = Mock()
+    capacity = Mock(devices={(row.tenant_id, row.id)})
+
+    def reserve(expected, result="held", *, lease=None, job=None, **overrides):
+        health = dict(build_channel="test", received_at=datetime.now(UTC), lease_container_count=0)
+        session.scalar.side_effect = [lease, job, SimpleNamespace(**(health | overrides))]
+        capacity.maintenance.return_value = result
+        response = lab.reserve_maintenance(session, row, body, capacity)
+        capacity.maintenance.assert_called_with(row.tenant_id, row.id, body.operation, expected)
+        return response
+
+    assert b"/reserve-reboot/" in body.message()
+    assert reserve("acquire") == ("held", True)
+    assert reserve("acquire", "occupied") == ("occupied", False)
+    for change in (dict(lease=uuid4()), dict(job=uuid4()), dict(lease_container_count=None),
+                   dict(lease_container_count=1), dict(build_channel="prod"),
+                   dict(received_at=datetime.now(UTC) - timedelta(minutes=3))):
+        assert reserve("busy", **change) == ("held", False)
+    for field, value in (("sell_state", "paused"), ("admin_selling_hold", True),
+                         ("leaser_selling_hold", True), ("path_b_state", "suspended"),
+                         ("reboot_required", False), ("enrolled", False), ("lab", False)):
+        with patch.object(row, field, value):
+            assert reserve("busy") == ("held", False)
+    with patch.object(body, "alias", "halo495-1"), patch.object(row, "host_name", "halo495-1"):
+        assert reserve("busy") == ("held", False)
+    body.action = "acquire"
+    assert reserve("busy") == ("held", False)
+    body.action = "release"
+    assert reserve("release", "released") == ("released", False)
+    assert row.reboot_required and row.sell_state == "draining"

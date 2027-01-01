@@ -530,3 +530,17 @@ The current TEST collector measures under exclusive reservation. Plane persists
 the measurements before conditional signed publication to AIuditor. Replays use
 the original run and timestamp. A second, independent certification run must
 pass against that reference before Host can report post-reboot readiness.
+
+### Reserve HALO395-1 for an owner reboot
+
+The signed TEST controller may request `reserve-reboot` for the enrolled
+HALO395-1 slot while it reports draining and reboot required. Other holds,
+active work and stale or unknown container counts still prevent admission.
+This action reserves shared capacity only. It does not reboot a host.
+
+The owner must confirm the OS marker and local idle state, retain the
+operation UUID across retries and proceed only on a held, drained reply.
+Recheck local occupancy before reboot. Keep the reservation until the same
+machine returns with a changed boot, then release the same operation.
+If the request returns held but busy, release it without rebooting.
+Neither operation clears the selling hold or grants certification.

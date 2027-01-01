@@ -187,7 +187,7 @@ class MaintenanceRequest(LabRequest):
     alias: Literal["halo395-1", "halo495-1", "macmini-1", "agx64-1", "j4012-1"]
     device_id: UUID
     operation: UUID
-    action: Literal["acquire", "first-start", "recover-287", "release"]
+    action: Literal["acquire", "first-start", "recover-287", "reserve-reboot", "release"]
 
     def message(self):
         return (f"plane-lab-maintenance-v1/{TENANT}/{PRIMARY}/{self.alias}/"
@@ -223,18 +223,35 @@ def maintenance_blockers(session, row, alias, *, first_start=False):
     return reasons
 
 
-def legacy_halo_update(session, row, alias, blockers):
-    """Only the signed updater may reserve a reboot-held, idle TEST Halo."""
+def idle_test_health(session, row):
     from datetime import UTC, datetime, timedelta
     from hypermesh_service.models import HypermeshDeviceHealth
 
-    if alias not in ("halo395-1", "halo495-1") or any(b != "reboot_required" for b in blockers):
-        return False
     health = session.scalar(select(HypermeshDeviceHealth).where(
         HypermeshDeviceHealth.tenant_id == row.tenant_id, HypermeshDeviceHealth.device_id == row.id))
-    return (health is not None and health.build_channel == "test" and health.build_number == 287
-            and health.build_version == "0.0.287" and health.lease_container_count == 0
-            and timedelta(0) <= datetime.now(UTC) - health.received_at <= timedelta(minutes=2))
+    if (health is not None and health.build_channel == "test" and health.lease_container_count == 0
+            and timedelta(0) <= datetime.now(UTC) - health.received_at <= timedelta(minutes=2)):
+        return health
+    return None
+
+
+def legacy_halo_update(session, row, alias, blockers):
+    """Only the signed updater may reserve a reboot-held, idle legacy TEST Halo."""
+    if alias not in ("halo395-1", "halo495-1") or any(b != "reboot_required" for b in blockers):
+        return False
+    health = idle_test_health(session, row)
+    return health is not None and health.build_number == 287 and health.build_version == "0.0.287"
+
+
+def maintenance_eligible(session, row, body, blockers):
+    if body.action == "reserve-reboot":
+        # The owner verifies the OS marker and local idle state separately.
+        return (body.alias == "halo395-1" and row.sell_state == "draining"
+                and set(blockers) == {"sell_state", "reboot_required"}
+                and idle_test_health(session, row) is not None)
+    if body.action == "recover-287":
+        return legacy_halo_update(session, row, body.alias, blockers)
+    return not blockers
 
 
 def reserve_maintenance(session, row, body, capacity):
@@ -245,8 +262,7 @@ def reserve_maintenance(session, row, body, capacity):
     action = "release"
     if body.action != "release":
         blockers = maintenance_blockers(session, row, body.alias, first_start=body.action == "first-start")
-        eligible = (legacy_halo_update(session, row, body.alias, blockers)
-                    if body.action == "recover-287" else not blockers)
+        eligible = maintenance_eligible(session, row, body, blockers)
         # Busy still resolves a lost acquire reply for this exact operation.
         action = "acquire" if eligible else "busy"
     status = capacity.maintenance(row.tenant_id, row.id, body.operation, action)
