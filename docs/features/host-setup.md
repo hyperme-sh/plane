@@ -482,7 +482,7 @@ Migration 0086 retains the installer foreign key and allows its absence only for
 agent-claimed native Halo Vulkan certificates. Each plan, reservation and result
 rechecks the machine token, declared slot, lab authority and active hold. Browser
 registration IDs keep the installer path. A device secret cannot authorize this
-machine request. No first-reference or manual operation is available on that path.
+machine request. Manual operations remain unavailable on that path.
 
 ### Update the legacy TEST Halo before certification
 
@@ -505,3 +505,19 @@ before setting `native_certification_due` and again on automatic planning
 in case maintenance began after the heartbeat. A held or unknown slot
 defers the request. An updated build alone does not clear the reboot
 checkpoint or resume selling.
+
+### Measured TEST Halo reference bootstrap
+
+The TEST administrator uses each reviewed physical Halo Vulkan draft to
+register a separate native catalog, prefixed with `native-`. It shares only
+the approved GGUF metadata. No container score, runtime image or certification
+is copied. AIuditor must serve the corresponding class and catalog suite.
+A missing review or conflicting catalog blocks registration.
+
+Migration 0088 allows a machine-bound automatic qualification for an empty
+suite baseline. A missing verified reference requests a first-reference run.
+An unverified reference, mismatched class or stale policy blocks publication.
+The current TEST collector measures under exclusive reservation. Plane persists
+the measurements before conditional signed publication to AIuditor. Replays use
+the original run and timestamp. A second, independent certification run must
+pass against that reference before Host can report post-reboot readiness.

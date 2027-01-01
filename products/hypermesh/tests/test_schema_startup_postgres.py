@@ -3987,3 +3987,89 @@ def test_payment_usd_events_postgres(journal_record):
             SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
             WHERE oid='payment_usd_events'::regclass
         """))
+
+
+def test_organization_membership_changes(directory_membership, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import organization_directory, organization_memberships as api
+
+    engine, ids = directory_membership
+    ids.update({k: uuid.uuid4() for k in ("org", "second", "admin", "platform", "identity", "ban")})
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0064.sql").read_text())
+        for sql in (
+            "INSERT INTO authority_networks(id) VALUES ('net')",
+            "INSERT INTO authority_tenants VALUES (:tenant,'net')",
+            "INSERT INTO organizations(id,tenant_id,legal_name) VALUES (:org,:tenant,'A'),(:second,:tenant,'B')",
+            """INSERT INTO users(id,tenant_id,keycloak_sub,first_name,last_name,email,gender,is_active) VALUES
+                (:admin,:tenant,'owner','O','A','owner@example.org','unknown',true),
+                (:platform,NULL,'owner','O','A','owner@example.org','unknown',true),
+                (:identity,NULL,'verified','A','B','member@example.org','unknown',true)""",
+            """INSERT INTO identity_org_memberships VALUES
+                (:tenant,:org,:admin,'admin',false,true),(:tenant,:second,:admin,'admin',false,true)""",
+        ):
+            db.execute(text(sql), ids)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.include_router(organization_directory.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    read, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_ORG_DIRECTORY, read)
+    monkeypatch.setenv(api.USER_MEMBERSHIP_WRITE, write)
+    tenant, person = str(ids["tenant"]), str(ids["person"])
+    orgs = [str(ids[key]) for key in ("org", "second")]
+    lookup = dict(tenant_id=tenant, subject="verified")
+    change = dict(tenant_id=tenant, subject="owner", user_id=person, operation="set",
+                  role="member", can_purchase_leases=True)
+    path = "organization-membership/change"
+
+    with TestClient(app) as client:
+        def post(operation, body, token=read, header=tenant):
+            return client.post("/hypermesh/internal/user/" + operation, json=body,
+                               headers={"Authorization": "Bearer " + token, "X-Tenant-ID": header})
+
+        def invite(org):
+            return post(path, dict(change, organization_id=org), write).status_code
+
+        first = dict(change, organization_id=orgs[0])
+        assert post(path, first).status_code == 403
+        assert post(path, first, write, str(ids["other"])).status_code == 403
+        assert post(path, dict(first, subject="verified"), write).status_code == 403
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=false WHERE id=:identity"), ids)
+        assert invite(orgs[0]) == 404
+        with engine.begin() as db:
+            db.execute(text("UPDATE users SET is_active=true WHERE id=:identity"), ids)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(invite, orgs))
+        assert sorted(statuses) == [200, 403]
+        org = orgs[statuses.index(200)]
+        target = dict(lookup, organization_id=org)
+        assert post("organization-member", target).json()["member"] == dict(
+            user_id=person, role="member", can_purchase_leases=True)
+        purchases = dict(lookup, organization_id=None, purchase_only=True)
+        assert post("organization-member", purchases).json()["organizations"] == [org]
+        foreign = dict(purchases, organization_id=orgs[statuses.index(403)])
+        assert post("organization-member", foreign).json()["organizations"] == []
+        assert post("organization-members", target).status_code == 403
+        assert post("member-organizations", lookup).json()["total"] == 1
+        edit = dict(change, organization_id=org, role="admin", can_purchase_leases=False)
+        assert post(path, edit, write).json() == dict(edit, enabled=True)
+        assert post("organization-member", target).json()["member"]["role"] == "admin"
+        assert post("organization-member", purchases).json()["organizations"] == []
+        revoke = dict(edit, operation="revoke")
+        assert post(path, revoke, write).json() == dict(revoke, enabled=False)
+        assert post("organization-member", target).json()["member"] is None
+        assert post("member-organizations", lookup).json()["total"] == 0
+        rows = post("organization-members", dict(target, subject="owner")).json()["items"]
+        assert dict(user_id=person, role="admin", can_purchase_leases=False, enabled=False) in rows
+        with engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO operator_bans(id,tenant_id,subject_kind,subject_id,reason,created_by,created_at)
+                VALUES (:ban,:tenant,'user',:platform,'fixture','fixture',now())
+            """), ids)
+        assert invite(org) == 403
