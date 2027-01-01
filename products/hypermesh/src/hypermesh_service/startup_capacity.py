@@ -301,7 +301,13 @@ def heartbeat_status(store, devices, alias, state, now):
     return "stale" if device_is_heartbeat_stale(store, device, now=now) else "current"
 
 
-def halo_build(store, devices, alias, now):
+BUILD_RECORDS = {
+    "halo395-1": "halo-build", "halo495-1": "halo-build",
+    "agx64-1": "jetson-build", "j4012-1": "jetson-build",
+}
+
+
+def lab_build(store, devices, alias, now):
     device = next(d for d in devices if d.archived_at is None and d.host_name == alias)
     health = store.device_health_for(TENANT).get(device.id)
     if (health is None or health.tenant_id != TENANT or health.device_id != device.id
@@ -323,10 +329,11 @@ def lab_report(store, devices, declared, *, now):
         yield f"TEST lab {hardware} {state}"
         heartbeat = heartbeat_status(store, devices, alias, state, now)
         yield f"TEST heartbeat {hardware} {heartbeat}"
-        if alias in ("halo395-1", "halo495-1") and state == "lab" and heartbeat == "current":
-            build = halo_build(store, devices, alias, now)
+        kind = BUILD_RECORDS.get(alias)
+        if kind and state == "lab" and heartbeat == "current":
+            build = lab_build(store, devices, alias, now)
             if build:
-                yield f"TEST halo-build {hardware} {build}"
+                yield f"TEST {kind} {hardware} {build}"
     for catalog in CATALOGS:
         entry = store.catalog_for(TENANT).get(catalog)
         state = "registered" if entry and entry.benchmark_revision else "no_revision"
