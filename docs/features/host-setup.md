@@ -464,3 +464,15 @@ owner retains its reservation. Never release based on elapsed time. See
 ## Private hosting
 
 See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).
+
+### Shared Halo reboot recovery in TEST
+
+Automatic native certification for an enrolled, reboot-held shared Halo requires
+its matching fleet alias and hardware class, accepted intake, completed registration,
+current credential, fresh published TEST collector, reviewed per-class Vulkan inputs,
+existing reference and exclusive reservation. Missing inputs keep the host held.
+A passing measurement updates certification only. The heartbeat reports
+`reboot_certification_current` for an environment-matched green result under
+24 hours old. Host must still verify the changed boot, OS marker, idle state and
+runtime and send explicit readiness on a subsequent heartbeat. This path neither
+creates registrations nor authorizes ordinary jobs during recovery.

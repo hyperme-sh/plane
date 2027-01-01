@@ -171,10 +171,22 @@ def vulkan_policy(device):
     return policy
 
 
+def managed_halo_recovery(device):
+    from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
+
+    return (
+        os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test"
+        and device.class_id in VULKAN_HARDWARE_CLASSES
+        and getattr(device, "reboot_required", False)
+        and device.lab and device.serial.startswith(SHARED_SERIAL_PREFIX)
+        and HALO_CLASSES.get(device.serial.removeprefix(SHARED_SERIAL_PREFIX)) == device.class_id
+    )
+
+
 def uses_published_test_collector(device, *, automatic, first_reference):
     return (
         os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test"
-        and device.class_id == HALO_TEST_CLASS
+        and (device.class_id == HALO_TEST_CLASS or managed_halo_recovery(device))
         and getattr(device, "reboot_required", False)
         and automatic
         and (not first_reference or automatic)
@@ -193,7 +205,7 @@ async def published_test_collector(request, device):
     except (ReleaseNotFound, UpdateSourceUnavailable, TimeoutError):
         raise HTTPException(503, "TEST Host release channel unavailable") from None
     health = request.app.state.hm_store.device_health_for(device.tenant_id).get(device.id)
-    if (health is None or datetime.now(UTC) - health.received_at > timedelta(minutes=2)
+    if (health is None or not timedelta(0) <= datetime.now(UTC) - health.received_at <= timedelta(minutes=2)
             or health.build_channel != "test" or health.build_number != release["build"]
             or health.build_commit != release["commit"]):
         raise HTTPException(409, "Wait for the current published TEST Host build to report")
@@ -243,8 +255,12 @@ def native_device(device):
         raise HTTPException(409, "Native certification requires the enrolled Darwin class")
 
 
-async def inactive_native(session, tid, device, current, registration_id):
-    cert.inactive(device, current, retry=True, reboot_recovery=True)
+async def inactive_native(session, tid, device, current, registration_id, *, automatic):
+    recovery = automatic and managed_halo_recovery(device)
+    if recovery and (current["path_a_state"] != "accepted" or device.admin_selling_hold
+                     or device.leaser_selling_hold or device.sell_state not in ("draining", "selling", "n/a")):
+        raise HTTPException(409, "Managed recovery requires accepted intake and no owner hold")
+    cert.inactive(device, current, retry=True, reboot_recovery=True, managed_recovery=recovery)
     if device.path_b_state == "suspended":
         own_failure = await session.scalar(select(cert.HypermeshOnboardingRun).where(
             cert.HypermeshOnboardingRun.tenant_id == tid,
@@ -283,7 +299,7 @@ async def plan(request: Request, body: PlanRequest, response: Response):
             native_device(device)
             if device.class_id != receipt["manifest"]["class_id"]:
                 raise HTTPException(409, "Vulkan host class changed before capacity reservation")
-            await inactive_native(session, tid, device, current, body.request_id)
+            await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
             await cert.no_jobs_or_leases(session, tid, device.id)
             run = await session.scalar(select(cert.HypermeshOnboardingRun).where(
                 cert.HypermeshOnboardingRun.tenant_id == tid, cert.HypermeshOnboardingRun.device_id == device.id,
@@ -305,7 +321,7 @@ async def plan_native(request, body, tid, digest):
     async with cert.transaction(tid) as session:
         device, current = await cert.authenticated_snapshot(session, tid, digest, body)
         native_device(device)
-        await inactive_native(session, tid, device, current, body.request_id)
+        await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
         class_id = device.class_id
         release_collector = None
         moving_collector = uses_published_test_collector(
@@ -331,7 +347,7 @@ async def plan_native(request, body, tid, digest):
         async with cert.transaction(tid) as session:
             device, current = await cert.authenticated_snapshot(session, tid, digest, body, lock=True)
             native_device(device)
-            await inactive_native(session, tid, device, current, body.request_id)
+            await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
             await cert.no_jobs_or_leases(session, tid, device.id)
             if (device.class_id == class_id and getattr(device, "hardware_shape_signature", None)
                     and device.observed_environment_hash == body.environment_hash):
@@ -348,7 +364,7 @@ async def plan_native(request, body, tid, digest):
     async with cert.transaction(tid) as session:
         device, current = await cert.authenticated_snapshot(session, tid, digest, body, lock=True)
         native_device(device)
-        await inactive_native(session, tid, device, current, body.request_id)
+        await inactive_native(session, tid, device, current, body.request_id, automatic=body.automatic)
         await cert.no_jobs_or_leases(session, tid, device.id)
         now = datetime.now(UTC)
         if device.observed_environment_hash != body.environment_hash or device.environment_changed_at is None:
@@ -536,7 +552,7 @@ async def record_result(request, body, tid, digest):
             if run.evidence != evidence:
                 raise HTTPException(409, "Completed native evidence is immutable")
             return cert.public_run(run, body)
-        await inactive_native(session, tid, device, current, body.request_id)
+        await inactive_native(session, tid, device, current, body.request_id, automatic=bool(run.agent_claim_id))
         await cert.no_jobs_or_leases(session, tid, device.id)
         cert.unexpired(run)
         if (device.class_id != class_id or device.environment_changed_at is None
