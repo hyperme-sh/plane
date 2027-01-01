@@ -826,7 +826,7 @@ async def test_halo_heartbeat_waits_for_shared_maintenance_release(
     })
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
     monkeypatch.setattr(certification_shape_registry, "approved", AsyncMock(return_value=True))
-    authority = SharedCapacity({(MARKETPLACE_TENANT_ID, key)}, None)
+    authority = SharedCapacity({(MARKETPLACE_TENANT_ID, key)}, Mock())
     monkeypatch.setattr(store, "shared_capacity", authority)
     read = Mock(side_effect=[[(False,)], HTTPException(503, "unavailable"), [(True,)]])
     monkeypatch.setattr(authority, "_read", read)
