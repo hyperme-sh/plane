@@ -114,6 +114,13 @@ The response echoes the scope and pagination and includes payout summaries
 only. Dispatch plans, account details and unrelated metadata stay private.
 Contradictory stored identities return 409. The operation cannot send funds.
 
+## Settled card counts
+
+Migration 0089 stores anonymous per-second totals by provider platform and mode.
+The 90-day fee window includes the boundary. Unknown issuer countries are skipped.
+The settlement transaction must count only the first successful capture, so a
+rollback also cancels the increment. No reader or writer switches in this migration.
+
 ## USD lease status
 
 Payment posts billing_record_id, organization_id, user_id and subject to
