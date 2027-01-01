@@ -4101,3 +4101,34 @@ def test_organization_membership_changes(directory_membership, monkeypatch):
                 VALUES (:ban,:tenant,'user',:platform,'fixture','fixture',now())
             """), ids)
         assert invite(org) == 403
+
+
+def test_verification_status_postgres(owner_schema):
+    from hypermesh_service.verification_status import Binding, Status, current, publish
+
+    engine, _ = owner_schema
+    migration = Path(schema_startup.__file__).parent / "migrations/0090.sql"
+    binding = Binding(tenant_id=uuid.uuid4(), member_id=uuid.uuid4(), subject_digest="a" * 64)
+    other = binding.model_copy(update={"subject_digest": "b" * 64})
+    closed = Status(revision=5, identity_verified=False, research_until=None, retired=True)
+    with engine.begin() as db:
+        db.exec_driver_sql(migration.read_text())
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"),
+                   {"tenant": str(binding.tenant_id)})
+        expiry = db.scalar(text("SELECT extract(epoch FROM now())::bigint + 3600"))
+        active = Status(revision=1, identity_verified=True, research_until=expiry, retired=False)
+        assert current(db, binding) is None
+        assert publish(db, binding, active)
+        assert current(db, binding) == active
+        assert current(db, other) is None
+        for field in ("tenant_id", "member_id"):
+            assert current(db, binding.model_copy(update={field: uuid.uuid4()})) is None
+        assert not publish(db, other, closed)
+        for revision, verified, grant in ((2, False, expiry), (3, True, 1), (4, True, None)):
+            assert publish(db, binding, Status(revision=revision, identity_verified=verified,
+                                               research_until=grant, retired=False))
+            assert current(db, binding).research_until is None
+            assert not publish(db, binding, active)
+        assert publish(db, binding, closed)
+        assert not publish(db, binding, active.model_copy(update={"revision": 6}))
+        assert current(db, binding) == closed

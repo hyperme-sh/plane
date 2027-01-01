@@ -199,6 +199,7 @@
     "user_wallet_bindings": "other_owner_or_payload",
     "user_wallet_commands": "other_owner_or_payload",
     "users": "other_owner_or_payload",
+    "verification_status": "other_owner_or_payload",
     "visor_bots": "other_owner_or_payload",
     "wire_policies": "other_owner_or_payload",
     "wire_reservations": "other_owner_or_payload"
