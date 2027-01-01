@@ -70,3 +70,10 @@ the same transaction lock per tenant and subject. Revocation updates discovery
 in the same commit. Repeating closure with its original timestamp returns the
 inventory again. Purge requires a completed key inventory and permission to
 erase, and leaves the marker in place.
+
+User requests `POST /api/v1/hypermesh/internal/user/key-owner` using the
+organization directory credential, matching tenant header, subject, network,
+nullable organization and request ID. The response echoes the query with
+boolean admin, readable and purchase facts. The snapshot checks platform and
+tenant bans, account closure and current network membership. Administration
+does not imply permission to spend. User retains the key scope policy.

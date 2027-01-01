@@ -197,3 +197,32 @@ def test_owner_closure_replay_and_mismatch(api, monkeypatch):
     commands = [str(call.args[0]) for call in api.db.execute.call_args_list]
     assert sum("INSERT INTO api_key_owner_closures" in sql for sql in commands) == 1
     assert sum("UPDATE api_keys SET revoked_at" in sql for sql in commands) == 2
+
+
+@pytest.mark.parametrize("network,banned", [(False, False), (True, True), (True, False)])
+def test_key_owner_snapshot(monkeypatch, network, banned):
+    from hypermesh_service import organization_memberships as directory
+    import json
+
+    body = directory.KeyOwner(tenant_id=uuid4(), organization_id=uuid4(), subject="person",
+                              network_id="example", request_id=uuid4())
+    db = Mock()
+    db.scalar.side_effect = [network, banned]
+    db.execute.return_value.mappings.return_value.one_or_none.side_effect = [
+        {"id": uuid4(), "admin": False}, {"admin": True, "member": True, "purchase": False},
+    ]
+
+    @contextmanager
+    def snapshot(request, tenant, credential):
+        assert tenant == body.tenant_id and credential == directory.USER_ORG_DIRECTORY
+        yield db
+
+    monkeypatch.setattr(directory, "snapshot", snapshot)
+    if not network or banned:
+        with pytest.raises(HTTPException) as exc:
+            directory.key_owner(body, Mock())
+        assert exc.value.status_code == 403
+    else:
+        response = directory.key_owner(body, Mock())
+        assert json.loads(response.body) == dict(body.model_dump(mode="json"), admin=True,
+                                                 readable=True, purchase=False)

@@ -170,3 +170,63 @@ def change(body: Change, request: Request):
                 SET role=excluded.role, can_purchase=excluded.can_purchase, active=true
             """), params)
     return result(**body.model_dump(mode="json"), enabled=body.operation == "set")
+
+
+class KeyOwner(Actor):
+    network_id: str = Field(min_length=1, max_length=255)
+    organization_id: UUID | None
+    request_id: UUID
+
+
+@router.post("/key-owner")
+def key_owner(body: KeyOwner, request: Request):
+    """Return current facts in one snapshot. User owns operation and scope policy."""
+    params = body.model_dump()
+    with snapshot(request, body.tenant_id, USER_ORG_DIRECTORY) as db:
+        if body.subject.startswith("apikey:") or not db.scalar(text("""
+            SELECT EXISTS(SELECT FROM authority_tenants a JOIN tenants t ON t.id=a.tenant_id
+                WHERE a.tenant_id=:tenant_id AND t.is_active
+                AND a.network_id=:network_id)
+        """), params):
+            raise HTTPException(403, "Current network required")
+        _scope(db, network=body.network_id)
+        identity = db.execute(text("""
+            SELECT u.id, EXISTS(SELECT FROM authority_network_admins a
+                WHERE a.user_id=u.id AND a.network_id=n.id AND a.enabled) AS admin
+            FROM users u CROSS JOIN authority_networks n
+            WHERE u.tenant_id IS NULL AND u.keycloak_sub=:subject AND u.is_active
+              AND u.deleted_at IS NULL AND n.id=:network_id AND n.enabled
+              AND NOT EXISTS (SELECT FROM account_lifecycles WHERE subject=:subject)
+              AND NOT EXISTS (SELECT FROM identity_retirements WHERE subject=:subject)
+        """), params).mappings().one_or_none()
+        if not identity:
+            raise HTTPException(403, "Active identity required")
+        _scope(db, body.tenant_id)
+        params["platform"] = identity["id"]
+        if db.scalar(text("""
+            SELECT EXISTS(SELECT FROM operator_bans WHERE tenant_id=:tenant_id
+                AND subject_kind='user' AND lifted_at IS NULL
+                AND (subject_id=:platform OR subject_id IN
+                    (SELECT id FROM users WHERE tenant_id=:tenant_id AND keycloak_sub=:subject)))
+        """), params):
+            raise HTTPException(403, "Active identity required")
+        admin = identity["admin"]
+        readable = purchase = False
+        if body.organization_id is not None:
+            row = db.execute(text("""
+                SELECT coalesce(r.name='admin' OR m.role='admin',false) AS admin,
+                    m.user_id IS NOT NULL AS member, coalesce(m.can_purchase,false) AS purchase
+                FROM organizations o
+                LEFT JOIN users u ON u.tenant_id=o.tenant_id AND u.keycloak_sub=:subject
+                    AND u.is_active AND u.deleted_at IS NULL
+                LEFT JOIN roles r ON r.id=u.role_id AND r.tenant_id=o.tenant_id
+                LEFT JOIN identity_org_memberships m ON m.tenant_id=o.tenant_id
+                    AND m.organization_id=o.id AND m.user_id=u.id AND m.active
+                WHERE o.id=:organization_id AND o.tenant_id=:tenant_id
+            """), params).mappings().one_or_none()
+            if row is None:
+                raise HTTPException(403, "Current organization required")
+            admin = admin or row["admin"]
+            readable = admin or row["member"]
+            purchase = row["purchase"]
+    return result(**body.model_dump(mode="json"), admin=admin, readable=readable, purchase=purchase)
