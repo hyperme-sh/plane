@@ -304,7 +304,6 @@ def _capacity_released(store, tenant, device, lease):
 
 async def native_maintenance_clear(store, device):
     """Defer automatic TEST Halo certification when shared maintenance is unknown or active."""
-    from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
     from hypermesh_service.strix_vulkan import VULKAN_HARDWARE_CLASSES
 
     if (os.environ.get("HYPERMESH_DEPLOYMENT_TIER") != "test"
