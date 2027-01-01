@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from threading import Lock
 from fastapi import HTTPException
-from hypermesh_service.database_budget import VIOLATION_CONNECTIONS, pool_options
 
 _engine_lock = Lock()
 
@@ -32,8 +31,7 @@ def violation_operation(persist, tenant, lease, operation, action, reason):
     with _engine_lock:
         engine = persist.__dict__.get('_violation_lock_engine')
         if engine is None:
-            engine = create_engine(persist._session_factory.kw['bind'].url,
-                                   **pool_options(VIOLATION_CONNECTIONS, timeout=0))
+            engine = create_engine(persist._session_factory.kw['bind'].url)
             persist._violation_lock_engine = engine
     try:
         connection = engine.connect()

@@ -123,12 +123,11 @@ def refresh(request: Request, tenant_id: uuid.UUID) -> None:
 
 
 def configure_billing_engine(app, *, engine=None) -> None:
-    """Reuse Plane's primary pool, or create a bounded billing-only pool."""
-    from hypermesh_service.database_budget import pool_options
+    """Reuse Plane's primary pool, or create a billing-only pool."""
 
     app.state.hm_billing_engine = engine if engine is not None else create_engine(
         make_url(settings.database_url).set(drivername="postgresql+psycopg"),
-        pool_pre_ping=True, **pool_options(1),
+        pool_pre_ping=True,
     )
 
 

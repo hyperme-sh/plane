@@ -47,13 +47,12 @@ def build_payment_succeeded_consumer(
 
     from controlplane_events.http_consumer import HttpRoutingConsumer
     from controlplane_events.store import normalize_async_url
-    from hypermesh_service.database_budget import INBOX_CONNECTIONS, pool_options
 
     consumer = HttpRoutingConsumer(database_url, _payment_routes(store, payment, blocked))
     # The pinned consumer constructs a lazy engine but does not open a connection
     # until start(). Keep the inbox separate from SQL used by its own handler.
     consumer.engine = create_async_engine(
-        normalize_async_url(database_url), pool_pre_ping=True, **pool_options(INBOX_CONNECTIONS),
+        normalize_async_url(database_url), pool_pre_ping=True,
     )
     return consumer
 

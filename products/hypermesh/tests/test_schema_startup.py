@@ -35,8 +35,6 @@ def test_startup_uses_the_installed_psycopg_driver(monkeypatch, tmp_path):
 
     def fake_engine(url, **options):
         seen['url'] = url
-        assert options['pool_size'] == 1
-        assert options['max_overflow'] == 0
         raise RuntimeError('stop')
 
     monkeypatch.setenv('DATABASE_URL', 'postgresql://plane_runtime:secret@postgres/hypermesh')

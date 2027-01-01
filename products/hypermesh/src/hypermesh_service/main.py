@@ -11,10 +11,9 @@ def register_plane_outbox_probe():
     from controlplane_api.metrics import register_outbox_probe
     from controlplane_events.store import delivery_counts_sync, normalize_sync_url
     from sqlalchemy import create_engine, text
-    from hypermesh_service.database_budget import METRICS_CONNECTIONS, pool_options
 
     engine = create_engine(
-        normalize_sync_url(url), pool_pre_ping=True, **pool_options(METRICS_CONNECTIONS),
+        normalize_sync_url(url), pool_pre_ping=True,
         connect_args={"connect_timeout": 2, "options": "-c statement_timeout=2000"},
     )
 

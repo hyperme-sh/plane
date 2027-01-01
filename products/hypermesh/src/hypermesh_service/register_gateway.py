@@ -91,7 +91,7 @@ def main() -> None:
         from hypermesh_service.persist import SqlPersistSession
         from hypermesh_service.store import HypermeshStore
 
-        persist = SqlPersistSession.from_url(url, pool_size=2)
+        persist = SqlPersistSession.from_url(url)
         try:
             gateway_id = register(HypermeshStore(persist), credential)
         finally:

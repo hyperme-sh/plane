@@ -8,7 +8,6 @@ import os
 from fastapi import HTTPException
 from controlplane_accounting import AccountingError, Mutation, Quantity, Scope, organization_scope
 from controlplane_accounting.config import configured_backend
-from hypermesh_service.database_budget import ACCOUNTING_CONNECTIONS
 
 RECOVERY_MARGIN_SECONDS = 3600
 
@@ -18,7 +17,7 @@ class LeaseAccounting:
         if mode not in ('internal','none','http'):
             raise ValueError('Unknown accounting backend')
         self.backend, self.mode = backend, mode
-        self._connection = nullcontext() if mode == 'http' else asyncio.Semaphore(ACCOUNTING_CONNECTIONS)
+        self._connection = nullcontext() if mode == 'http' else asyncio.Lock()
 
     async def _call(self, operation, *args, **kwargs):
         # The local backend opens one connection per operation. Keep this bound

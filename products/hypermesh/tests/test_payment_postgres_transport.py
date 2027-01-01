@@ -48,8 +48,6 @@ def delivery(monkeypatch, *, blocked=lambda: False):
     monkeypatch.setattr(http_consumer, 'create_async_engine', lambda *a, **kw: engine)
     def bounded_engine(url, **options):
         assert url == 'postgresql+asyncpg://unit/unused'
-        assert options['pool_size'] == 1
-        assert options['max_overflow'] == 0
         return engine
     monkeypatch.setattr(payments, 'create_async_engine', bounded_engine)
     applied = AsyncMock(side_effect=lambda *a: engine.order.append('handle'))

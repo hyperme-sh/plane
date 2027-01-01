@@ -13,7 +13,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from hypermesh_service.domain.models import LeaseStatus
-from hypermesh_service.database_budget import CAPACITY_CONNECTIONS, pool_options
 from hypermesh_service.scoped_enrollment import SHARED_SERIAL_PREFIX
 
 
@@ -94,8 +93,7 @@ class SharedCapacity:
         devices = participant_source(source, device_json)
         url = capacity_url(dsn, source == 'database', password, identity)
         engine = create_engine(url, pool_pre_ping=True, hide_parameters=True,
-                               connect_args={'connect_timeout': 3, 'options': '-c statement_timeout=4000'},
-                               **pool_options(CAPACITY_CONNECTIONS))
+                               connect_args={'connect_timeout': 3, 'options': '-c statement_timeout=4000'})
         if identity is not None:
             from azure.core.exceptions import AzureError
             from azure.identity import ManagedIdentityCredential

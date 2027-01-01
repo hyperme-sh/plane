@@ -116,7 +116,7 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
         # Process liveness must remain available while a database checkout stalls.
         if request.method == "GET" and request.url.path in ("/api/v1/health", "/api/v1/health/"):
             return await call_next(request)
-        admission = getattr(request.app.state, "db_admission", None) if "app" in request.scope else None
+        admission = None
         # Host requests can hold every HTTP permit while waiting for User.
         # Its callback uses only the primary engine and sets its own tenant GUC.
         callback = request.method == "POST" and request.scope["path"] == "/api/v1/hypermesh/internal/user/active-ban"
@@ -129,8 +129,7 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
                     status_code=exc.status_code, content={"detail": exc.detail},
                 ))
             admission = self._ban_admission
-        # Discovery only calls AIuditor. Bound that traffic separately so it
-        # neither waits for a database permit nor holds one across the call.
+        # Discovery only calls AIuditor and needs no transaction.
         discovery = (
             request.method == "GET"
             and request.scope["path"] == "/api/v1/hypermesh/agent/identity/configuration"
@@ -150,7 +149,7 @@ class HypermeshServiceDbMiddleware(BaseHTTPMiddleware):
         except TimeoutError:
             return stamp_revision(JSONResponse(
                 status_code=503, content={"error": (
-                    "Discovery capacity busy; retry" if discovery else "Database request capacity busy; retry"
+                    "Discovery capacity busy; retry" if discovery else "Ban callback busy; retry"
                 )},
                 headers={"Retry-After": "1"},
             ))
