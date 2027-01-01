@@ -722,6 +722,7 @@ def test_maintenance_inventory_is_read_only_and_scoped(rows, monkeypatch, pendin
 
 @pytest.mark.parametrize("alias,kind", [
     ("halo395-1", "halo-build"), ("halo495-1", "halo-build"),
+    ("macmini-1", "mac-build"),
     ("agx64-1", "jetson-build"), ("j4012-1", "jetson-build"),
 ])
 def test_lab_build_requires_current_test_health(rows, alias, kind):
@@ -738,6 +739,9 @@ def test_lab_build_requires_current_test_health(rows, alias, kind):
         store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
         devices = list(store.devices_for(TENANT).values())
         lines = list(capacity.lab_report(store, devices, [alias], now=now))
+        posture = [line for line in lines if line.startswith("TEST lab-status ")]
+        assert posture == ([] if changes else [
+            f"TEST lab-status {hardware} uncertified selling clear unobserved"])
         rows["device_health"]["host"] = original
         return [line for line in lines if line.startswith(f"TEST {kind} ")]
 
@@ -747,3 +751,21 @@ def test_lab_build_requires_current_test_health(rows, alias, kind):
     assert not builds(build_version="0.0.100")
     assert not builds(received_at=now - timedelta(seconds=121))
     assert not builds(received_at=now + timedelta(seconds=1))
+
+def test_automatic_status_requires_matching_environment_shape_and_revision():
+    device = SimpleNamespace(id=uuid4(), observed_environment_hash="env", hardware_shape_signature="shape")
+    revision = uuid4()
+    store = MagicMock()
+    store.catalog_for.return_value = {"model": SimpleNamespace(benchmark_revision=revision)}
+    job = SimpleNamespace(device_id=device.id, environment_hash="env", catalog_id="model",
+                          status=SimpleNamespace(value="passed"), created_at=datetime.now(UTC),
+                          lab_binding=dict(automatic=True, fleet_plan_id="plan", hardware_shape_signature="shape",
+                                           model_revision=str(revision)))
+    store.jobs_for.return_value = {"job": job}
+    assert capacity.automatic_job_status(store, device) == "passed"
+    for key, value in (("automatic", False), ("hardware_shape_signature", "other"), ("model_revision", "old")):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(job.lab_binding, key, value)
+            assert capacity.automatic_job_status(store, device) == "unobserved"
+    job.environment_hash = "old"
+    assert capacity.automatic_job_status(store, device) == "unobserved"
