@@ -74,11 +74,10 @@ def relay_lease_batch(engine, tenant_id, sender, *, limit=100):
 async def run_lease_outcome_relay(database_url: str, sender, stop, *, rounds: int | None = None, blocked=lambda: False, batch=None, engine=None) -> None:
     from sqlalchemy import create_engine, text
     from controlplane_events.store import normalize_sync_url
-    from hypermesh_service.database_budget import pool_options
 
     owns_engine = engine is None
     if owns_engine:
-        engine = create_engine(normalize_sync_url(database_url), pool_pre_ping=True, **pool_options(1))
+        engine = create_engine(normalize_sync_url(database_url), pool_pre_ping=True)
     batch = batch or relay_lease_batch
     completed = 0
     failures = {}

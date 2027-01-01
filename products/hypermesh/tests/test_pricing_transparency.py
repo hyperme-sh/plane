@@ -178,6 +178,7 @@ async def test_missing_pricing_url_is_unavailable(app, http_client):
 
 @pytest.mark.asyncio
 async def test_db_middleware_binds_public_read_to_marketplace(monkeypatch):
+    from fastapi import FastAPI
     from starlette.requests import Request
     from starlette.responses import Response
     from hypermesh_service import middleware
@@ -192,14 +193,16 @@ async def test_db_middleware_binds_public_read_to_marketplace(monkeypatch):
             pass
     async def set_tenant(session, tenant):
         tenants.append(tenant)
-    monkeypatch.setattr(middleware, "get_session_maker", lambda: Session)
+    app = FastAPI()
+    app.state.request_session_maker = Session
+    monkeypatch.setattr(middleware, "get_session_maker", lambda: pytest.fail("nested pool used by middleware"))
     monkeypatch.setattr(middleware, "set_db_session", lambda session: None)
     monkeypatch.setattr(middleware, "reset_db_session", lambda token: None)
     monkeypatch.setattr(middleware, "set_current_tenant_id_guc", set_tenant)
     def forbidden(request):
         raise AssertionError("caller credential must not choose public pricing tenant")
     monkeypatch.setattr(middleware, "rls_tenant_id", forbidden)
-    request = Request({"type": "http", "method": "GET", "path": PUBLIC_PRICING_PATH,
+    request = Request({"app": app, "type": "http", "method": "GET", "path": PUBLIC_PRICING_PATH,
                        "headers": [(b"x-tenant-id", str(uuid.uuid4()).encode())]})
     async def next_handler(request):
         assert request.state.tenant_id == MARKETPLACE_TENANT_ID

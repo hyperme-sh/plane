@@ -1,6 +1,4 @@
 """Neutral lease accounting; authenticated owner admission supplies every scope."""
-import asyncio
-from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
 import os
@@ -8,7 +6,6 @@ import os
 from fastapi import HTTPException
 from controlplane_accounting import AccountingError, Mutation, Quantity, Scope, organization_scope
 from controlplane_accounting.config import configured_backend
-from hypermesh_service.database_budget import ACCOUNTING_CONNECTIONS
 
 RECOVERY_MARGIN_SECONDS = 3600
 
@@ -18,13 +15,6 @@ class LeaseAccounting:
         if mode not in ('internal','none','http'):
             raise ValueError('Unknown accounting backend')
         self.backend, self.mode = backend, mode
-        self._connection = nullcontext() if mode == 'http' else asyncio.Semaphore(ACCOUNTING_CONNECTIONS)
-
-    async def _call(self, operation, *args, **kwargs):
-        # The local backend opens one connection per operation. Keep this bound
-        # at the Plane boundary so the shared accounting snapshot stays intact.
-        async with self._connection:
-            return await operation(*args, **kwargs)
 
     @staticmethod
     def scope(lease):
@@ -52,14 +42,14 @@ class LeaseAccounting:
     async def reserve(self, lease):
         quantity=Quantity(lease.reserved_hours*3600000,'milliseconds')
         try:
-            capabilities=await self._call(self.backend.capabilities, self.scope(lease))
+            capabilities=await self.backend.capabilities(self.scope(lease))
             if (lease.accounting_backend or '').startswith('org:') and not capabilities.reference_entitlements:
                 raise AccountingError('unsupported')
             required={'quote','reserve','commit','release','record_usage','entitlement'}
             if not required <= set(capabilities.operations) or quantity.unit not in capabilities.units:
                 raise AccountingError('unsupported')
-            quote=await self._call(self.backend.quote, self.mutation(lease,'quote'),self.resource(lease),quantity)
-            reservation=await self._call(self.backend.reserve, self.mutation(lease,'reserve'),quote.quote_id,quantity)
+            quote=await self.backend.quote(self.mutation(lease,'quote'),self.resource(lease),quantity)
+            reservation=await self.backend.reserve(self.mutation(lease,'reserve'),quote.quote_id,quantity)
             minimum=int(datetime.now(UTC).timestamp())+lease.reserved_hours*3600+RECOVERY_MARGIN_SECONDS
             if reservation.expires_at < minimum:
                 bound = lease.model_copy(update={'accounting_ref':reservation.reservation_id,
@@ -77,15 +67,15 @@ class LeaseAccounting:
 
     async def entitlement(self, lease, reference):
         args={'reference':reference} if (lease.accounting_backend or '').startswith('org:') else {}
-        return await self._call(self.backend.entitlement, self.scope(lease),self.resource(lease),**args)
+        return await self.backend.entitlement(self.scope(lease),self.resource(lease),**args)
 
     async def cancel_pending(self, lease):
         if (lease.accounting_backend or '').removeprefix('org:') != self.mode:
             raise HTTPException(503,'Original accounting backend is required')
         quantity=Quantity(**lease.accounting_quantity)
         try:
-            quote=await self._call(self.backend.quote, self.mutation(lease,'quote'),self.resource(lease),quantity)
-            reservation=await self._call(self.backend.reserve, self.mutation(lease,'reserve'),quote.quote_id,quantity)
+            quote=await self.backend.quote(self.mutation(lease,'quote'),self.resource(lease),quantity)
+            reservation=await self.backend.reserve(self.mutation(lease,'reserve'),quote.quote_id,quantity)
         except AccountingError as exc:
             if exc.code in ('expired','not_found','quota_exceeded'):
                 return  # No prior reservation can be hidden by these results: replay precedes expiry/quota.
@@ -120,9 +110,9 @@ class LeaseAccounting:
             delivered=max(0,min(quantity.amount,(elapsed.days*86400+elapsed.seconds)*1000+elapsed.microseconds//1000))
         consumed=Quantity(delivered,quantity.unit)
         try:
-            await self._call(self.backend.record_usage, self.mutation(lease,'usage'),'lease.wall_time',self.resource(lease),consumed)
+            await self.backend.record_usage(self.mutation(lease,'usage'),'lease.wall_time',self.resource(lease),consumed)
             try:
-                await self._call(self.backend.commit, self.mutation(lease,'commit'),lease.accounting_ref,consumed)
+                await self.backend.commit(self.mutation(lease,'commit'),lease.accounting_ref,consumed)
             except AccountingError as exc:
                 if exc.code != 'expired':
                     raise
@@ -130,14 +120,14 @@ class LeaseAccounting:
                 # was never committed; retain the measured debt for operators.
                 return {'status':'expired_unfunded', 'unfunded_quantity':asdict(consumed)}
             try:
-                await self._call(self.backend.release, self.mutation(lease,'release'),lease.accounting_ref,Quantity(quantity.amount-delivered,quantity.unit))
+                await self.backend.release(self.mutation(lease,'release'),lease.accounting_ref,Quantity(quantity.amount-delivered,quantity.unit))
             except AccountingError as exc:
                 if exc.code != 'expired':
                     raise
                 # Commit is confirmed; expiry already returned unused capacity.
-            capabilities=await self._call(self.backend.capabilities, self.scope(lease))
+            capabilities=await self.backend.capabilities(self.scope(lease))
             if 'settle' in capabilities.operations:
-                settlement = await self._call(self.backend.settle, self.mutation(lease,'settle'),self.resource(lease))
+                settlement = await self.backend.settle(self.mutation(lease,'settle'),self.resource(lease))
                 if settlement.status != 'accepted':
                     raise AccountingError('unavailable')
         except AccountingError as exc:

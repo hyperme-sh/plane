@@ -416,21 +416,10 @@ Configure the hourly and per-token take in basis points using `HYPERMESH_TAKE_BP
 
 Ticket signing requires `HYPERMESH_TICKET_ED25519_PRIVATE_KEY_FILE`; self-host configuration generates a local Docker secret. Gateway verifies local tickets with the public key. Gateways register their retained WireGuard public key at `POST /api/v1/hypermesh/gateway/wireguard`; Plane never generates or returns their private key. Migration retains public keys and peer addresses while clearing old private material. Conflicting gateway public identities require operator reconciliation and are never rotated implicitly.
 
-### PostgreSQL connection budget
+### PostgreSQL connections
 
-Set `HYPERMESH_DB_CONNECTION_BUDGET` to the maximum PostgreSQL connections for
-one serving replica. Managed production requires an explicit value. Other
-deployments default to 16. The runtime starts one worker and disables pool
-overflow. Persistence, billing and event relays share the primary pool.
+The PostgreSQL HTTP pool permits overflow so handlers can open nested transactions while middleware holds tenant sessions. Persistence, billing and relays share the primary engine.
 
-The minimum is nine connections for the primary pool, HTTP sessions,
-heartbeat listener and publisher, accounting and violation enforcement.
-The billing extension reserves one more for its inbox. Shared capacity and
-the optional metrics outbox probe each reserve one when enabled. Request
-admission leaves a connection for handlers that open their own transaction.
-Include the
-budget for every replica in both serving revisions in the database role limit.
-The dedicated schema migration uses a separate one-connection pool.
 
 ## Tests
 

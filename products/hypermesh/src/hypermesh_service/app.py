@@ -39,7 +39,6 @@ from hypermesh_service.read_cache import (
 from hypermesh_service.read_headers import PublicReadHeaderMiddleware
 from hypermesh_service.pricing_transparency import router as pricing_transparency_router
 from hypermesh_service.contract_client import ContractClient, resolve_contract_client
-from hypermesh_service.database_budget import connection_budget, pool_options
 from hypermesh_service.payment_client import PaymentClient, resolve_payment_client, billing_available
 from hypermesh_service.payment_succeeded import resolve_payment_consumer
 from hypermesh_service.persist import PersistSession, SqlPersistSession, resolve_persist
@@ -65,6 +64,15 @@ def _configure_service_logging() -> None:
     service_logger.propagate = True
 
 
+def _session_engines(url):
+    # Middleware keeps a tenant transaction open across the handler. Give
+    # nested transactions an independent pool so outer requests cannot
+    # occupy all of their connections. Keep in-memory SQLite on one engine.
+    engine = create_async_engine(url)
+    outer = create_async_engine(url) if str(url).startswith("postgresql") else engine
+    return engine, outer
+
+
 def create_app(
     *,
     test_event_sink: list | None = None,
@@ -85,11 +93,6 @@ def create_app(
         from hypermesh_service.credential_guard import check_media_configuration
         check_media_configuration(settings)
         billing = billing_available()
-        budget = (
-            connection_budget(billing=billing)
-            if enable_db_middleware and (settings.database_url or "").startswith(("postgres://", "postgresql"))
-            else None
-        )
         from hypermesh_service.ticket_signing import signing_key
         signing_key()
         if billing:
@@ -105,7 +108,7 @@ def create_app(
             configured_processing_fees()
         _configure_service_logging()
         persist = persist_session or resolve_persist(
-            enable_db_middleware, settings.database_url, pool_size=budget.primary if budget else None,
+            enable_db_middleware, settings.database_url,
         )
         primary_engine = persist.engine if isinstance(persist, SqlPersistSession) else None
         from hypermesh_service.peer_inventory import configured as configure_peers
@@ -233,11 +236,10 @@ def create_app(
             )
         app.state.pricing_round_stop = pricing_stop
         app.state.pricing_round_task = pricing_task
-        engine = None
+        engine = outer = None
         if enable_db_middleware:
-            options = pool_options(budget.http) if budget else {}
-            engine = create_async_engine(normalize_database_url(settings.database_url), **options)
-            app.state.db_admission = asyncio.BoundedSemaphore(budget.http_requests) if budget else None
+            engine, outer = _session_engines(normalize_database_url(settings.database_url))
+            app.state.request_session_maker = async_sessionmaker(outer, expire_on_commit=False, autoflush=False)
             maker = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
             configure_session_maker(maker)
             app.state.async_engine = engine
@@ -405,6 +407,8 @@ def create_app(
                 await agent_updates.aclose()
             if neutral is not None and hasattr(neutral.backend,'aclose'):
                 await neutral.backend.aclose()
+            if outer is not None and outer is not engine:
+                await outer.dispose()
             if engine is not None:
                 await engine.dispose()
             billing_engine = getattr(app.state, "hm_billing_engine", None)

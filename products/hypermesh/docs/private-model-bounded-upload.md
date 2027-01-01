@@ -22,8 +22,8 @@ inventory closes grants. The previous direct-SAS issue is superseded by this
 bounded write path, but requires live adversarial acceptance before enablement.
 
 Run the separate broker ASGI factory with at most 16 admitted requests (two per
-owner and four per tenant) and an explicit server
-connection limit, a dedicated broker managed identity, the exact storage account,
+owner and four per tenant),
+a dedicated broker managed identity, the exact storage account,
 HTTPS authorization URL and exact HTTPS CORS origins. The plane and broker share
 `HYPERMESH_MODEL_UPLOAD_BROKER_KEY`, distinct from scan, inspection and operations
 credentials. The plane sets `HYPERMESH_MODEL_UPLOAD_BROKER_URL` to its HTTPS origin;
@@ -42,4 +42,4 @@ concurrently, at most one per tenant, with a one-second capacity wait and retrya
 429/503 rejection. Permission is refreshed after body receipt and capacity wait.
 Bodies remain bounded to 8 MiB each with a 30-second deadline: reserve memory for
 16 buffers (128 MiB), up to four staging copies, and HTTP/SDK overhead per process.
-Use the deployment connection limit and replica budget alongside these bounds.
+Size each replica for these memory requirements.

@@ -1690,16 +1690,14 @@ class SqlPersistSession:
             self._engine.dispose()
 
     @classmethod
-    def from_url(cls, url: str, *, pool_size: int | None = None) -> SqlPersistSession:
+    def from_url(cls, url: str) -> SqlPersistSession:
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
-        from hypermesh_service.database_budget import pool_options
 
         sync = url.replace("postgresql+asyncpg://", "postgresql+psycopg://")
         if sync.startswith("postgresql://") and "+" not in sync.split("://", 1)[0]:
             sync = "postgresql+psycopg://" + sync.split("postgresql://", 1)[1]
-        options = pool_options(pool_size) if pool_size is not None else {}
-        engine = create_engine(sync, pool_pre_ping=pool_size is not None, **options)
+        engine = create_engine(sync, pool_pre_ping=True)
         return cls(sessionmaker(engine, expire_on_commit=False), engine)
 
     @contextmanager
@@ -3787,14 +3785,13 @@ def _coerce_pricing_row(table: str, out: dict[str, Any]) -> None:
 
 
 def resolve_persist(
-    enable_sql: bool, database_url: str | None = None, *, pool_size: int | None = None,
+    enable_sql: bool, database_url: str | None = None,
 ) -> PersistSession:
     url = database_url if database_url is not None else os.environ.get("DATABASE_URL", "")
     dummy = "localhost:1" in url or not url
     if enable_sql and url and not dummy:
         try:
-            persist = (SqlPersistSession.from_url(url) if pool_size is None
-                       else SqlPersistSession.from_url(url, pool_size=pool_size))
+            persist = SqlPersistSession.from_url(url)
             logger.info("hypermesh persist: SqlPersistSession")
             return persist
         except Exception:

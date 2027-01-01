@@ -57,7 +57,7 @@ async def _organization_ledger(request: Request, organization_id: UUID):
 async def organization_quota_capabilities(request: Request, organization_id: UUID):
     accounting, scope = await _organization_ledger(request, organization_id)
     try:
-        return await accounting._call(accounting.backend.capabilities, scope)
+        return await accounting.backend.capabilities(scope)
     except AccountingError as exc:
         raise HTTPException(exc.status_code, "Accounting " + exc.code) from None
 
@@ -66,7 +66,7 @@ async def organization_quota_capabilities(request: Request, organization_id: UUI
 async def organization_quota_balance(request: Request, organization_id: UUID, unit: Literal["milliseconds", "tokens"]):
     accounting, scope = await _organization_ledger(request, organization_id)
     try:
-        return await accounting._call(accounting.backend.balance, scope, unit)
+        return await accounting.backend.balance(scope, unit)
     except AccountingError as exc:
         raise HTTPException(exc.status_code, "Accounting " + exc.code) from None
 
@@ -90,7 +90,7 @@ async def grant_internal_quota(
     quantity = Quantity(body.quantity.amount, body.quantity.unit)
     grant = Grant(tenant, subject, body.scope.kind, body.scope.id, quantity, body.reason, idempotency_key)
     try:
-        return await accounting._call(grants.grant, grant)
+        return await grants.grant(grant)
     except AccountingError as exc:
         if exc.code == "invalid_request":
             raise HTTPException(422, "Invalid accounting grant quantity") from None

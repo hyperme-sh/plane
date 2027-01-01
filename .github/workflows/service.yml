@@ -65,7 +65,7 @@ jobs:
       - name: Verify database budget, hardware shape, and tunnel readiness contracts
         run: >-
           .venv/bin/python -m pytest -q
-          products/hypermesh/tests/test_database_budget.py
+          products/hypermesh/tests/test_database_callbacks.py
           products/hypermesh/tests/test_device_write_ownership.py::test_private_choice_requires_human_owner_and_survives_heartbeat
           products/hypermesh/tests/test_renter_host_chooser.py::test_private_choice_only_allows_bound_self_use
           products/hypermesh/tests/test_organization_self_use.py::test_ordinary_self_use_respects_host_posture

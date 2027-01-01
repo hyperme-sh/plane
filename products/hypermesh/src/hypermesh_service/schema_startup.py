@@ -234,12 +234,11 @@ def ensure_s3rch_test_tenant(engine):
 
 def main() -> int:
     from hypermesh_service.accounting import accounting_database_url
-    from hypermesh_service.database_budget import pool_options
 
     url = os.environ.get('DATABASE_URL', '').strip()
     if not url:
         raise ValueError('DATABASE_URL is required for owner schema startup')
-    engine = create_engine(normalize_sync_url(url), **pool_options(1))
+    engine = create_engine(normalize_sync_url(url))
     try:
         ensure_schema(engine)
         ensure_s3rch_test_tenant(engine)
@@ -250,7 +249,7 @@ def main() -> int:
     if os.environ.get("ACCOUNTING_BACKEND", "internal") == "internal":
         accounting_url = normalize_sync_url(accounting_database_url(os.environ, url))
         if accounting_url != normalize_sync_url(url):
-            accounting_engine = create_engine(accounting_url, **pool_options(1))
+            accounting_engine = create_engine(accounting_url)
             try:
                 ensure_accounting_grant_schema(accounting_engine)
             finally:
