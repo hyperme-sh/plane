@@ -322,3 +322,54 @@ async def test_concurrent_machine_token_checks_are_capped(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await mi.access_allowed(uuid.uuid4(), host, host, "0" * 64)
     assert error.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_local_authority_recovers_for_discovery_and_host_checks(monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("AIUDITOR_ID", "local")
+    monkeypatch.setenv("HYPERMESH_CONTROL_PLANE_ID", "local")
+    monkeypatch.setenv(
+        "AIUDITOR_IDENTITY_AUTHORITIES",
+        '{"local":{"url":"https://authority.test","token":"fixture"}}',
+    )
+    monkeypatch.setattr(mi, "_inflight", {})
+    monkeypatch.setattr(mi, "_misses", {})
+    tenant = uuid.uuid4()
+    check = (tenant, uuid.uuid4(), uuid.uuid4(), "a" * 64)
+    available = False
+
+    async def reply(self, url, *, headers, json):
+        assert headers["X-Tenant-ID"] == str(tenant)
+        request = httpx.Request("POST", url)
+        if not available:
+            raise httpx.ConnectError("authority restarting", request=request)
+        result = {
+            "/api/v1/aiuditor/machine/configuration": {
+                "authority_id": "local", "control_plane_id": "local",
+            },
+            "/api/v1/aiuditor/machine/introspect": {"active": True},
+        }[request.url.path]
+        return httpx.Response(200, json=result, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", reply)
+    app = FastAPI()
+    app.include_router(mi.router, prefix="/api/v1")
+    path = "/api/v1/hypermesh/agent/identity/configuration?authority_id="
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://plane.test",
+        headers={"X-Tenant-ID": str(tenant)},
+    ) as client:
+        assert (await client.get(path)).status_code == 503
+        with pytest.raises(HTTPException) as error:
+            await mi.access_allowed(*check)
+        assert error.value.status_code == 503
+        assert not mi._inflight and not mi._misses
+
+        available = True
+        recovered = await client.get(path)
+        assert recovered.status_code == 200
+        assert recovered.json()["renewal_url"] == "/api/v1/aiuditor/machine/renew"
+        assert await mi.access_allowed(*check)
