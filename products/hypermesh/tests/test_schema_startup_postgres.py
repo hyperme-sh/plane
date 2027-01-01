@@ -3833,6 +3833,32 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
         assert page().status_code == 503
 
 
+def test_card_mix_postgres(owner_schema):
+    from hypermesh_service.payment_card_mix import card_mix, count_settlement
+
+    engine, _ = owner_schema
+    migration = Path(schema_startup.__file__).parent / "migrations/0089.sql"
+    scope = dict(livemode=False, platform=None)
+    with engine.begin() as db:
+        db.exec_driver_sql(migration.read_text())
+        db.execute(text("""
+            INSERT INTO payment_card_country_counts VALUES
+                (false, '', now() - interval '90 days', 2, 1),
+                (false, '', now() - interval '91 days', 5, 5)
+        """))
+        assert card_mix(db, **scope) == {"cards": 2, "international": 1}
+        with db.begin_nested() as pending:
+            count_settlement(db, **scope, international=True)
+            assert card_mix(db, **scope) == {"cards": 3, "international": 2}
+            pending.rollback()
+        for value in (True, False, None):
+            count_settlement(db, **scope, international=value)
+    with engine.begin() as db:
+        assert card_mix(db, **scope) == {"cards": 4, "international": 2}
+        for live, platform in ((True, None), (False, "acct_other")):
+            assert card_mix(db, livemode=live, platform=platform) == {"cards": 0, "international": 0}
+
+
 def test_payment_usd_status_postgres(journal_record, monkeypatch):
     import json
     from secrets import token_hex
