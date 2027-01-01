@@ -268,6 +268,30 @@ class PostgresDecisionJournal:
         except psycopg.Error:
             raise ReviewError("unavailable") from None
 
+    async def hourly_cost_usd(
+        self, tenant_id: UUID, caller: str, decision_class: str, request_id: UUID,
+    ) -> Decimal:
+        """Sum measured hourly attempts for one decision without modifying its session."""
+        import psycopg
+
+        _validate_class(decision_class)
+        key = self._session_key(tenant_id, caller, decision_class, request_id)
+        try:
+            async with await psycopg.AsyncConnection.connect(self.dsn, connect_timeout=2) as conn:
+                await conn.execute("SET LOCAL statement_timeout = '10s'")
+                await conn.execute("SELECT set_config('app.current_tenant_id',%s,true)", (key[0],))
+                cursor = await conn.execute(
+                    """SELECT COALESCE(SUM(cost_usd), 0)
+                       FROM plane_ai_decision_attempts
+                       WHERE tenant_id=%s AND caller=%s AND decision_class=%s AND request_id=%s
+                         AND hourly_internal IS TRUE""",
+                    key,
+                )
+                (cost,) = await cursor.fetchone()
+                return cost
+        except psycopg.Error:
+            raise ReviewError("unavailable") from None
+
     async def read(
         self,
         tenant_id: UUID,
@@ -512,14 +536,14 @@ class PostgresDecisionJournal:
             subject = row.get("subject") or {}
             task_id = _task_id(subject)
             customer_cost = Decimal(0)
-            summary_platform_only = True
+            summary_platform_only = False
             summary_hourly_internal = False
             summary_customer_key = False
             for entry in measurements.values():
                 if entry.get("platform_only"):
+                    summary_platform_only = True
                     continue
                 customer_cost += Decimal(str(entry["cost_usd"]))
-                summary_platform_only = False
                 if entry.get("hourly_internal"):
                     summary_hourly_internal = True
                 if entry.get("customer_key"):

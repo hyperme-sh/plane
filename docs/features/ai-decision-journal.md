@@ -43,12 +43,24 @@ callers do not supply a payer.
 | Hint | Meaning |
 | --- | --- |
 | `platform_only` | Platform cost (background or failed first attempt) |
-| `hourly_internal` | Customer-triggered hourly-only: cost recorded in `plane_ai_decision_usage` for pricing, not `plane_ai_usage` |
+| `hourly_internal` | Customer-triggered hourly-only: pricing uses the matching `plane_ai_decision_attempts` rows, not `plane_ai_usage` |
 | `customer_key` | Customer-owned provider key: recorded in `plane_ai_decision_usage` only |
 | (none of the above, not `platform_only`) | Customer token usage: `plane_ai_usage` on `finish` plus non-platform `cost_usd` in usage rows |
 
 Per-attempt rows in `plane_ai_decision_attempts` include `caller`, `decision_class`,
 optional `task_id`, model, provider, tokens, and cost.
+
+Each flag on a new `plane_ai_decision_usage` summary means at least one
+measured attempt used that mode. Flags can overlap across attempts. Older
+summaries used `platform_only` only when all attempts were platform-funded.
+The summary cost combines all non-platform attempts.
+
+For hourly pricing, `PostgresDecisionJournal.hourly_cost_usd` sums only
+`plane_ai_decision_attempts` rows with `hourly_internal IS TRUE` for the
+tenant, caller, class and request. It returns zero when none match. For
+example, a $0.30 customer-key attempt followed by a $0.10 hourly attempt
+contributes $0.10 to hourly pricing even though the summary cost is $0.40.
+
 ## Issuer task binding
 
 Migration 0085 adds tenant-scoped decision tasks. The trusted task issuer
