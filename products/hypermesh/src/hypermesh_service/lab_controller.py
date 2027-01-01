@@ -184,23 +184,25 @@ async def check_authority(tenant, device, *, session=None, maintenance_release=F
 
 
 class MaintenanceRequest(LabRequest):
-    alias: Literal["halo395-1", "halo495-1", "macmini-1"]
+    alias: Literal["halo395-1", "halo495-1", "macmini-1", "agx64-1", "j4012-1"]
     device_id: UUID
     operation: UUID
-    action: Literal["acquire", "release"]
+    action: Literal["acquire", "first-start", "release"]
 
     def message(self):
         return (f"plane-lab-maintenance-v1/{TENANT}/{PRIMARY}/{self.alias}/"
                 f"{self.device_id}/{self.operation}/{self.action}/{self.issued}").encode()
 
 
-def maintenance_blockers(session, row, alias):
+def maintenance_blockers(session, row, alias, *, first_start=False):
     """Local reasons only. The shared slot still requires an atomic reservation."""
     from hypermesh_service.models import HypermeshJob, HypermeshLease
     from hypermesh_service.domain.models import LeaseStatus
 
     reasons = []
-    if not row.enrolled or not row.lab or row.host_name != alias:
+    eligible = (row.last_heartbeat_at is None if first_start else
+                row.lab and alias in ("halo395-1", "halo495-1", "macmini-1"))
+    if not row.enrolled or not eligible or row.host_name != alias:
         reasons.append("registration")
     if row.sell_state not in ("selling", "n/a"):
         reasons.append("sell_state")
@@ -227,10 +229,13 @@ def reserve_maintenance(session, row, body, capacity):
     if capacity is None or (row.tenant_id, row.id) not in capacity.devices:
         raise HTTPException(503, "TEST shared capacity unavailable")
     action = body.action
-    if action == "acquire" and maintenance_blockers(session, row, body.alias):
+    if action == "first-start":
+        action = "acquire"
+    if action == "acquire" and maintenance_blockers(
+            session, row, body.alias, first_start=body.action == "first-start"):
         # A lost acquire reply may have left this operation holding the slot.
         action = "busy"
     status = capacity.maintenance(row.tenant_id, row.id, body.operation, action)
-    if status not in (("held", "occupied") if body.action == "acquire" else ("released",)):
+    if status not in (("held", "occupied") if body.action != "release" else ("released",)):
         raise HTTPException(409, "Incompatible TEST maintenance operation")
     return status, status == "held" and action == "acquire"
