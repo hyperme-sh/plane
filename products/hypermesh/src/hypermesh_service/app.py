@@ -683,6 +683,7 @@ def create_app(
     from hypermesh_service.group_creation import router as group_creation_router
     from hypermesh_service.organization_directory import router as organization_directory_router
     from hypermesh_service.organization_memberships import router as organization_memberships_router
+    from hypermesh_service.wallet_bindings import router as wallet_router
     from hypermesh_service.organization_links import router as organization_links_router
     from hypermesh_service.group_directory import router as group_directory_router
     from hypermesh_service.tenant_directory import router as tenant_directory_router
@@ -696,6 +697,7 @@ def create_app(
     app.include_router(group_creation_router, prefix="/api/v1")
     app.include_router(organization_directory_router, prefix="/api/v1")
     app.include_router(organization_memberships_router, prefix="/api/v1")
+    app.include_router(wallet_router, prefix="/api/v1")
     app.include_router(organization_links_router, prefix="/api/v1")
     app.include_router(group_directory_router, prefix="/api/v1")
     app.include_router(tenant_directory_router, prefix="/api/v1")

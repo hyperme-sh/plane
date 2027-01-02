@@ -4342,3 +4342,50 @@ def test_verification_status_postgres(owner_schema):
         assert publish(db, binding, closed)
         assert not publish(db, binding, active.model_copy(update={"revision": 6}))
         assert current(db, binding) == closed
+
+
+def test_wallet_binding_replay(directory_membership, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from secrets import token_hex
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hypermesh_service import wallet_bindings as api
+
+    engine, _ = directory_membership
+    with engine.begin() as db:
+        db.exec_driver_sql((Path(schema_startup.__file__).parent / "migrations/0078.sql").read_text())
+    app = FastAPI()
+    app.include_router(api.router)
+    app.state.hm_persist = SimpleNamespace(engine=engine)
+    read, write = token_hex(32), token_hex(32)
+    monkeypatch.setenv(api.USER_WALLET_READ, read)
+    monkeypatch.setenv(api.USER_WALLET_WRITE, write)
+    path = "/hypermesh/internal/user/wallet-binding"
+    address = "0x52908400098527886E0F7030069857D2E4169EE7"
+    first = dict(subject="alice", email=None, wallet_address=address.lower(), command_id=str(uuid.uuid4()))
+    second = dict(first, subject="bob", command_id=str(uuid.uuid4()))
+    with TestClient(app) as client:
+        def bind(body):
+            return client.post(path + "/bind", json=body, headers={"Authorization": "Bearer " + write})
+
+        def lookup(subject):
+            reply = client.post(path, json={"subject": subject}, headers={"Authorization": "Bearer " + read})
+            assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
+            assert reply.json()["subject"] == subject
+            return reply.json()["binding"]
+
+        assert lookup("alice") is None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = pool.map(bind, [first, first])
+        assert a.json() == b.json() and a.json()["binding"]["wallet_address"] == address
+        assert lookup("alice")["wallet_address"] == address
+        assert bind(dict(first, email="other@example.org")).status_code == 409
+        rejected = bind(second).json()
+        assert rejected["status"] == "rejected" and lookup("bob") is None
+        new = dict(first, wallet_address="0x" + "1"*40, command_id=None)
+        assert bind(new).json()["status"] == "applied"
+        assert bind(second).json() == rejected
+        assert bind(first).json() == a.json()
+        assert lookup("alice")["wallet_address"] == new["wallet_address"]
+        assert bind(dict(second, command_id=str(uuid.uuid4()))).json()["status"] == "applied"
