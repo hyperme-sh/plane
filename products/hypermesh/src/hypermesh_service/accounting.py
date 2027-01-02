@@ -152,6 +152,8 @@ def accounting_database_url(config, default=None):
 def configured(config=None, *, database_url=None):
     env=dict(os.environ if config is None else config)
     mode=env.get('ACCOUNTING_BACKEND','internal')
+    if mode == 'none':
+        return None
     env['ACCOUNTING_DATABASE_URL'] = accounting_database_url(env, database_url)
     env.setdefault('ACCOUNTING_RESERVATION_TTL_SECONDS',str(32*86400))
     backend=configured_backend(env,authorize=lambda scope,operation:operation!='grant',units=('milliseconds', 'tokens') if mode == 'internal' else ('milliseconds',))
