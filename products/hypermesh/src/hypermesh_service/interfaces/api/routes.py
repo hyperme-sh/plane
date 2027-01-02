@@ -3046,7 +3046,10 @@ async def renter_key_index(request: Request) -> RenterKeyIndex:
     No X-Tenant-ID. Keys stay tenant-owned; rows have no lease id.
     """
 
-    require_internal_settle(request)
+    from asyncio import to_thread
+    from hypermesh_service.service_access import require_service
+
+    await to_thread(require_service, request, "svc-gateway", "plane", "plane.gateway.index")
     keys: list[RenterKeyIndexEntry] = []
     from hypermesh_service.api_keys import gateway_index
     legacy, scoped_keys = gateway_index(request, _store(request))

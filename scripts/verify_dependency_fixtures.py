@@ -49,6 +49,10 @@ def verify(root, *, neutral=False):
             name, repository, revision = git_requirement(base)
             source = locked.get(name, {}).get('source', {}).get('git', '')
             lock_reference, _, lock_commit = source.partition('#')
+            if transitive and name == "controlplane-identity":
+                for override in project['tool']['uv'].get('override-dependencies', []):
+                    if override.startswith(name + " @ "):
+                        _, repository, revision = git_requirement(override)
             if revision.startswith('v'):
                 matches = lock_reference == f'{repository}?rev={revision}'
             else:
@@ -89,7 +93,11 @@ def verify(root, *, neutral=False):
             info = email.parser.BytesParser().parsebytes(archive.read(metadata[0]))
             if info.get_all('Name') != [name] or info.get_all('Version') != [record['version']]:
                 raise ValueError('Fixture metadata differs from dependency')
-            graph[name] = references(info.get_all('Requires-Dist', []), transitive=True)
+            requirements = info.get_all('Requires-Dist', [])
+            declared = sorted(item for item in requirements if 'git+' in item)
+            if declared != record['declared_git_requirements']:
+                raise ValueError('Fixture dependency declarations differ from locked source')
+            graph[name] = references(requirements, transitive=True)
         wheels.append(wheel.resolve())
     reached, pending = set(), list(roots)
     while pending:
