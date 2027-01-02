@@ -17,7 +17,8 @@ The private User listener accepts POST requests under
   reply echoes subject and command ID with status `applied` and the binding
   or `rejected` and a detail for an invalid or already claimed address.
 
-With an ID, Plane commits the first outcome alongside the binding. Replay
+The command primary key selects the first request. Plane commits its outcome
+alongside the binding in one transaction. Replay
 returns that outcome even after a rebind. Changing the original payload
 returns 409. Without an ID each call is a new attempt. A database failure
 returns 503. Retry an uncertain command with its original ID and payload.

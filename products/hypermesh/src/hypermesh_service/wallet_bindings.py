@@ -64,23 +64,25 @@ def apply(db, body):
     # Match the digest and stored outcome format of User's existing commands.
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     command = body.command_id
-    lock = text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))")
-    if command is not None:
-        db.execute(lock, {"key": f"wallet-command:{command}"})
-    db.execute(lock, {"key": f"wallet-subject:{body.subject}"})
     if command is None:
         return store(db, payload)
-    old = db.execute(text("""
-        SELECT payload_hash,result FROM user_wallet_commands WHERE id=:id
-    """), {"id": command}).mappings().one_or_none()
-    if old is not None:
+    # The reservation and its outcome commit together. A competing insert
+    # waits for that transaction before reading the first committed decision.
+    inserted = db.scalar(text("""
+        INSERT INTO user_wallet_commands(id,payload_hash,result)
+        VALUES (:id,:digest,'{}'::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id
+    """), dict(id=command, digest=digest))
+    if inserted is None:
+        old = db.execute(text("""
+            SELECT payload_hash,result FROM user_wallet_commands WHERE id=:id
+        """), {"id": command}).mappings().one()
         if old["payload_hash"] != digest:
             raise HTTPException(409, "Wallet command ID already has another payload")
         return old["result"]
     outcome = store(db, payload)
     db.execute(text("""
-        INSERT INTO user_wallet_commands(id,payload_hash,result) VALUES (:id,:digest,CAST(:outcome AS jsonb))
-    """), dict(id=command, digest=digest, outcome=json.dumps(outcome)))
+        UPDATE user_wallet_commands SET result=CAST(:outcome AS jsonb) WHERE id=:id
+    """), dict(id=command, outcome=json.dumps(outcome)))
     return outcome
 
 
