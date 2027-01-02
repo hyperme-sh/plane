@@ -465,10 +465,16 @@ owner retains its reservation. Never release based on elapsed time. See
 
 See [owner privacy and self-use](../../products/hypermesh/docs/organization-self-use.md#private-hosting) and [default selling](../../products/hypermesh/docs/sell-pause-v0.md#default-selling-and-private-hosting).
 
-### TEST Halo build observation
+### TEST lab build and selling status
 
 Startup inventory emits an optional `TEST halo-build <class> <version> <commit> <state>`
-line per Halo and `TEST jetson-build <class> <version> <commit> <state>` per Jetson.
+line per Halo, `TEST jetson-build` per Jetson and `TEST mac-build` for MACMINI-1.
+The companion `TEST lab-status` row names the class, certification freshness,
+selling state, selling hold and latest automatic fleet job for the current
+environment, shape and model revision. A plan alone leaves the job unobserved.
+A failed job can include a separate `TEST lab-failure` category. Unknown
+reasons appear as `other`. Raw diagnostics stay out of the report.
+Lab enrollment and selling do not establish public placement eligibility.
 Each record requires unique enrollment with a current heartbeat and TEST health
 received in the last two minutes. Compare both versions and commits with the
 moving signed TEST release while the state is still uncertified. Missing rows
