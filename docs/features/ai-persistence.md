@@ -2,9 +2,15 @@
 
 Plane exposes the typed contract in FastAPI OpenAPI under
 `/api/v1/hypermesh/internal/ai/{tenant}`. A single matching X-Tenant-ID
-and PLANE_AI_TOKEN bearer authorize AI reads, accounting requests, the
+and the environment-specific AI bearer authorize AI reads, accounting requests, the
 [AIuditor review journal](ai-review-journal.md), and the
 [platform decision journal](ai-decision-journal.md).
+In TEST (`HYPERMESH_DEPLOYMENT_TIER=test`), only a Keycloak service token
+from `svc-ai-service` with audience `plane` and scope `plane.ai` is accepted.
+Set `KEYCLOAK_ISSUER` and its matching `KEYCLOAK_JWKS_URL`. A leftover
+`PLANE_AI_TOKEN` is ignored. Other environments retain their current bearer.
+Coordinate the TEST rollout with ai-service and reconciler delivery under
+[Infra #5697](https://github.com/FyberLabs/infra/issues/5697).
 Only the separate PLANE_AI_PURCHASE_TOKEN bearer can PUT a purchase entitlement
 with its buyer, listing, purchase and license hash. Plane checks the agent listing.
 

@@ -157,3 +157,54 @@ def test_decision_task_is_read_only_and_scoped(monkeypatch):
         assert response.json()["user_id"] == str(user)
         assert response.json()["allowed_models"] == []
         assert db.execute.call_args.args[1] == {"tenant": tenant, "caller": "conductor", "task": task}
+
+
+def test_test_ai_grant_replaces_only_general_bearer(monkeypatch):
+    import time
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from hypermesh_service.service_access import issuer_keys
+
+    issuer = "https://identity.invalid/realms/controlplane"
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setenv("KEYCLOAK_ISSUER", issuer)
+    monkeypatch.setenv("KEYCLOAK_JWKS_URL", issuer + "/protocol/openid-connect/certs")
+    monkeypatch.setenv("AI_REVIEW_MODEL_COSTS_JSON",
+                       '{"m1":{"input_per_million":"1","output_per_million":"2","complete_flat_usd":"0"}}')
+    monkeypatch.delenv(ai_data.AI, raising=False)
+    monkeypatch.setenv(ai_data.AI_PURCHASE, hashlib.sha256(b"purchase").hexdigest())
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data",
+                        lambda self: {"keys": [dict(public, kid="unit", use="sig", alg="RS256")]})
+    claims = dict(iss=issuer, sub="account", azp="svc-ai-service", aud="plane", account_type="service",
+                  scope="plane.ai", typ="Bearer", exp=int(time.time()) + 300)
+
+    def bearer(**changes):
+        return "Bearer " + jwt.encode(claims | changes, key, algorithm="RS256", headers={"kid": "unit"})
+
+    app = FastAPI()
+    app.include_router(ai_data.router)
+    tenant = str(uuid4())
+    root = f"/hypermesh/internal/ai/{tenant}"
+    issuer_keys.cache_clear()
+    try:
+        with TestClient(app) as client:
+            def rates(auth, header=tenant):
+                return client.post(root + "/model-rates", json={"models": ["m1"]},
+                                   headers={"Authorization": auth, "X-Tenant-ID": header}).status_code
+
+            assert rates(bearer()) == 200
+            assert rates(bearer(), str(uuid4())) == 403
+            for invalid in (dict(azp="svc-other"), dict(scope="plane.purchase"),
+                            dict(aud="verification"), dict(iss="https://other.invalid")):
+                assert rates(bearer(**invalid)) == 401
+            legacy = hashlib.sha256(b"retired").hexdigest()
+            monkeypatch.setenv(ai_data.AI, legacy)
+            assert rates("Bearer " + legacy) == 401
+            assert client.put(root + f"/entitlements/{uuid4()}/{uuid4()}",
+                              headers={"Authorization": bearer(), "X-Tenant-ID": tenant},
+                              json={"listing_id": str(uuid4()), "license_hash": "a" * 64}).status_code == 403
+    finally:
+        issuer_keys.cache_clear()

@@ -10,7 +10,7 @@ and tracking issue [ai-service#19](https://github.com/hyperme-sh/ai-service/issu
 
 ## Routes
 
-Same `PLANE_AI_TOKEN` bearer and matching `X-Tenant-ID` as
+Same [AI service bearer](ai-persistence.md) and matching `X-Tenant-ID` as
 [AI persistence](ai-persistence.md).
 
 `POST /api/v1/hypermesh/internal/ai/{tenant}/decision-requests/{request_id}`
@@ -83,7 +83,7 @@ An identical PUT is idempotent. A conflicting PUT returns 409, including
 after expiry. Issue a fresh UUID for changed terms. No prompt or result is stored.
 
 The [ai-service decision API](https://github.com/hyperme-sh/ai-service/blob/main/docs/features/platform-decision-api.md)
-uses PLANE_AI_TOKEN to POST only the caller to the same path. It receives the
+uses the [AI service bearer](ai-persistence.md) to POST only the caller to the same path. It receives the
 binding without caller or expiry. Unknown, expired or differently scoped
 tasks return 404. The journal checks the task again at preparation and
 admission, takes the user and organization from the binding and checks

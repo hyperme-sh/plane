@@ -9,7 +9,7 @@ and [ai-service platform review API](https://github.com/hyperme-sh/ai-service/bl
 
 ## Routes
 
-All routes use the same `PLANE_AI_TOKEN` bearer and matching `X-Tenant-ID` as
+All routes use the same [AI service bearer](ai-persistence.md) and matching `X-Tenant-ID` as
 [AI persistence](ai-persistence.md). Platform `decision.*` metering uses a separate
 [journal](ai-decision-journal.md) and tables.
 

@@ -39,7 +39,8 @@ def git_inventory(root):
         tags = query.get('rev', [])
         if (parsed.scheme!='https' or parsed.netloc!='github.com' or
             REVIEWED_GIT.get(package['name'])!=repo or not re.fullmatch('[0-9a-f]{40}',revision) or
-            len(tags) != 1 or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tags[0]) or
+            len(tags) != 1 or (not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tags[0])
+             and not (package['name'] == 'controlplane-identity' and tags[0] == revision)) or
             query != {'rev': tags}):
             raise ValueError('Unreviewed Git dependency: '+package['name'])
         rows.append({'name':package['name'],'repository':repo,'revision':revision})
