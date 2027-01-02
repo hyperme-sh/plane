@@ -3833,6 +3833,69 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
         assert page().status_code == 503
 
 
+def test_begin_card_attempt_postgres(journal_record):
+    from fastapi import HTTPException
+    from hypermesh_service.payment_card_attempt import begin_attempt, capture_allowed, record_cancellation
+    from hypermesh_service.payment_card_intent import bind_intent, freeze_tax
+
+    engine, tenant, billing, seed = journal_record
+    meta = dict(organization_id=str(uuid.uuid4()), lease_id=str(uuid.uuid4()), actor_sub="payer")
+    seed(meta)
+    user = str(uuid.uuid4())
+    context = dict(meta, user_id=user, tenant_id=tenant, billing_record_id=billing, payment_rail="fiat_usd")
+    params = dict(context=context, subtotal=100, address={"country": "US"}, product="product",
+                  livemode=False, platform=None, deadline=4102444800, transfers=False,
+                  fee_settings={"include_tax_fee": True})
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    with engine.begin() as db:
+        for name in ("0079.sql", "0089.sql"):
+            db.exec_driver_sql((migrations / name).read_text())
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        db.execute(text("UPDATE billing_records SET status='pending',user_id=:user,amount=100 WHERE id=:id"),
+                   dict(user=user, id=billing))
+        with pytest.raises(HTTPException) as missing:
+            begin_attempt(db, uuid.uuid4(), billing, **params)
+        assert missing.value.status_code == 404
+        for change in (dict(subtotal=99), dict(deadline=1), dict(context=dict(context, actor_sub="other"))):
+            with pytest.raises(HTTPException) as conflict:
+                begin_attempt(db, tenant, billing, **(params | change))
+            assert conflict.value.status_code == 409
+        with db.begin_nested() as pending:
+            begin_attempt(db, tenant, billing, **params)
+            pending.rollback()
+        assert db.scalar(text("SELECT count(*) FROM payment_card_attempts")) == 0
+        metadata = text("SELECT metadata FROM billing_records WHERE id=:id")
+        assert "connect_transfer_enabled" not in db.scalar(metadata, dict(id=billing))
+        first = begin_attempt(db, tenant, billing, **params)
+        assert first["fee_policy"] == dict(include_tax_fee=True, cards=0, international=0, subtotal_cents=100)
+        retry = dict(params, fee_settings={"include_tax_fee": False}, transfers=True)
+        assert begin_attempt(db, tenant, billing, **retry) == first
+        assert db.scalar(metadata, dict(id=billing)) == dict(meta, unrelated="omit", connect_transfer_enabled=False)
+        with pytest.raises(HTTPException) as changed:
+            begin_attempt(db, tenant, billing, **dict(params, address={}))
+        assert changed.value.status_code == 409
+        taxed = freeze_tax(db, tenant, billing, first, {"subtotal_cents": 100, "expires_at": 4102444800})
+        bind_intent(db, tenant, billing, taxed, "pi_test")
+        bound = dict(taxed, intent_id="pi_test")
+        assert capture_allowed(db, tenant, billing, bound)
+        with pytest.raises(HTTPException) as stale:
+            record_cancellation(db, tenant, billing, dict(bound, intent_id="pi_other"))
+        assert stale.value.status_code == 409
+        with db.begin_nested() as pending:
+            assert record_cancellation(db, tenant, billing, bound)
+            assert not record_cancellation(db, tenant, billing, bound)
+            assert not capture_allowed(db, tenant, billing, bound)
+            pending.rollback()
+        assert capture_allowed(db, tenant, billing, bound)
+        db.execute(text("UPDATE billing_records SET amount=125 WHERE id=:id"), dict(id=billing))
+        with pytest.raises(HTTPException) as repriced:
+            begin_attempt(db, tenant, billing, **dict(params, subtotal=125))
+        assert repriced.value.status_code == 409
+        with pytest.raises(HTTPException) as capture:
+            capture_allowed(db, tenant, billing, bound)
+        assert capture.value.status_code == 409
+
+
 def test_card_intent_postgres(journal_record):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier

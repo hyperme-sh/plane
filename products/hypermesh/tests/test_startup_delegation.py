@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -83,6 +84,34 @@ def test_recipient_key_projection(monkeypatch):
     assert delegation.recipient_keys(None, None, scope) == ["a" * 64]
 
 
+def test_idle_sweep_reads_persisted_leases_off_http_loop(monkeypatch):
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
+    monkeypatch.setenv("PLANE_TEST_MARKETPLACE_FIXTURE", "configured")
+    monkeypatch.setattr(delegation, "datetime", MagicMock())
+    delegation.datetime.now.return_value = NOW
+    store = MagicMock()
+    db = store._persist._session_factory.return_value.__enter__.return_value
+    loop_thread = threading.get_ident()
+
+    def idle(query):
+        assert threading.get_ident() != loop_thread
+        params = query.compile().params.values()
+        assert delegation.TENANT in params and delegation.RULE in params
+        assert list(delegation.LIVE) in params
+        return False
+
+    db.scalar.side_effect = idle
+    asyncio.run(delegation.reconcile(store))
+    db.scalar.assert_called_once()
+    store.reload_host_eligibility.assert_not_called()
+    store.release_tenant_job_lock.assert_called_once_with(delegation.TENANT, delegation.RULE)
+
+    db.scalar.side_effect = RuntimeError("database unavailable")
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        asyncio.run(delegation.reconcile(store))
+    assert store.release_tenant_job_lock.call_count == 2
+
+
 @pytest.mark.parametrize("hour,minute,expected", [(5, 7, 0), (5, 27, 0), (6, 0, 1), (6, 11, 1), (7, 7, 0)])
 def test_paid_checkout_turn(monkeypatch, hour, minute, expected):
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "test")
@@ -98,6 +127,8 @@ def test_paid_checkout_turn(monkeypatch, hour, minute, expected):
     maintain = AsyncMock()
     monkeypatch.setattr(delegation, "maintain", maintain)
     store = MagicMock()
+    db = store._persist._session_factory.return_value.__enter__.return_value
+    db.scalar.return_value = True
     row = delegation.contract("control", uuid4(), NOW)
     store.leases_for.return_value = {row.id: row}
     asyncio.run(delegation.reconcile(store))

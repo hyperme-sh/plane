@@ -185,3 +185,17 @@ attempt. It must already have checked the pending quote and expiry.
 An identical retry returns the current attempt including any intent
 created in the meantime. A different calculation or changed inputs return
 409. The caller owns commit and rollback.
+
+## Starting a USD card attempt
+
+After owner authorization, begin_attempt locks the tenant billing record,
+checks the pending quote and freezes the fee inputs and Connect transfer
+setting together. Retries keep the first snapshot. The caller owns commit
+and rollback. This helper does not expose a new route or move live writes.
+The frozen fee policy includes the original subtotal. A repriced bill requires a new attempt even when the updated quote matches the bill.
+
+Before capture, the internal billing operation locks the quote and attempt
+again and checks the principal, frozen subtotal, refund state and expiry.
+The caller releases the transaction before the provider request. A confirmed
+cancellation rechecks the same binding and fails only a pending bill.
+These helpers do not expose a route or move the active writer.
