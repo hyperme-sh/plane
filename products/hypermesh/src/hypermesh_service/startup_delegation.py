@@ -1,11 +1,12 @@
 """Fixed TEST capacity contracts. All device and job state remains in the marketplace."""
+import asyncio
 from datetime import UTC, datetime, timedelta
 import logging
 import os
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from hypermesh_service.domain.models import Lease, LeaseKind, LeaseStatus, PlaneRole, MARKETPLACE_SELL_STATES, TunnelStatus
 from hypermesh_service.startup_capacity import (
@@ -28,6 +29,23 @@ def enabled():
     except (KeyError, ValueError):
         return False
     return os.getenv("PLANE_TEST_HOST_OWNER") == HOST_SUBJECT
+
+
+def has_live_delegation(store):
+    """Read persisted commitments, including those created by another replica."""
+    from hypermesh_service.models import HypermeshLease
+    from hypermesh_service.persist import MemoryPersistSession
+
+    if isinstance(store._persist, MemoryPersistSession):
+        return any(row.ruleset_version == RULE and row.status in LIVE
+                   for row in store.leases_for(TENANT).values())
+    with store._persist._session_factory() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id',:tid,true)"), {"tid": str(TENANT)})
+        return db.scalar(select(select(HypermeshLease.id).where(
+            HypermeshLease.tenant_id == TENANT,
+            HypermeshLease.ruleset_version == RULE,
+            HypermeshLease.status.in_(LIVE),
+        ).exists()))
 
 
 def recipients(store):
@@ -196,7 +214,12 @@ async def reconcile(store, *, on_demand=False):
     if not store.try_tenant_job_lock(TENANT, RULE):
         return
     try:
-        bound = recipients(store) if enabled() else set()
+        # The 15-second sweep cannot create grants outside the nightly hour.
+        # Avoid blocking HTTP on full placement reads when nothing needs maintenance.
+        maintenance_only = not on_demand and datetime.now(UTC).hour != 6
+        if maintenance_only and not await asyncio.to_thread(has_live_delegation, store):
+            return
+        bound = await asyncio.to_thread(recipients, store) if enabled() else set()
         if on_demand and (bound != set(SCOPES.values()) or store.shared_capacity is None):
             raise RuntimeError("Both TEST recipients and shared capacity are required")
         store.reload_host_eligibility(TENANT)
