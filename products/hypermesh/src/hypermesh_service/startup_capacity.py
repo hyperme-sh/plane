@@ -364,7 +364,7 @@ def latest_automatic_job(store, device):
 
 
 def fleet_scorecard(store, device, job):
-    """Read the persisted publication, independent of native certification."""
+    """Verify the sample saved on the current automatic job by record_scorecard."""
     from hypermesh_service.benchmark_matrix import qualifies
 
     if job is None:
@@ -376,24 +376,16 @@ def fleet_scorecard(store, device, job):
         } else "unknown"
     if job.status.value != "passed":
         return "unknown"
-    card = next((row for row in store.scorecards_for(TENANT).values()
-                 if row.device_id == device.id and row.catalog_id == job.catalog_id), None)
-    if card is None:
+    sample = job.certification_evidence
+    if not sample:
         return "missing"
     entry = store.catalog_for(TENANT)[job.catalog_id]
-    if (card.certification_job_id != job.id or card.environment_hash != job.environment_hash
-            or card.class_id != device.class_id or card.image_hash != job.file_hash
-            or card.runtime != job.runtime or card.image_ref != job.image_ref
-            or card.prompt_pack != job.suite_id or entry.file_hash != job.file_hash
+    if (job.image_hash != job.file_hash or entry.file_hash != job.file_hash
             or entry.runtime != job.runtime or entry.image_ref != job.image_ref
-            or entry.class_id != device.class_id):
+            or entry.class_id != device.class_id or job.lab_binding.get("class_id") != device.class_id):
         return "stale"
-    sample = job.certification_evidence or {}
     try:
-        if (card.sustained and job.image_hash == job.file_hash and qualifies(job, sample)
-                and card.sample_ms == sample["sample_ms"]
-                and card.decode_tok_s == sample["decode_tok_s"]
-                and card.recorded_at == datetime.fromisoformat(sample["measured_at"])):
+        if qualifies(job, sample):
             return "accepted"
     except (KeyError, TypeError, ValueError, AttributeError):
         pass

@@ -8,6 +8,27 @@ from hypermesh_service.benchmark_matrix import BACKEND, Measurement, qualifies, 
 from hypermesh_service.fleet_management import ModelRevision
 
 
+def check_automatic_report(job, sample):
+    """Managed fleet samples are stored on the assignment, even without a pair row."""
+    from hypermesh_service import startup_capacity as capacity
+
+    binding = dict(job.lab_binding, automatic=True, fleet_plan_id="plan", hardware_shape_signature="shape")
+    current = SimpleNamespace(**(vars(job) | dict(lab_binding=binding, certification_evidence=sample,
+                              status=SimpleNamespace(value="passed"), image_hash=job.file_hash)))
+    device = SimpleNamespace(id=job.device_id, class_id=binding["class_id"],
+                             observed_environment_hash=job.environment_hash, hardware_shape_signature="shape")
+    entry = SimpleNamespace(benchmark_revision=binding["model_revision"], class_id=device.class_id,
+                            runtime=job.runtime, image_ref=job.image_ref, file_hash=job.file_hash)
+    store = SimpleNamespace(jobs_for=lambda _: {job.id: current}, catalog_for=lambda _: {job.catalog_id: entry})
+    assert capacity.latest_automatic_job(store, device) is current
+    assert capacity.fleet_scorecard(store, device, current) == "accepted"
+    current.image_hash = "old"
+    assert capacity.fleet_scorecard(store, device, current) == "stale"
+    current.image_hash = job.file_hash
+    current.id = uuid4()
+    assert capacity.fleet_scorecard(store, device, current) == "unknown"
+
+
 @pytest.mark.parametrize("hardware,runtime", [
     ("fyber-agx-orin-64gb", "nvidia"), ("thor", "nvidia"),
     ("amd-ryzen-ai-max-395", "vulkan"), ("amd-ryzen-ai-max-495", "rocm"),
@@ -37,6 +58,7 @@ def test_current_sustained_scorecard(monkeypatch, hardware, runtime):
     assert not qualifies(job, evidence)
     evidence["measurement"]["signature"] = signer.sign(signed_measurement(job, evidence)).hex()
     assert qualifies(job, evidence)
+    check_automatic_report(job, evidence)
     assert not qualifies(job, {**evidence, "sample_ms": 120000})
     assert not qualifies(SimpleNamespace(**(vars(job) | {"id": uuid4()})), evidence)
     for change in (dict(stub=True), dict(passed=False), dict(backend="other"),
