@@ -3896,6 +3896,65 @@ def test_begin_card_attempt_postgres(journal_record):
         assert capture.value.status_code == 409
 
 
+def test_card_success_outbox_postgres(journal_record):
+    import json
+    from controlplane_events.outbox import OUTBOX_DDL
+    from fastapi import HTTPException
+    from hypermesh_service.payment_card_attempt import begin_attempt
+    from hypermesh_service.payment_card_intent import bind_intent, freeze_tax
+    from hypermesh_service.payment_card_outbox import enqueue_card_success
+
+    engine, tenant, billing, seed = journal_record
+    user = str(uuid.uuid4())
+    meta = dict(organization_id=str(uuid.uuid4()), lease_id=str(uuid.uuid4()), actor_sub="payer")
+    seed(meta)
+    context = dict(meta, user_id=user, tenant_id=tenant, billing_record_id=billing, payment_rail="fiat_usd")
+    migrations = Path(schema_startup.__file__).parent / "migrations"
+    with engine.begin() as db:
+        for name in ("0079.sql", "0089.sql"):
+            db.exec_driver_sql((migrations / name).read_text())
+        db.exec_driver_sql(OUTBOX_DDL)
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+        db.execute(text("UPDATE billing_records SET status='pending', user_id=:user,amount=100 WHERE id=:id"),
+                   dict(user=user, id=billing))
+        first = begin_attempt(db, tenant, billing, context=context, subtotal=100, address={"country": "US"},
+                              product="product", livemode=False, platform=None, deadline=4102444800,
+                              transfers=False, fee_settings={})
+        tax = dict(subtotal_cents=100, total_cents=109, id="taxcalc_test")
+        taxed = freeze_tax(db, tenant, billing, first, tax)
+        bind_intent(db, tenant, billing, taxed, "pi_test")
+        bound = dict(taxed, intent_id="pi_test")
+        with pytest.raises(HTTPException) as pending:
+            enqueue_card_success(db, tenant, billing, bound)
+        assert pending.value.status_code == 409
+        facts = dict(stripe_charge_id="ch_test", stripe_payment_intent_id="pi_test",
+                     stripe_livemode=False, stripe_card_tax=tax)
+        db.execute(text("""UPDATE billing_records SET status='succeeded', metadata=metadata || CAST(:facts AS jsonb)
+                           WHERE id=:id"""), dict(facts=json.dumps(facts), id=billing))
+        with db.begin_nested() as conflicting:
+            db.execute(text("""UPDATE billing_records SET metadata=metadata || CAST(:other AS jsonb)
+                               WHERE id=:id"""), dict(other=json.dumps({"payment_intent_id": "pi_other"}), id=billing))
+            with pytest.raises(HTTPException) as mismatch:
+                enqueue_card_success(db, tenant, billing, bound)
+            assert mismatch.value.status_code == 409
+            conflicting.rollback()
+        with db.begin_nested() as staged:
+            enqueue_card_success(db, tenant, billing, bound)
+            staged.rollback()
+        assert db.scalar(text("SELECT count(*) FROM service_outbox")) == 0
+        expected = uuid.uuid5(uuid.NAMESPACE_URL, f"payment-service:{tenant}:{billing}:payment.succeeded.v3")
+        for _ in range(2):
+            assert enqueue_card_success(db, tenant, billing, bound) == expected
+        envelope = db.execute(text("SELECT envelope FROM service_outbox")).scalar_one()
+        assert envelope["payload"]["amount_cents"] == 100
+        assert envelope["payload"]["processor_reference"] == "pi_test"
+        assert envelope["correlation_id"] == billing
+        db.execute(text("UPDATE service_outbox SET envelope=jsonb_set(envelope,'{payload,amount_cents}','101')"))
+        with pytest.raises(HTTPException) as conflict:
+            enqueue_card_success(db, tenant, billing, bound)
+        assert conflict.value.status_code == 409
+
+
 def test_card_intent_postgres(journal_record):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
