@@ -35,6 +35,15 @@ def _required_missing(device: Device, *, image_hash: str, runtime: str) -> list[
     return missing
 
 
+async def record_agent_scorecard(assigned, store, tenant_id, device, **fields):
+    from starlette.concurrency import run_in_threadpool
+    from hypermesh_service.fleet_benchmarks import fleet_job
+
+    if fleet_job(assigned):
+        return await run_in_threadpool(record_scorecard, store, tenant_id, device, **fields)
+    return record_scorecard(store, tenant_id, device, **fields)
+
+
 def record_scorecard(
     store: HypermeshStore,
     tenant_id: uuid.UUID,

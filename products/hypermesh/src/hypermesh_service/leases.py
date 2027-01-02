@@ -2564,7 +2564,7 @@ async def _apply_certification_result(store, tenant_id, job, *, passed, image_ha
     if managed:
         from hypermesh_service.fleet_benchmarks import record_result
 
-        return record_result(store, device, job, passed=passed, image_hash=_result_image_hash(image_hash),
+        return await record_result(store, device, job, passed=passed, image_hash=_result_image_hash(image_hash),
                              environment_hash=environment_hash, unbenchable_reason=unbenchable_reason)
     if job.status is JobStatus.PENDING:
         now = datetime.now(UTC)
