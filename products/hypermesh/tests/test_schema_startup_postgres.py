@@ -3835,11 +3835,10 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
 
 def test_card_intent_postgres(journal_record):
     from concurrent.futures import ThreadPoolExecutor
-    import json
     from threading import Barrier
 
     from fastapi import HTTPException
-    from hypermesh_service.payment_card_intent import bind_intent
+    from hypermesh_service.payment_card_intent import bind_intent, freeze_tax
 
     engine, tenant, billing, seed = journal_record
     seed({})
@@ -3852,8 +3851,19 @@ def test_card_intent_postgres(journal_record):
         db.execute(text("""
             INSERT INTO payment_card_attempts
                 (tenant_id,billing_record_id,context,address,tax,product_id,livemode,deadline)
-            VALUES (:tenant,:billing,'{}','{}',CAST(:tax AS jsonb),'product',false,10)
-        """), dict(tenant=tenant, billing=billing, tax=json.dumps(expected["tax"])))
+            VALUES (:tenant,:billing,'{}','{}',NULL,'product',false,10)
+        """), dict(tenant=tenant, billing=billing))
+        original = dict(expected, tax=None)
+        with pytest.raises(HTTPException) as changed:
+            freeze_tax(db, tenant, billing, dict(original, address={"country": "US"}), expected["tax"])
+        assert changed.value.status_code == 409
+        with db.begin_nested() as pending:
+            freeze_tax(db, tenant, billing, original, {"id": "taxcalc_rollback"})
+            pending.rollback()
+        assert freeze_tax(db, tenant, billing, original, expected["tax"]) == expected
+        with pytest.raises(HTTPException) as different:
+            freeze_tax(db, tenant, billing, original, {"id": "taxcalc_other"})
+        assert different.value.status_code == 409
         with pytest.raises(HTTPException) as missing:
             bind_intent(db, uuid.uuid4(), billing, expected, "pi_test")
         assert missing.value.status_code == 404
@@ -3881,6 +3891,8 @@ def test_card_intent_postgres(journal_record):
             bind_intent(db, tenant, billing, expected, "pi_other")
         assert conflict.value.status_code == 409
         assert not bind_intent(db, tenant, billing, expected, "pi_test")
+        replay = freeze_tax(db, tenant, billing, original, expected["tax"])
+        assert replay == dict(expected, intent_id="pi_test")
 
 
 def test_card_mix_postgres(owner_schema):
