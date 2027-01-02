@@ -23,7 +23,7 @@ checkout appears; normal billing and Access transfer/startup views remain in use
 Owners can revoke/delete revisions and see retention/hold state. The full backend,
 AIuditor, host and infrastructure dependency stack must be deployed and verified
 before enabling upload/lab/renter flags. Models above 50 GB, arbitrary scripts and
-other runtime adapters remain v1+. This PR adds no live storage or runtime resources.
+other runtime adapters remain v1+. This design does not provision live storage or runtime resources.
 
 Validation includes rendered membership/tenant gates, human hold without checkout,
 attachment before payment, incremental hash, exact broker origin and resumable

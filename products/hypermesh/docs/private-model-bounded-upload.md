@@ -32,7 +32,7 @@ logging. The broker has quarantine read/write/lease permissions and no delete,
 scan tag, release-container or delegation permissions. The API's completion reader
 has quarantine read only. Scanner, read signer and cleanup identities stay separate.
 
-This PR applies no Azure resources. Verify bounded writes, distributed lease expiry,
+Verify bounded writes, distributed lease expiry,
 interrupted resume, commit response loss, bans after token issuance and real Defender
 scan delivery before customer enablement. Allow old write SAS to expire and account
 for/remove old unexpected versions before switching the upload lane on.
