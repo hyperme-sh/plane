@@ -22,8 +22,10 @@ router = APIRouter(prefix="/hypermesh/internal", include_in_schema=False)
 USER = "/user/startup/"
 ACL = "/acl/{tenant}/startup-listing/{person}"
 SUBJECT = str(OWNER)
-ORGS = {slug: uuid5(TENANT, "startup-nightly-organization:" + slug)
-        for slug in ("fyberlabs", "hyperme.sh", "tennesseewindage")}
+ORGS = {
+    slug: uuid5(TENANT, "startup-nightly-organization:" + slug)
+    for slug in ("example", "hyperme.sh")
+}
 
 
 class Command(BaseModel):
