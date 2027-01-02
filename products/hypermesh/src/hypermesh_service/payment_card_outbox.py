@@ -15,8 +15,10 @@ def enqueue_card_success(db: Connection, tenant: UUID, billing: UUID, attempt: d
     """Use Payment's existing identity. The authorized settlement caller owns commit."""
     row = _capture_binding(db, tenant, billing, attempt)
     meta = row["metadata"]
+    references = [value for key, value in meta.items()
+                  if key == "payment_intent_id" or key.endswith("_payment_intent_id")]
     if (row["status"] != "succeeded" or not meta.get("stripe_charge_id")
-            or meta.get("stripe_payment_intent_id") != attempt["intent_id"]
+            or not references or any(value != attempt["intent_id"] for value in references)
             or meta.get("stripe_livemode") is not attempt["livemode"]
             or meta.get("stripe_card_tax") != attempt["tax"]):
         raise HTTPException(409, "Card settlement does not match the frozen attempt")

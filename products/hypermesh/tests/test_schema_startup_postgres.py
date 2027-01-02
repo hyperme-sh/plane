@@ -3931,6 +3931,13 @@ def test_card_success_outbox_postgres(journal_record):
                      stripe_livemode=False, stripe_card_tax=tax)
         db.execute(text("""UPDATE billing_records SET status='succeeded', metadata=metadata || CAST(:facts AS jsonb)
                            WHERE id=:id"""), dict(facts=json.dumps(facts), id=billing))
+        with db.begin_nested() as conflicting:
+            db.execute(text("""UPDATE billing_records SET metadata=metadata || CAST(:other AS jsonb)
+                               WHERE id=:id"""), dict(other=json.dumps({"payment_intent_id": "pi_other"}), id=billing))
+            with pytest.raises(HTTPException) as mismatch:
+                enqueue_card_success(db, tenant, billing, bound)
+            assert mismatch.value.status_code == 409
+            conflicting.rollback()
         with db.begin_nested() as staged:
             enqueue_card_success(db, tenant, billing, bound)
             staged.rollback()
