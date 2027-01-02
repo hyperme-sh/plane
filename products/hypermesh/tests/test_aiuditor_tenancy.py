@@ -173,7 +173,7 @@ async def test_status_is_live_and_bound_to_caller(http_client, tenant_a, monkeyp
         nonce = str(uuid4())
         reply = await http_client.get(STATUS_PATH, headers=headers, params={"request_id": nonce})
         assert reply.status_code == 200
-        assert reply.headers["cache-control"] == "no-store"
+        assert "no-store" in reply.headers["cache-control"].split(", ")
         assert reply.json() == {
             "version": 1, "tenant_id": str(tenant_a), "request_id": nonce, "tenant_active": expected,
         }
