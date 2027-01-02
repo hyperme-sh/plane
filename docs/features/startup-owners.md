@@ -7,7 +7,7 @@ fixed X-Tenant-ID and a distinct bearer credential for that service.
 
 [User](https://github.com/hyperme-sh/user-service/blob/main/docs/features/plane-startup.md#test-startup-owner-and-renter-keys)
 posts mapping_sha256 to /api/v1/hypermesh/internal/user/startup/reconcile
-or status for the fixed tenant, person and three organizations. Bind adds
+or status for the fixed tenant, person and two organizations. Bind adds
 subject. Scope adds subject, tenant_id and organization_id and returns
 the current non-purchasing membership or null. For the startup owner,
 a disabled or deleted platform identity or an active user ban in the
