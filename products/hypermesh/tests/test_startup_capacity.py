@@ -772,6 +772,8 @@ def test_automatic_status_requires_matching_environment_shape_and_revision():
 
 
 @pytest.mark.parametrize("outcome,reason,expected", [
+    ("failed", "unbenchable:metal_checkpoint_unavailable", "metal_checkpoint_unavailable"),
+    ("failed", "unbenchable:metal_signature_rejected private", "other"),
     ("failed", "unbenchable:metal_report_invalid", "metal_report_invalid"),
     ("failed", "unbenchable:runtime_exit_78", "runtime_exit"),
     ("failed", "unbenchable:scorecard-rejected", "scorecard_rejected"),

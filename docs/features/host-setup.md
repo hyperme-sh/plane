@@ -474,6 +474,8 @@ selling state, selling hold and latest automatic fleet job for the current
 environment, shape and model revision. A plan alone leaves the job unobserved.
 A failed job can include a separate `TEST lab-failure` category. Unknown
 reasons appear as `other`. Raw diagnostics stay out of the report.
+Metal startup distinguishes missing trust, pointer lookup, signature,
+publication checkpoint, runtime pin, rollback state and asset staging.
 Lab enrollment and selling do not establish public placement eligibility.
 Each record requires unique enrollment with a current heartbeat and TEST health
 received in the last two minutes. Compare both versions and commits with the
