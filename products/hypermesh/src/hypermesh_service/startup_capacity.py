@@ -302,6 +302,7 @@ def heartbeat_status(store, devices, alias, state, now):
 
 
 BUILD_RECORDS = {
+    "macmini-1": "mac-build",
     "halo395-1": "halo-build", "halo495-1": "halo-build",
     "agx64-1": "jetson-build", "j4012-1": "jetson-build",
 }
@@ -321,6 +322,25 @@ def lab_build(store, devices, alias, now):
     return f"{health.build_version} {health.build_commit} {device.path_b_state.value}"
 
 
+def automatic_job_status(store, device):
+    """Report only an automatic assignment for the current environment and model revision."""
+    if not device.observed_environment_hash or not device.hardware_shape_signature:
+        return "unobserved"
+    catalog = store.catalog_for(TENANT)
+    latest = None
+    for job in store.jobs_for(TENANT).values():
+        binding = job.lab_binding or {}
+        if (job.device_id != device.id or job.environment_hash != device.observed_environment_hash
+                or binding.get("automatic") is not True or not binding.get("fleet_plan_id")
+                or binding.get("hardware_shape_signature") != device.hardware_shape_signature):
+            continue
+        entry = catalog.get(job.catalog_id)
+        if (entry and entry.benchmark_revision and str(entry.benchmark_revision) == binding.get("model_revision")
+                and (latest is None or job.created_at > latest.created_at)):
+            latest = job
+    return latest.status.value if latest else "unobserved"
+
+
 def lab_report(store, devices, declared, *, now):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
@@ -334,6 +354,12 @@ def lab_report(store, devices, declared, *, now):
             build = lab_build(store, devices, alias, now)
             if build:
                 yield f"TEST {kind} {hardware} {build}"
+                device = next(d for d in devices if d.archived_at is None and d.host_name == alias)
+                status = host_status(store, device, now)
+                fresh = "current" if status.certification_fresh else "uncertified"
+                hold = "held" if device.selling_held else "clear"
+                yield (f"TEST lab-status {hardware} {fresh} {status.sell_state.value} "
+                       f"{hold} {automatic_job_status(store, device)}")
     for catalog in CATALOGS:
         entry = store.catalog_for(TENANT).get(catalog)
         state = "registered" if entry and entry.benchmark_revision else "no_revision"
