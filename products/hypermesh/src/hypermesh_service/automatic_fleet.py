@@ -37,6 +37,13 @@ def needs_refresh(job, device, granted):
             or job.created_at < granted)
 
 
+def refresh_due(target, job, device, granted):
+    # A failed measurement backs off for its own inputs. Never shorten a
+    # queued capacity, occupancy or model delay on the next poll.
+    return (job is not None and needs_refresh(job, device, granted)
+            and (target.next_at is None or (target.state == "retryable" and job.status == "failed")))
+
+
 async def reconcile(session, device, network, now):
     if not device.host_org_id or not device.enrolled or device.archived_at is not None:
         return
@@ -64,8 +71,7 @@ async def reconcile(session, device, network, now):
             continue
         if granted is None:
             target.state, target.reason, target.next_at = "skipped", "no-current-lab-authority", None
-        elif target.reason == "no-current-lab-authority" or (
-                job and target.next_at is None and needs_refresh(job, device, granted)):
+        elif target.reason == "no-current-lab-authority" or refresh_due(target, job, device, granted):
             target.state, target.reason, target.next_at = "queued", None, now
             target.updated_at = now
     await session.flush()

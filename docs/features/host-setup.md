@@ -474,6 +474,10 @@ selling state, selling hold and latest automatic fleet job for the current
 environment, shape and model revision. A plan alone leaves the job unobserved.
 A failed job can include a separate `TEST lab-failure` category. Unknown
 reasons appear as `other`. Raw diagnostics stay out of the report.
+A failed automatic job backs off for one hour on unchanged inputs. When
+inventory, hardware shape or lab authority changes, the next poll can queue
+a replacement without waiting for the old failure delay. Running jobs and
+queued capacity or workload delays retain their normal checks.
 Lab enrollment and selling do not establish public placement eligibility.
 Each record requires unique enrollment with a current heartbeat and TEST health
 received in the last two minutes. Compare both versions and commits with the

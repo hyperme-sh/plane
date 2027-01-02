@@ -313,7 +313,7 @@ def test_selector_requires_a_single_bounded_scope():
 
 def test_automatic_refresh_and_retry():
     from types import SimpleNamespace as Obj
-    from hypermesh_service.automatic_fleet import needs_refresh, retry_time
+    from hypermesh_service.automatic_fleet import needs_refresh, refresh_due, retry_time
 
     now = datetime.now(UTC)
     plan = Obj(terms={"automatic_class": "thor", "action": {"interval_seconds": None}}, cancelled_at=None)
@@ -327,6 +327,16 @@ def test_automatic_refresh_and_retry():
     assert needs_refresh(job, device, now)
     job.status = "failed"
     assert retry_time(plan, job, now) == now + timedelta(hours=1)
+    target = Obj(state="retryable", next_at=now + timedelta(hours=1))
+    assert refresh_due(target, job, device, now)
+    target.state = "queued"
+    assert not refresh_due(target, job, device, now)
+    target.state = "retryable"
+    device.observed_environment_hash = ENVIRONMENT
+    assert not refresh_due(target, job, device, now)
+    device.hardware_shape_signature = "new-shape"
+    assert refresh_due(target, job, device, now)
+    assert not refresh_due(target, None, device, now)
     plan.cancelled_at = now
     assert retry_time(plan, job, now) is None
 
