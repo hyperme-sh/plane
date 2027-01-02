@@ -105,3 +105,20 @@ def begin_attempt(db: Connection, tenant: UUID, billing: UUID, *, context: dict,
         WHERE tenant_id=:tenant AND id=:billing
     """), dict(keys, setting=json.dumps({"connect_transfer_enabled": transfers})))
     return dict(attempt)
+
+
+def record_capture_mode(db: Connection, tenant: UUID, billing: UUID, expected: dict,
+                        *, intent_id: str, livemode: bool) -> None:
+    """Record the verified charge mode on the caller's settlement transaction."""
+    if (type(livemode) is not bool or expected["livemode"] is not livemode
+            or expected["intent_id"] != intent_id):
+        raise HTTPException(409, "Stripe capture binding differs")
+    _capture_binding(db, tenant, billing, expected)
+    recorded = db.scalar(text("""
+        UPDATE billing_records SET stripe_livemode=:live
+        WHERE tenant_id=:tenant AND id=:billing
+          AND (stripe_livemode IS NULL OR stripe_livemode=:live)
+        RETURNING stripe_livemode
+    """), dict(tenant=tenant, billing=billing, live=livemode))
+    if recorded is not livemode:
+        raise HTTPException(409, "Stripe capture mode differs")

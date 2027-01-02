@@ -213,3 +213,11 @@ routes. Existing reservations need their original accounting backend.
 Shared TEST keeps internal accounting, which remains the default. HTTP
 accounting continues to use its configured service. See the
 [USD payment design](https://github.com/hyperme-sh/docs/blob/main/design/payments-connect-fiat.md).
+
+## Verified Stripe mode
+
+Migration 0092 leaves existing bills with unknown Stripe mode. The internal
+capture helper checks the verified charge mode and intent against the locked
+attempt before setting stripe_livemode on the settlement connection. The
+database rejects changes or clearing once recorded. No metadata backfill,
+new HTTP route, erasure permission or live writer switch is included.
