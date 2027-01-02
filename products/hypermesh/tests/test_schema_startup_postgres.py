@@ -3835,7 +3835,8 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
 
 def test_begin_card_attempt_postgres(journal_record):
     from fastapi import HTTPException
-    from hypermesh_service.payment_card_attempt import begin_attempt, capture_allowed, record_cancellation
+    from hypermesh_service.payment_card_attempt import begin_attempt, capture_allowed, record_cancellation, record_capture_mode
+    from sqlalchemy.exc import IntegrityError
     from hypermesh_service.payment_card_intent import bind_intent, freeze_tax
 
     engine, tenant, billing, seed = journal_record
@@ -3877,6 +3878,24 @@ def test_begin_card_attempt_postgres(journal_record):
         taxed = freeze_tax(db, tenant, billing, first, {"subtotal_cents": 100, "expires_at": 4102444800})
         bind_intent(db, tenant, billing, taxed, "pi_test")
         bound = dict(taxed, intent_id="pi_test")
+        db.exec_driver_sql((migrations / "0092.sql").read_text())
+        mode = text("SELECT stripe_livemode FROM billing_records WHERE id=:id")
+        for intent, live in (("pi_other", False), ("pi_test", True), ("pi_test", 0)):
+            with pytest.raises(HTTPException) as mismatch:
+                record_capture_mode(db, tenant, billing, bound, intent_id=intent, livemode=live)
+            assert mismatch.value.status_code == 409
+        with db.begin_nested() as pending:
+            record_capture_mode(db, tenant, billing, bound, intent_id="pi_test", livemode=False)
+            assert db.scalar(mode, dict(id=billing)) is False
+            pending.rollback()
+        assert db.scalar(mode, dict(id=billing)) is None
+        for _ in range(2):
+            record_capture_mode(db, tenant, billing, bound, intent_id="pi_test", livemode=False)
+        for replacement in (True, None):
+            with pytest.raises(IntegrityError, match="Stripe mode is immutable"), db.begin_nested():
+                db.execute(text("UPDATE billing_records SET stripe_livemode=:live WHERE id=:id"),
+                           dict(live=replacement, id=billing))
+        assert db.scalar(mode, dict(id=billing)) is False
         assert capture_allowed(db, tenant, billing, bound)
         with pytest.raises(HTTPException) as stale:
             record_cancellation(db, tenant, billing, dict(bound, intent_id="pi_other"))
