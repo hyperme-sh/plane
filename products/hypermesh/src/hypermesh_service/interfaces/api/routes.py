@@ -2183,20 +2183,23 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
     responses={200: {"model": AgentJob}, 204: {"description": "No pending job"}},
 )
 async def agent_pull_job(request: Request, device_id: uuid.UUID) -> AgentJob | Response:
-    from hypermesh_service.machine_identity import poll_auth
+    from hypermesh_service.machine_identity import LocalIntrospectionUnavailable
     from hypermesh_service.private_models.renter import model_poll_slot
 
     store = _store(request)
     test = os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"
-    marker = poll_auth.set(test)
     try:
         device = await _require_device_auth(request, store, device_id, allow_recertification=True)
+    except LocalIntrospectionUnavailable as exc:
+        # The Host already waits once on this signal, outside our DB session.
+        if test:
+            logger.warning("TEST job poll unavailable connect")
+            exc.headers = {"Retry-After": "1"}
+        raise
     except HTTPException as exc:
         if test and exc.status_code == 503:
             logger.warning("TEST job poll unavailable auth")
         raise
-    finally:
-        poll_auth.reset(marker)
     try:
         async with model_poll_slot(device):
             return await _agent_pull_selected(request, store, device)

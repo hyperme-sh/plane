@@ -10,8 +10,6 @@ import asyncio
 import hashlib
 import hmac
 import json
-import logging
-from contextvars import ContextVar
 import os
 import re
 import time
@@ -142,31 +140,8 @@ def configured_authorities():
     }
 
 
-# Set only around the TEST job route's authentication, before dispatch.
-poll_auth = ContextVar("poll_auth", default=False)
-
-
-async def _local_poll_lookup(client, url, headers, payload):
-    """Keep the existing in-flight allowance and a single ten-second budget."""
-    log = logging.getLogger(__name__)
-    try:
-        async with asyncio.timeout(10):
-            for delay in (0, 1, 2, 4):
-                if delay:
-                    await asyncio.sleep(delay)
-                try:
-                    reply = await client.post(url, headers=headers, json=payload)
-                except httpx.ConnectError:
-                    if delay == 4:
-                        log.warning("TEST job poll authority exhausted")
-                        raise
-                    continue
-                if delay:
-                    log.warning("TEST job poll authority reconnected")
-                return reply
-    except TimeoutError:
-        log.warning("TEST job poll authority timeout")
-        raise httpx.ConnectTimeout("Local introspection budget expired") from None
+class LocalIntrospectionUnavailable(HTTPException):
+    """TEST AIuditor could not be reached before an identity decision."""
 
 
 async def authority(tenant_id, operation, payload, *, authority_id=None):
@@ -182,17 +157,15 @@ async def authority(tenant_id, operation, payload, *, authority_id=None):
         raise HTTPException(503, "AIuditor identity authority is not configured")
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
-            url = base + "/api/v1/aiuditor/machine/" + operation
-            headers = {
-                "X-Tenant-ID": str(tenant_id),
-                "X-Internal-Token": token,
-                "X-Control-Plane-ID": plane,
-            }
-            if (poll_auth.get() and operation == "introspect" and base == "http://aiuditor:8000"
-                    and os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"):
-                reply = await _local_poll_lookup(client, url, headers, payload)
-            else:
-                reply = await client.post(url, headers=headers, json=payload)
+            reply = await client.post(
+                base + "/api/v1/aiuditor/machine/" + operation,
+                headers={
+                    "X-Tenant-ID": str(tenant_id),
+                    "X-Internal-Token": token,
+                    "X-Control-Plane-ID": plane,
+                },
+                json=payload,
+            )
         if reply.status_code in (400, 401, 403, 409, 410, 429):
             raise HTTPException(
                 reply.status_code, "AIuditor rejected the machine credential or proof"
@@ -207,7 +180,11 @@ async def authority(tenant_id, operation, payload, *, authority_id=None):
                 503, "AIuditor authority configuration does not match this network"
             )
         return result
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError) as exc:
+        if (isinstance(exc, httpx.ConnectError) and operation == "introspect"
+                and os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"
+                and base == "http://aiuditor:8000"):
+            raise LocalIntrospectionUnavailable(503, "Machine authority unavailable; retry automatically") from None
         raise HTTPException(
             503, "AIuditor identity authority unavailable; retry automatically"
         ) from None
@@ -295,7 +272,9 @@ async def introspect_everywhere(tenant_id, device_id, request_id, digest):
                 result = await task
                 if result.get("active") is True:
                     return True
-            except HTTPException:
+            except HTTPException as exc:
+                if len(tasks) == 1 and isinstance(exc, LocalIntrospectionUnavailable):
+                    raise
                 unavailable = True
         if unavailable:
             raise HTTPException(

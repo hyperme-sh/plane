@@ -554,12 +554,10 @@ Neither operation clears the selling hold or grants certification.
 
 ### TEST job polling during AIuditor replacement
 
-Before selecting a job, Plane can retry a refused local AIuditor introspection
-connection after 1, 2 and 4 seconds within a single ten-second window. Only
-TEST job authentication uses this recovery. It keeps the original in-flight
-limits and requires a fresh positive decision. An HTTP response or a read
-failure ends retries. Plane never retries job selection or delivery.
-
-Fixed warnings distinguish a restored connection, exhausted attempts and
-a deadline from a 503 during authentication or selection. A restored
-connection alone does not imply that the credential was accepted.
+If the local AIuditor connection fails during TEST job authentication,
+Plane returns 503 with `Retry-After: 1` before job selection. The Host
+can use its existing single retry outside the request transaction. Every
+poll requires fresh authentication. Plane does not wait or replay the
+lookup. HTTP errors, read failures and selection failures receive no
+new retry hint. Fixed warnings distinguish connection failures from
+other authentication and selection 503s.
