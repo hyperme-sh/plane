@@ -551,3 +551,13 @@ Recheck local occupancy before reboot. Keep the reservation until the same
 machine returns with a changed boot, then release the same operation.
 If the request returns held but busy, release it without rebooting.
 Neither operation clears the selling hold or grants certification.
+
+### TEST job polling during AIuditor replacement
+
+If the local AIuditor connection fails during TEST job authentication,
+Plane returns 503 with `Retry-After: 1` before job selection. The Host
+can use its existing single retry outside the request transaction. Every
+poll requires fresh authentication. Plane does not wait or replay the
+lookup. HTTP errors, read failures and selection failures receive no
+new retry hint. Fixed warnings distinguish connection failures from
+other authentication and selection 503s.
