@@ -1,8 +1,5 @@
 """Tenant-owned review of hardware shapes reported by enrolled hosts."""
 
-import json
-import os
-
 from fastapi import APIRouter, HTTPException, Path, Request, Response
 from sqlalchemy import text
 
@@ -13,36 +10,15 @@ from hypermesh_service.lab_qualification import operator
 router = APIRouter(prefix="/hypermesh/host-qualification", tags=["certification-shapes"])
 
 
-def declared_test_shape(tenant, signature: str) -> bool:
-    if os.environ.get("HYPERMESH_DEPLOYMENT_TIER") != "test":
-        return False
-    raw = os.environ.get("HYPERMESH_TEST_APPROVED_SHAPES", "")
-    if not raw or len(raw) > 65536:
-        return False
-    try:
-        declarations = json.loads(raw)
-    except ValueError:
-        return False
-    if not isinstance(declarations, dict):
-        return False
-    signatures = declarations.get(str(tenant))
-    return isinstance(signatures, list) and signature in signatures
-
-
 async def observe(tenant, shape: CertificationShape) -> str:
     signature = shape.signature
-    declared = declared_test_shape(tenant, signature)
     async with cert.transaction(tenant) as session:
         await session.execute(text("""
             INSERT INTO hypermesh_certification_shapes
-                (tenant_id, signature, name, hardware, approved_at, approved_by)
-            VALUES (:tenant, :signature, :name, CAST(:hardware AS jsonb),
-                CASE WHEN :declared THEN now() END,
-                CASE WHEN :declared THEN 'plane:test-shape-policy:v1' END)
-            ON CONFLICT (tenant_id, signature) DO UPDATE
-            SET approved_at = EXCLUDED.approved_at, approved_by = EXCLUDED.approved_by
-            WHERE :declared AND hypermesh_certification_shapes.approved_at IS NULL
-        """), {"tenant": tenant, "signature": signature, "name": shape.name, "hardware": shape.model_dump_json(), "declared": declared})
+                (tenant_id, signature, name, hardware)
+            VALUES (:tenant, :signature, :name, CAST(:hardware AS jsonb))
+            ON CONFLICT (tenant_id, signature) DO NOTHING
+        """), {"tenant": tenant, "signature": signature, "name": shape.name, "hardware": shape.model_dump_json()})
     return signature
 
 

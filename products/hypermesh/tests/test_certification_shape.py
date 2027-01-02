@@ -89,15 +89,10 @@ def test_approved_shape_intake_keeps_registration_and_reconciles_drift():
     assert reconcile_shape_intake(changed, False).path_a.intake_result == "accepted"
     assert reconcile_shape_intake(changed, True).path_a.approved_shape_signature == changed.hardware_shape_signature
 
-@pytest.mark.parametrize("tier,tenant_match,shape_match,expected", [
-    ("test", True, True, True),
-    ("test", False, True, False),
-    ("test", True, False, False),
-    ("prod", True, True, False),
-])
+
+@pytest.mark.parametrize("tier", ["test", "prod"])
 @pytest.mark.asyncio
-async def test_heartbeat_applies_only_declared_test_shape(
-        monkeypatch, tier, tenant_match, shape_match, expected):
+async def test_heartbeat_cannot_approve_shape_from_environment(monkeypatch, tier):
     import json
     import uuid
     from contextlib import asynccontextmanager
@@ -107,9 +102,7 @@ async def test_heartbeat_applies_only_declared_test_shape(
 
     tenant = uuid.uuid4()
     shape = CertificationShape(cpu="tegra", gpus=["tegra"], memory_bytes=16 << 30)
-    approvals = {str(tenant if tenant_match else uuid.uuid4()): [
-        shape.signature if shape_match else "sha256:" + "0" * 64,
-    ]}
+    approvals = {str(tenant): [shape.signature]}
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", tier)
     monkeypatch.setenv("HYPERMESH_TEST_APPROVED_SHAPES", json.dumps(approvals))
     session = AsyncMock()
@@ -121,6 +114,11 @@ async def test_heartbeat_applies_only_declared_test_shape(
 
     monkeypatch.setattr(registry.cert, "transaction", transaction)
     assert await registry.observe(tenant, shape) == shape.signature
-    params = session.execute.await_args.args[1]
+    session.execute.assert_awaited_once()
+    statement, params = session.execute.await_args.args
+    assert params["tenant"] == tenant
     assert params["signature"] == shape.signature
-    assert params["declared"] is expected
+    sql = " ".join(str(statement).lower().split())
+    assert "approved_at" not in sql
+    assert "approved_by" not in sql
+    assert "on conflict (tenant_id, signature) do nothing" in sql

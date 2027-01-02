@@ -302,6 +302,11 @@ Paused, draining and off Hosts remain unavailable. The fleet's selling
 count includes certified legacy Hosts, so it can overlap the raw `n/a` count.
 See [delegated capacity](startup-capacity.md#test-delegation-eligibility).
 
+In every deployment, a heartbeat records a new hardware shape as observed.
+Repeated reports preserve the tenant’s existing review decision. To approve
+an observed shape, a tenant operator uses
+`PUT /hypermesh/host-qualification/shapes/{signature}/approval`.
+
 For each declared class the read-only fleet inventory emits
 `TEST shape <class> absent|observed|approved`. Absent means no registry row
 matched a unique enrolled slot's current hardware shape. Observed means the
