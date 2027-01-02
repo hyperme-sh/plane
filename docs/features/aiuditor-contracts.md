@@ -19,3 +19,24 @@ Keep `AIUDITOR_CONTRACT_RAIL` and `AIUDITOR_PAID_CHECKOUT_TOKEN` unset in
 internal mode. Mixing those settings disables checkout. Provider-specific
 deployments leave `AIUDITOR_CONTRACT_BACKEND` unset and retain their rail
 and payment authority. A native lease contract does not confirm payment.
+
+## Tenant activity
+
+Before accessing a tenant partition, AIuditor calls
+`GET /api/v1/hypermesh/aiuditor/tenant-status?request_id=<uuid>` with the
+tenant-session or API-key exchange bearer and matching `X-Tenant-ID`.
+Plane asks the identity owner for current activity. The version 1 reply echoes
+`request_id` and `tenant_id`. Only `tenant_active: true` permits the caller to
+continue its authorization checks. Missing or inactive tenants return false.
+An unavailable owner returns 503. Clients must not cache the result.
+
+This operation grants no approval authority. Human decisions still require
+[interactive tenant authority](../../products/hypermesh/README.md#aiuditor-tenancy-authority).
+
+For a verified broker call without an end-user session, AIuditor uses
+`GET /api/v1/hypermesh/aiuditor/internal/tenant-status` over its existing
+authenticated Plane service connection. It supplies the signed call's tenant
+in `X-Tenant-ID`, the existing Plane internal credential in `X-Internal-Token`
+and a fresh `request_id`. The response has the same binding and activity
+semantics. This endpoint rejects bearer credentials, including mixed requests.
+The broker never receives the Plane credential.

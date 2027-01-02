@@ -153,12 +153,16 @@ async def _host_lookup(tenant, operation, *, registration_org=None, **payload):
         raise HTTPException(503,'Host identity owner is unavailable') from None
 
 
+async def current_tenant_activity(tenant_id: uuid.UUID) -> bool:
+    """Only an affirmative live owner observation identifies an active tenant."""
+    return (await _host_lookup(tenant_id, "tenant-active")).active is True
+
+
 async def current_tenant_membership(
     tenant_id: uuid.UUID, subject: str
 ) -> tuple[bool, bool]:
     """Read active tenant and member facts from the current identity owner."""
-    tenant = await _host_lookup(tenant_id, "tenant-active")
-    if tenant.active is not True:
+    if not await current_tenant_activity(tenant_id):
         return False, False
     facts = await _host_lookup(tenant_id, "member", subject=subject)
     member = facts.member
