@@ -50,9 +50,9 @@ def refresh():
             wheel, = output.glob('*.whl')
             data = wheel.read_bytes()
             (directory / wheel.name).write_bytes(data)
-            with zipfile.ZipFile(wheel) as archive:
-                metadata, = [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')]
-                info = email.parser.BytesParser().parsebytes(archive.read(metadata))
+            with zipfile.ZipFile(wheel) as wheel_zip:
+                metadata, = [n for n in wheel_zip.namelist() if n.endswith('.dist-info/METADATA')]
+                info = email.parser.BytesParser().parsebytes(wheel_zip.read(metadata))
             records.append({
                 'declared_git_requirements': sorted(
                     item for item in info.get_all('Requires-Dist', []) if 'git+' in item
