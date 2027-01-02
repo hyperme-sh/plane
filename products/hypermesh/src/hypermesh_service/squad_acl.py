@@ -121,8 +121,8 @@ async def load_delegation(delegation_id_value: str, *, forum_id: str, at: int | 
     scope, owner = _journal(forum_id)
     origin, tenant, audience = _acl_config()
     at = int(at if at is not None else time.time())
-    family = 'delegations' if owner is None else 'agent-authority'
-    url = f'{origin}/api/v1/acl/sociacl/{family}/{scope}/snapshot'
+    url = (f'{origin}/api/v1/acl/sociacl/delegations/{scope}/snapshot' if owner is None
+           else f'{origin}/internal/plane/{scope}/snapshot')
     selector = {'evaluatedAt': at} if owner is None else {'forum': forum_id, 'delegationId': delegation_id_value}
     try:
         async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
