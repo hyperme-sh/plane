@@ -155,6 +155,13 @@ A caller can distinguish this conflict from an empty list.
 
 TEST marketplace startup prepares the usage commitment alongside one zero-value USD and one USDC obligation for the primary payer. Repeated prep checks both records and stops on a conflict. Neither record creates a transfer or a usable wallet.
 
+## USD card success outbox
+
+The internal settlement helper stages payment.succeeded.v3 using the locked
+lease subtotal, payer and intent. It preserves Payment’s event ID and billing
+correlation. An identical retry reuses the receipt. Conflicting facts abort
+the transaction. No relay or active writer changes here.
+
 ## USD event replay
 
 Migration 0087 reserves one event ID per tenant in payment_usd_events.
