@@ -783,9 +783,41 @@ def test_lab_failure_is_bounded(rows, monkeypatch, outcome, reason, expected):
     rows["devices"]["host"].update(host_name="macmini-1", class_id="apple-silicon", lab=True,
         serial="managed-fleet:shared:macmini-1", host_org_id=capacity.PRIMARY, path_b_state="uncertified")
     store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
-    job = SimpleNamespace(status=SimpleNamespace(value=outcome), dispatch_skip_reason=reason)
+    job = SimpleNamespace(status=SimpleNamespace(value=outcome), dispatch_skip_reason=reason,
+                          created_at=datetime.now(UTC), catalog_id="absent")
     monkeypatch.setattr(capacity, "latest_automatic_job", lambda *_: job)
     lines = list(capacity.lab_report(store, list(store.devices_for(TENANT).values()),
                                      ["macmini-1"], now=datetime.now(UTC)))
     failures = [line for line in lines if line.startswith("TEST lab-failure ")]
     assert failures == ([f"TEST lab-failure apple-silicon {expected}"] if expected else [])
+
+
+def test_fleet_card_requires_current_publication(monkeypatch):
+    from hypermesh_service import benchmark_matrix
+
+    now = datetime.now(UTC)
+    store = MagicMock()
+    device = SimpleNamespace(id=uuid4(), class_id="halo")
+    job = SimpleNamespace(id=uuid4(), catalog_id="model", status=SimpleNamespace(value="passed"),
+                          file_hash="hash", image_hash="hash", runtime="vulkan", suite_id="pack",
+                          environment_hash="env", image_ref="ref",
+                          certification_evidence=dict(sample_ms=60000, decode_tok_s=10,
+                                                      measured_at=now.isoformat()))
+    store.catalog_for.return_value = {"model": SimpleNamespace(file_hash="hash", runtime="vulkan",
+                                                              image_ref="ref", class_id="halo")}
+    cards = store.scorecards_for.return_value = {}
+    assert capacity.fleet_scorecard(store, device, job) == "missing"
+    cards["row"] = card = SimpleNamespace(device_id=device.id, catalog_id="model", class_id="halo",
+        certification_job_id=job.id, environment_hash="env", runtime="vulkan", image_hash="hash",
+        prompt_pack="pack", image_ref="ref", sustained=True, recorded_at=now, sample_ms=60000, decode_tok_s=10)
+    monkeypatch.setattr(benchmark_matrix, "qualifies", lambda *_: False)
+    assert capacity.fleet_scorecard(store, device, job) == "unknown"
+    monkeypatch.setattr(benchmark_matrix, "qualifies", lambda *_: True)
+    assert capacity.fleet_scorecard(store, device, job) == "accepted"
+    for field in ("certification_job_id", "environment_hash", "image_hash"):
+        with monkeypatch.context() as patch:
+            patch.setattr(card, field, "old")
+            assert capacity.fleet_scorecard(store, device, job) == "stale"
+    job.status.value = "failed"
+    job.dispatch_skip_reason = "unbenchable:scorecard-rejected"
+    assert capacity.fleet_scorecard(store, device, job) == "rejected"

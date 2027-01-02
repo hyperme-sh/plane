@@ -363,6 +363,43 @@ def latest_automatic_job(store, device):
     return latest
 
 
+def fleet_scorecard(store, device, job):
+    """Read the persisted publication, independent of native certification."""
+    from hypermesh_service.benchmark_matrix import qualifies
+
+    if job is None:
+        return "unknown"
+    if job.status.value == "failed":
+        return "rejected" if job.dispatch_skip_reason in {
+            "unbenchable:scorecard-rejected", "unbenchable:fleet_scorecard_rejected",
+            "unbenchable:unverified_fleet_measurement",
+        } else "unknown"
+    if job.status.value != "passed":
+        return "unknown"
+    card = next((row for row in store.scorecards_for(TENANT).values()
+                 if row.device_id == device.id and row.catalog_id == job.catalog_id), None)
+    if card is None:
+        return "missing"
+    entry = store.catalog_for(TENANT)[job.catalog_id]
+    if (card.certification_job_id != job.id or card.environment_hash != job.environment_hash
+            or card.class_id != device.class_id or card.image_hash != job.file_hash
+            or card.runtime != job.runtime or card.image_ref != job.image_ref
+            or card.prompt_pack != job.suite_id or entry.file_hash != job.file_hash
+            or entry.runtime != job.runtime or entry.image_ref != job.image_ref
+            or entry.class_id != device.class_id):
+        return "stale"
+    sample = job.certification_evidence or {}
+    try:
+        if (card.sustained and job.image_hash == job.file_hash and qualifies(job, sample)
+                and card.sample_ms == sample["sample_ms"]
+                and card.decode_tok_s == sample["decode_tok_s"]
+                and card.recorded_at == datetime.fromisoformat(sample["measured_at"])):
+            return "accepted"
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    return "unknown"
+
+
 def lab_report(store, devices, declared, *, now):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
@@ -384,6 +421,8 @@ def lab_report(store, devices, declared, *, now):
                 outcome = job.status.value if job else "unobserved"
                 yield (f"TEST lab-status {hardware} {fresh} {status.sell_state.value} "
                        f"{hold} {outcome}")
+                assigned = job.created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if job else "unknown"
+                yield f"TEST fleet-card {hardware} {fleet_scorecard(store, device, job)} {assigned}"
                 if outcome == "failed":
                     category = LAB_FAILURES.get(job.dispatch_skip_reason, "other")
                     yield f"TEST lab-failure {hardware} {category}"
