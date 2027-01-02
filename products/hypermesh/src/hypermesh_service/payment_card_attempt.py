@@ -8,11 +8,7 @@ from sqlalchemy import Connection, text
 from hypermesh_service.payment_card_mix import card_mix
 
 
-def begin_attempt(db: Connection, tenant: UUID, billing: UUID, *, context: dict,
-                  subtotal: int, address: dict, product: str, livemode: bool,
-                  platform: str | None, deadline: int, fee_settings: dict,
-                  transfers: bool) -> dict:
-    """Caller validates the owner quote and provider settings before entry."""
+def _locked_quote(db, tenant, billing, platform):
     keys = dict(tenant=tenant, billing=billing)
     row = db.execute(text("""
         SELECT user_id, amount, metadata, status FROM billing_records
@@ -32,6 +28,50 @@ def begin_attempt(db: Connection, tenant: UUID, billing: UUID, *, context: dict,
         quote["buyer_use"] = meta["buyer_use"]
     if platform is not None:
         quote["stripe_platform_id"] = platform
+    return row, quote
+
+
+def _capture_binding(db, tenant, billing, expected):
+    from hypermesh_service.payment_card_intent import _locked_attempt
+
+    row, quote = _locked_quote(db, tenant, billing, expected["platform_id"])
+    current = _locked_attempt(db, dict(tenant=tenant, billing=billing))
+    tax = current["tax"] or {}
+    frozen = (current["fee_policy"] or {}).get("subtotal_cents", tax.get("subtotal_cents"))
+    if (not current["intent_id"] or current != expected or not row["user_id"]
+            or current["context"] != quote or type(frozen) is not int
+            or row["amount"] != frozen or tax.get("subtotal_cents") != frozen):
+        raise HTTPException(409, "Card payment binding changed")
+    return row
+
+
+def capture_allowed(db: Connection, tenant: UUID, billing: UUID, expected: dict) -> bool:
+    """Recheck after the provider read. Release locks before contacting the provider."""
+    row = _capture_binding(db, tenant, billing, expected)
+    now = db.scalar(text("SELECT extract(epoch FROM clock_timestamp())"))
+    return (row["status"] == "pending" and not row["metadata"].get("pending_refund")
+            and now < min(expected["deadline"], expected["tax"]["expires_at"]))
+
+
+def record_cancellation(db: Connection, tenant: UUID, billing: UUID, expected: dict) -> bool:
+    """Only a confirmed provider cancellation of the same pending attempt can fail the bill."""
+    row = _capture_binding(db, tenant, billing, expected)
+    if row["status"] != "pending":
+        return False
+    db.execute(text("""
+        UPDATE billing_records SET status='failed'
+        WHERE tenant_id=:tenant AND id=:billing
+    """), dict(tenant=tenant, billing=billing))
+    return True
+
+
+def begin_attempt(db: Connection, tenant: UUID, billing: UUID, *, context: dict,
+                  subtotal: int, address: dict, product: str, livemode: bool,
+                  platform: str | None, deadline: int, fee_settings: dict,
+                  transfers: bool) -> dict:
+    """Caller validates the owner quote and provider settings before entry."""
+    keys = dict(tenant=tenant, billing=billing)
+    row, quote = _locked_quote(db, tenant, billing, platform)
     if (not row["user_id"] or row["status"] != "pending" or row["amount"] != subtotal
             or context != quote):
         raise HTTPException(409, "Lease payment quote changed")
