@@ -551,3 +551,15 @@ Recheck local occupancy before reboot. Keep the reservation until the same
 machine returns with a changed boot, then release the same operation.
 If the request returns held but busy, release it without rebooting.
 Neither operation clears the selling hold or grants certification.
+
+### TEST job polling during AIuditor replacement
+
+Before selecting a job, Plane can retry a refused local AIuditor introspection
+connection after 1, 2 and 4 seconds within a single ten-second window. Only
+TEST job authentication uses this recovery. It keeps the original in-flight
+limits and requires a fresh positive decision. An HTTP response or a read
+failure ends retries. Plane never retries job selection or delivery.
+
+Fixed warnings distinguish a restored connection, exhausted attempts and
+a deadline from a 503 during authentication or selection. A restored
+connection alone does not imply that the credential was accepted.
