@@ -32,3 +32,11 @@ An unavailable owner returns 503. Clients must not cache the result.
 
 This operation grants no approval authority. Human decisions still require
 [interactive tenant authority](../../products/hypermesh/README.md#aiuditor-tenancy-authority).
+
+For a verified broker call without an end-user session, AIuditor uses
+`GET /api/v1/hypermesh/aiuditor/internal/tenant-status` over its existing
+authenticated Plane service connection. It supplies the signed call's tenant
+in `X-Tenant-ID`, the existing Plane internal credential in `X-Internal-Token`
+and a fresh `request_id`. The response has the same binding and activity
+semantics. This endpoint rejects bearer credentials, including mixed requests.
+The broker never receives the Plane credential.

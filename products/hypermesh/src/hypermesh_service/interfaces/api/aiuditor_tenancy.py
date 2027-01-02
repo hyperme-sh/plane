@@ -81,3 +81,22 @@ async def tenant_status(request: Request, response: Response, request_id: UUID) 
     return TenantStatus(
         request_id=request_id, tenant_id=tenant, tenant_active=await current_tenant_activity(tenant)
     )
+
+
+@router.get("/internal/tenant-status", response_model=TenantStatus)
+async def internal_tenant_status(request: Request, response: Response, request_id: UUID) -> TenantStatus:
+    """Purpose-authenticated calls have no end-user JWT to forward."""
+    from controlplane_api.config import settings
+    from controlplane_identity.internal_token import request_has_internal_token
+
+    if (request.headers.getlist("authorization")
+            or len(request.headers.getlist("x-internal-token")) != 1
+            or not request_has_internal_token(request, settings.hypermesh_internal_token)):
+        raise HTTPException(401, "Authenticated Plane service required")
+    tenant = require_tenant_id(request)
+    if request.headers.getlist("x-tenant-id") != [str(tenant)]:
+        raise HTTPException(403, "Tenant mismatch")
+    response.headers["Cache-Control"] = "no-store"
+    return TenantStatus(
+        request_id=request_id, tenant_id=tenant, tenant_active=await current_tenant_activity(tenant)
+    )

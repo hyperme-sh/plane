@@ -189,3 +189,29 @@ async def test_status_refuses_header_only_or_unavailable_owner(http_client, tena
     assert (await http_client.get(STATUS_PATH, headers=header_only, params=params)).status_code == 401
     monkeypatch.delenv("HOST_IDENTITY_OWNER_URL", raising=False)
     assert (await http_client.get(STATUS_PATH, headers=tenant_headers, params=params)).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_internal_status_requires_service_auth_and_rechecks_activity(
+    http_client, tenant_a, tenant_headers, monkeypatch
+):
+    from conftest import internal_settle_headers
+    from unittest.mock import AsyncMock
+
+    path = "/api/v1/hypermesh/aiuditor/internal/tenant-status"
+    active = AsyncMock(side_effect=[True, False])
+    monkeypatch.setattr(aiuditor_tenancy, "current_tenant_activity", active)
+    service = internal_settle_headers(tenant_a)
+    for invalid in (tenant_headers, {**service, **tenant_headers},
+                    {**service, "X-Internal-Token": "invalid"}):
+        result = await http_client.get(path, headers=invalid, params={"request_id": str(uuid4())})
+        assert result.status_code == 401
+    active.assert_not_awaited()
+    for expected in (True, False):
+        nonce = str(uuid4())
+        result = await http_client.get(path, headers=service, params={"request_id": nonce})
+        assert result.status_code == 200
+        assert result.json() == {
+            "version": 1, "tenant_id": str(tenant_a), "request_id": nonce, "tenant_active": expected,
+        }
+        active.assert_awaited_with(tenant_a)
