@@ -5,3 +5,5 @@ with plane.gateway.index for plane. It spans tenants. Ticket pulls and
 registration retain their existing permissions. KEYCLOAK_ISSUER and
 KEYCLOAK_JWKS_URL identify the environment. Missing keys from an unavailable
 issuer return 503. See [HM-044](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md).
+
+The package and its transitive dependencies resolve the same [Identity source](https://github.com/hyperme-sh/controlplane-identity/pull/81) through the root uv override. The lock records the exact revision for development builds.

@@ -170,3 +170,11 @@ as the receipt. A matching replay returns the original bill without repeating
 the change. A changed digest or card billing ID returns 409. Invoice changes
 may resolve the bill inside the transaction. The callback must use only the
 supplied connection and must never commit or contact a provider.
+
+## Card intent binding
+
+After provider validation, bind_intent locks the tenant and billing attempt
+and compares the frozen quote with the snapshot from before the call. A
+concurrent identical binding is a no-op. A changed attempt or a different
+intent conflicts. The caller owns billing authorization, tenant scope and
+commit. This internal helper exposes no endpoint and does not move live writes.

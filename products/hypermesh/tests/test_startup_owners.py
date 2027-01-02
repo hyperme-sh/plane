@@ -29,6 +29,8 @@ def service(monkeypatch):
     monkeypatch.setattr(owners.startup, "read_private", lambda path: b"{}")
     monkeypatch.setattr(owners, "validate_mapping", lambda doc, stamp: owners.require(stamp == STAMP))
     db = MagicMock()
+    db.execute.return_value.mappings.return_value.one_or_none.return_value = None
+    db.scalar.return_value = True
     db.execute.return_value.first.return_value = (str(OWNER),)
     db.execute.return_value.all.return_value = list(owners.ORGS.items())
     monkeypatch.setattr(owners, "transaction", lambda request, tid: nullcontext(db))
@@ -63,6 +65,15 @@ def test_reconcile_and_bind(service):
     assert client.post(USER + "bind", json=dict(BODY, subject=str(OWNER))).json()["status"] == "bound"
     result.all.return_value = []
     assert client.post(USER + "status", json=BODY).status_code == 409
+
+
+def test_banned_startup_actor_gets_no_scope_or_lease(service):
+    client, db, _ = service
+    db.scalar.return_value = False
+    scope = dict(BODY, subject=str(OWNER), tenant_id=str(TENANT), organization_id=str(ORG))
+    reply = client.post(USER + "scope", json=scope)
+    assert reply.status_code == 200 and reply.json() is None
+    db.execute.return_value.scalar_one_or_none.assert_not_called()
 
 
 def test_scope_and_listing(service):
