@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi import HTTPException
 
-from conftest import tenant_session_headers
+from conftest import ensure_production_gateway_env, tenant_session_headers
 from hypermesh_service.domain.models import Device, PathAAttest
 from hypermesh_service.experimental_classes import DARWIN_LAB_CLASS_ID
 from hypermesh_service.host_certification import enqueue_compact_cert_job, enqueue_lab_envelope_job
@@ -24,6 +24,8 @@ def test_experimental_seed_is_test_only(monkeypatch, environment, tier):
     monkeypatch.delenv("FASTAPI_ENV", raising=False)
     if environment is not None:
         monkeypatch.setenv("FASTAPI_ENV", environment)
+    if tier is not None and tier.strip().lower() == "production":
+        ensure_production_gateway_env(monkeypatch)
     store = new_seeded_store()
     row = store.classes_for(MARKETPLACE_TENANT_ID).get(DARWIN_LAB_CLASS_ID)
     assert (row is not None) is ((tier.strip().lower() if tier is not None else environment) == "test")

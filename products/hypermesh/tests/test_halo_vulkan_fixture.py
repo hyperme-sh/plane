@@ -15,6 +15,7 @@ from hypermesh_service.host_registration import HardwareReport, require_halo_reg
 from hypermesh_service.leases import _enqueue_lease_start, list_renter_host_devices
 from hypermesh_service.platform_identity import MARKETPLACE_TENANT_ID as TENANT
 from hypermesh_service.seed import HALO_VULKAN_IMAGE, HALO_VULKAN_SHA256, seed_halo_vulkan_fixture
+from conftest import ensure_production_gateway_env
 from hypermesh_service.store import new_seeded_store
 
 
@@ -41,6 +42,7 @@ def test_halo_fixture_seed_is_private_and_repeatable(halo_test, monkeypatch):
     seed_halo_vulkan_fixture(store, TENANT)
     assert catalog[HALO_VULKAN_CATALOG] == row
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", "production")
+    ensure_production_gateway_env(monkeypatch)
     assert HALO_VULKAN_CATALOG not in new_seeded_store().catalog_for(TENANT)
 
 

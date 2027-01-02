@@ -11,6 +11,7 @@ A site token missing from this process is loaded by its hash the same way.
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -1345,5 +1346,9 @@ class HypermeshStore:
 
 def new_seeded_store(persist: PersistSession | None = None) -> HypermeshStore:
     store = HypermeshStore(persist)
+    if os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "production":
+        from hypermesh_service.tunnels import production_wireguard_route
+
+        production_wireguard_route(MARKETPLACE_TENANT_ID)
     seed_marketplace(store)
     return store

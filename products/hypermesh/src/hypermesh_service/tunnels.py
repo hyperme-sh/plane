@@ -68,17 +68,33 @@ def wg_overlay(configured: str | None = None) -> IPv4Network:
     return overlay
 
 
+_WG_HOST_PORT = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}:51820")
+
+
+def production_marketplace_wireguard_route() -> tuple[str, IPv4Network]:
+    endpoint = os.environ.get("HYPERMESH_PRODUCTION_WG_ENDPOINT", "").strip()
+    if not endpoint or endpoint == DEFAULT_WG_ENDPOINT or not _WG_HOST_PORT.fullmatch(endpoint):
+        raise ValueError("HYPERMESH_PRODUCTION_WG_ENDPOINT must be set to a production WireGuard hostname:51820")
+    raw_overlay = os.environ.get("HYPERMESH_PRODUCTION_WG_OVERLAY", "").strip()
+    if not raw_overlay:
+        raise ValueError("HYPERMESH_PRODUCTION_WG_OVERLAY must be set for production")
+    try:
+        overlay = wg_overlay(raw_overlay)
+    except ValueError:
+        raise ValueError("HYPERMESH_PRODUCTION_WG_OVERLAY must be a private IPv4 /24") from None
+    if overlay.overlaps(IPv4Network(WG_OVERLAY_NET)):
+        raise ValueError("HYPERMESH_PRODUCTION_WG_OVERLAY must not overlap the TEST overlay")
+    return endpoint, overlay
+
+
 def production_wireguard_route(tenant_id: uuid.UUID) -> tuple[str, IPv4Network] | None:
+    if os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "production":
+        if tenant_id == MARKETPLACE_TENANT_ID:
+            configured_primary_gateway_id()
+        return production_marketplace_wireguard_route()
     if tenant_id != MARKETPLACE_TENANT_ID or configured_primary_gateway_id() is None:
         return None
-    endpoint = os.environ.get("HYPERMESH_PRODUCTION_WG_ENDPOINT", "")
-    if (endpoint == DEFAULT_WG_ENDPOINT
-            or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}:51820", endpoint)):
-        raise ValueError("Production Gateway requires the declared WireGuard endpoint")
-    overlay = wg_overlay(os.environ.get("HYPERMESH_PRODUCTION_WG_OVERLAY", ""))
-    if overlay.overlaps(IPv4Network(WG_OVERLAY_NET)):
-        raise ValueError("Production Gateway requires a separate WireGuard overlay")
-    return endpoint, overlay
+    return production_marketplace_wireguard_route()
 
 
 def next_overlay_address(overlay: IPv4Network, used) -> str:

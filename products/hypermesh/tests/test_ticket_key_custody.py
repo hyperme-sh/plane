@@ -84,7 +84,7 @@ def test_production_marketplace_selects_the_declared_gateway(monkeypatch):
     store = new_seeded_store()
     tenant_id = MARKETPLACE_TENANT_ID
     registry = store.gateways_for(tenant_id)
-    assert FYBER_TEST_GATEWAY_ID in registry
+    assert FYBER_TEST_GATEWAY_ID not in registry
     assert store.primary_gateway(tenant_id) is None
 
     record = GatewayRecord(
@@ -124,6 +124,9 @@ def test_production_marketplace_selects_the_declared_gateway(monkeypatch):
 def test_invalid_production_gateway_configuration_is_refused(monkeypatch, tier, gateway_id):
     monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", tier)
     monkeypatch.setenv("HYPERMESH_PRIMARY_GATEWAY_ID", gateway_id)
+    if tier == "production":
+        monkeypatch.setenv("HYPERMESH_PRODUCTION_WG_ENDPOINT", "wireguard.example.com:51820")
+        monkeypatch.setenv("HYPERMESH_PRODUCTION_WG_OVERLAY", "10.78.0.0/24")
     with pytest.raises(ValueError, match="HYPERMESH_PRIMARY_GATEWAY_ID"):
         new_seeded_store()
 

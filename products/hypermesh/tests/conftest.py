@@ -15,6 +15,21 @@ from hypermesh_service.contract_client import FakeContractClient
 from hypermesh_service.payment_client import FakePaymentClient
 from hypermesh_service.seed import (CATALOG_LLAMA_8B, MARKETPLACE_TENANT_ID)
 
+_PRODUCTION_GATEWAY_ENV = {
+    "HYPERMESH_PRODUCTION_WG_ENDPOINT": "wireguard.example.com:51820",
+    "HYPERMESH_PRODUCTION_WG_OVERLAY": "10.78.0.0/24",
+}
+
+
+def ensure_production_gateway_env(monkeypatch: pytest.MonkeyPatch, gateway_id: uuid.UUID | None = None) -> uuid.UUID:
+    """Minimal production WireGuard settings for tests that set deployment tier production."""
+
+    declared = gateway_id or uuid.uuid4()
+    monkeypatch.setenv("HYPERMESH_PRIMARY_GATEWAY_ID", str(declared))
+    for key, value in _PRODUCTION_GATEWAY_ENV.items():
+        monkeypatch.setenv(key, value)
+    return declared
+
 
 @pytest.fixture(autouse=True)
 def _explicit_test_take_rates(monkeypatch):
