@@ -61,7 +61,7 @@ compact job with `result_effects_completed_at`, and matching nonsustained
 scorecard together. A class-band failure records a failed job and measurement
 scorecard without a certificate. The certificate uses the existing 24-hour
 freshness policy. Darwin automatic renewal and activation remain separate work;
-this PR supplies explicit inactive-host certification, not a background Mac agent
+the current implementation provides explicit inactive-host certification, not a background Mac agent
 renewal runner. Existing experimental placement restrictions remain in force.
 
 Measurements are authenticated host reports, not hardware attestation, sustained

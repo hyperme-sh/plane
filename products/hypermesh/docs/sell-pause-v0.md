@@ -2,7 +2,7 @@
 
 **Status:** schema decided — CP types / OpenAPI / enqueue channel  
 **Companion:** [Brewnix preempt v0](https://github.com/Brewnix/inference-iface/blob/main/docs/hypermesh-preempt-v0.md) (`hypermesh.sell_pause` `{device_id, until?}`)  
-**Not this PR:** Host actuator, Path B, public-internet network design, GHCR pull
+**Out of scope:** Host actuator, Path B, public-internet network design, GHCR pull
 
 Hypermesh (also Hyperme.sh). Never bare Hyperme.
 
@@ -12,7 +12,7 @@ Brewnix proposes `hypermesh.sell_pause`. Spanopticon enqueues job kind `sell_pau
 
 `sell_pause`
 
-Do **not** reuse `path_b`. Path B is certification (`path_b_state`: `uncertified` | `green` | `suspended`). Path B ≠ sell.
+`path_b` is not reused for other purposes. Path B is certification (`path_b_state`: `uncertified` | `green` | `suspended`). Path B ≠ sell.
 
 Existing kinds stay: `path_b` | `instance_check` | `lease_start` | `lease_stop` | `sell_pause`.
 
@@ -75,7 +75,7 @@ Today Host loops **enroll → heartbeat → jobs**. Until Host has a sell actuat
 | Portal `GET /devices?view=portal` | `sell_state` | Echo last Host report (operators) |
 | Site `GET /site/devices/{device_id}` | `sell_state` | Same last Host report (Brewnix site token). Live source after `lease_stop` / `until` expiry. [heartbeat-sell-state-v0](heartbeat-sell-state-v0.md) |
 
-Brewnix copies **Host-reported** `sell_state` onto `fyber.receipt/v0` `posture.sell_state`. Do **not** copy CP `path_b_state` into `sell_state`. Do **not** invent `paused` because a `path_b` job ran or because CP enqueued `sell_pause`.
+Brewnix copies **Host-reported** `sell_state` onto `fyber.receipt/v0` `posture.sell_state`. Brewnix does **not** copy CP `path_b_state` into `sell_state`, and it does **not** infer `paused` from a `path_b` job or from CP enqueueing `sell_pause`.
 
 No prompt bodies on heartbeat, job result, the event bus, or `hypermesh.*` events.
 

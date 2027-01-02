@@ -34,4 +34,4 @@ onboarding, a real eligible enrolled/certified host, gateway WireGuard routing,
 real inference and authenticated stop need end-to-end qualification. Health and
 contract replay do not establish those results. No host fixture is promoted to
 physical evidence. Existing plane history and all billing/payment owners remain
-private. No new version tag or package/image release is authorized by this PR.
+private.

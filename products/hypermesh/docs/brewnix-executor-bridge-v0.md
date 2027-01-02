@@ -2,7 +2,7 @@
 
 **Status:** site-token enqueue + poll — Hypermesh / Hyperme.sh  
 **Companion:** [sell-pause-v0](sell-pause-v0.md) (job kinds + Host result) · [site-machine-token-v0](site-machine-token-v0.md)  
-**Not this PR:** fyber.auditor changes, `privilege_grant`, site mTLS, public-internet network design, GHCR pull / test-plane deploy  
+**Out of scope:** fyber.auditor changes, `privilege_grant`, site mTLS, public-internet network design, GHCR pull / test-plane deploy  
 **Live `sell_state` read:** [heartbeat-sell-state-v0](heartbeat-sell-state-v0.md) (`GET /site/devices/{device_id}`)
 
 Hypermesh (also Hyperme.sh). Never bare Hyperme.
@@ -19,7 +19,7 @@ Optional body `site_id` must equal the token site (`require_token_site_id`). Unk
 
 ## Site ↔ device binding
 
-Devices did not carry `site_id`. This PR adds **one optional column** on the existing device row:
+The device row has **one optional column**:
 
 | Surface | Field | Rule |
 |---------|-------|------|

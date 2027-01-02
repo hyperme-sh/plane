@@ -3,7 +3,7 @@
 **Status:** mint + verify decided — Hypermesh / Hyperme.sh plane  
 **Companion:** [fyber.auditor API v0](https://github.com/Brewnix/inference-iface/blob/main/docs/fyber-auditor-api-v0.md) (auth section)  
 **Companion door:** [fyber-auditor-v0](fyber-auditor-v0.md) · [brewnix-executor-bridge-v0](brewnix-executor-bridge-v0.md)  
-**Not this PR:** site mTLS, public-internet network design, GHCR pull  
+**Out of scope:** site mTLS, public-internet network design, GHCR pull  
 **Live `sell_state` read:** [heartbeat-sell-state-v0](heartbeat-sell-state-v0.md)
 
 Hypermesh (also Hyperme.sh). Never bare Hyperme.

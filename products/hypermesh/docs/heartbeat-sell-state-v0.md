@@ -2,7 +2,7 @@
 
 **Status:** site-token live posture — Hypermesh / Hyperme.sh  
 **Companion:** [sell-pause-v0](sell-pause-v0.md) · [brewnix-executor-bridge-v0](brewnix-executor-bridge-v0.md) · [Brewnix preempt v0](https://github.com/Brewnix/inference-iface/blob/main/docs/hypermesh-preempt-v0.md)  
-**Not this PR:** auditor, site jobs enqueue, `privilege_grant`, site mTLS, public-internet network design, GHCR pull / test-plane deploy
+**Out of scope:** auditor, site jobs enqueue, `privilege_grant`, site mTLS, public-internet network design, GHCR pull / test-plane deploy
 
 Hypermesh (also Hyperme.sh). Never bare Hyperme.
 
@@ -19,7 +19,7 @@ Do **not** conflate this with site `fyber.receipt/v0`. Actuation SoT stays on th
 | After `until` expiry | Host returns to `selling` on the **next heartbeat**. The old `sell_pause` result stays `paused`. |
 | H3 deferred / stop-only | Brewnix needs last heartbeat / last-known ∈ `{paused, off, n/a}` before automated `lease_stop`. |
 
-`sell_state` enum stays `selling` \| `paused` \| `draining` \| `off` \| `n/a`. Never invent `path_b` reuse. Never copy `path_b_state` into `sell_state`.
+`sell_state` enum stays `selling` \| `paused` \| `draining` \| `off` \| `n/a`. `path_b` jobs are not reused for other purposes, and `path_b_state` is never copied into `sell_state`.
 
 ## Door
 

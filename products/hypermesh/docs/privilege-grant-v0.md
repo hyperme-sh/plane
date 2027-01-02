@@ -4,7 +4,7 @@
 **Contract:** [fyber.privilege_grant v0](https://github.com/Brewnix/inference-iface/blob/3621849bbf7c368b1d709356c465883144300208/docs/privilege-grant-v0.md) (frozen 2026-09-07 at commit `3621849bbf7c368b1d709356c465883144300208`)  
 **Auth helper:** [site-machine-token-v0](site-machine-token-v0.md) (`require_site_machine_token` / `require_token_site_id`)  
 **Companion:** [fyber-auditor-v0](fyber-auditor-v0.md) (one-shot held-tool ticket). A ticket may mint a grant. A grant is not a ticket.  
-**Not this PR:** SociACL Check UX, auto-defense UI, `schemas/` amend, incident store / join, NSG / network, GHCR pull, marketing site, plane sync of already-minted **home** grants  
+**Out of scope:** SociACL Check UX, auto-defense UI, `schemas/` amend, incident store / join, NSG / network, GHCR pull, marketing site, plane sync of already-minted **home** grants  
 
 Hypermesh (also Hyperme.sh). Never bare Hyperme. This is the **API** door, not hyperme.sh the marketing site.
 
@@ -47,7 +47,7 @@ Replay returns the stored grant (`200`, same `grant_id`). No second row.
 
 ## Home offline mint
 
-Home may mint `break_glass` locally when the plane is down (owner approve + local grant JSON + receipt). That mint **stays site-local**. The site must **not** `POST …/resolve`. This PR does **not** add a plane sync door for already-minted home grants. When the plane is up, the site proposes; a plane operator resolves.
+Home may mint `break_glass` locally when the plane is down (owner approve + local grant JSON + receipt). That mint **stays site-local**. The site must **not** `POST …/resolve`. The plane has **no** sync door for already-minted home grants. When the plane is up, the site proposes; a plane operator resolves.
 
 ## Status machine
 
