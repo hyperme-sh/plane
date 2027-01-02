@@ -3835,7 +3835,8 @@ def test_payment_payouts_postgres(journal_record, monkeypatch):
 
 def test_begin_card_attempt_postgres(journal_record):
     from fastapi import HTTPException
-    from hypermesh_service.payment_card_attempt import begin_attempt
+    from hypermesh_service.payment_card_attempt import begin_attempt, capture_allowed, record_cancellation
+    from hypermesh_service.payment_card_intent import bind_intent, freeze_tax
 
     engine, tenant, billing, seed = journal_record
     meta = dict(organization_id=str(uuid.uuid4()), lease_id=str(uuid.uuid4()), actor_sub="payer")
@@ -3873,10 +3874,26 @@ def test_begin_card_attempt_postgres(journal_record):
         with pytest.raises(HTTPException) as changed:
             begin_attempt(db, tenant, billing, **dict(params, address={}))
         assert changed.value.status_code == 409
+        taxed = freeze_tax(db, tenant, billing, first, {"subtotal_cents": 100, "expires_at": 4102444800})
+        bind_intent(db, tenant, billing, taxed, "pi_test")
+        bound = dict(taxed, intent_id="pi_test")
+        assert capture_allowed(db, tenant, billing, bound)
+        with pytest.raises(HTTPException) as stale:
+            record_cancellation(db, tenant, billing, dict(bound, intent_id="pi_other"))
+        assert stale.value.status_code == 409
+        with db.begin_nested() as pending:
+            assert record_cancellation(db, tenant, billing, bound)
+            assert not record_cancellation(db, tenant, billing, bound)
+            assert not capture_allowed(db, tenant, billing, bound)
+            pending.rollback()
+        assert capture_allowed(db, tenant, billing, bound)
         db.execute(text("UPDATE billing_records SET amount=125 WHERE id=:id"), dict(id=billing))
         with pytest.raises(HTTPException) as repriced:
             begin_attempt(db, tenant, billing, **dict(params, subtotal=125))
         assert repriced.value.status_code == 409
+        with pytest.raises(HTTPException) as capture:
+            capture_allowed(db, tenant, billing, bound)
+        assert capture.value.status_code == 409
 
 
 def test_card_intent_postgres(journal_record):
