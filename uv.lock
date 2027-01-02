@@ -932,7 +932,7 @@ dependencies = [
 [[package]]
 name = "controlplane-identity"
 version = "0.16.0"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=08a5eecc418499ae57e0f5a5fe1d830b4103aa7b#08a5eecc418499ae57e0f5a5fe1d830b4103aa7b" }
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.0#08a5eecc418499ae57e0f5a5fe1d830b4103aa7b" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
