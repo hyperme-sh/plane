@@ -76,6 +76,7 @@ jobs:
           products/hypermesh/tests/test_payment_history.py
           products/hypermesh/tests/test_credential_source.py
           products/hypermesh/tests/test_data_credentials.py
+          products/hypermesh/tests/test_wallet_bindings.py
           products/hypermesh/tests/test_acl_journals.py
           products/hypermesh/tests/test_acl_vault.py
           products/hypermesh/tests/test_room_webhooks.py
@@ -249,6 +250,7 @@ jobs:
           bash scripts/with-fixture-postgres.sh .venv/bin/python -m pytest -v
           products/hypermesh/tests/test_schema_startup_postgres.py::test_startup_actor_bans
           products/hypermesh/tests/test_schema_startup_postgres.py::test_organization_membership_changes
+          products/hypermesh/tests/test_schema_startup_postgres.py::test_wallet_binding_replay
 
   operator-directory-postgres:
     if: github.event_name == 'workflow_dispatch'
