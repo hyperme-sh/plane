@@ -3915,13 +3915,11 @@ def test_begin_card_attempt_postgres(journal_record):
         assert capture.value.status_code == 409
 
 
-def test_card_success_outbox_postgres(journal_record):
-    import json
+@pytest.fixture
+def bound_card(journal_record):
     from controlplane_events.outbox import OUTBOX_DDL
-    from fastapi import HTTPException
     from hypermesh_service.payment_card_attempt import begin_attempt
     from hypermesh_service.payment_card_intent import bind_intent, freeze_tax
-    from hypermesh_service.payment_card_outbox import enqueue_card_success
 
     engine, tenant, billing, seed = journal_record
     user = str(uuid.uuid4())
@@ -3930,7 +3928,7 @@ def test_card_success_outbox_postgres(journal_record):
     context = dict(meta, user_id=user, tenant_id=tenant, billing_record_id=billing, payment_rail="fiat_usd")
     migrations = Path(schema_startup.__file__).parent / "migrations"
     with engine.begin() as db:
-        for name in ("0079.sql", "0089.sql"):
+        for name in ("0079.sql", "0087.sql", "0089.sql", "0092.sql"):
             db.exec_driver_sql((migrations / name).read_text())
         db.exec_driver_sql(OUTBOX_DDL)
         db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
@@ -3939,10 +3937,73 @@ def test_card_success_outbox_postgres(journal_record):
         first = begin_attempt(db, tenant, billing, context=context, subtotal=100, address={"country": "US"},
                               product="product", livemode=False, platform=None, deadline=4102444800,
                               transfers=False, fee_settings={})
-        tax = dict(subtotal_cents=100, total_cents=109, id="taxcalc_test")
+        tax = dict(subtotal_cents=100, total_cents=109, expires_at=4102444800, id="taxcalc_test")
         taxed = freeze_tax(db, tenant, billing, first, tax)
         bind_intent(db, tenant, billing, taxed, "pi_test")
         bound = dict(taxed, intent_id="pi_test")
+    return engine, tenant, billing, bound
+
+
+def test_card_settlement_postgres(bound_card, monkeypatch):
+    from fastapi import HTTPException
+    from hypermesh_service import payment_card_settlement as settlement
+    from hypermesh_service.payment_usd_events import EventIdentity
+
+    engine, tenant, billing, bound = bound_card
+    event = EventIdentity(event_id="evt_first", payload_sha256="a" * 64)
+    capture = settlement.CardCapture(intent_id="pi_test", charge_id="ch_test", livemode=False,
+                                     amount_captured=109, created=3900, address_matches=True,
+                                     international=True)
+
+    def deliver(message, evidence=capture):
+        return settlement.settle_card(engine, uuid.UUID(tenant), uuid.UUID(billing), message, bound, evidence)
+
+    def state():
+        with engine.begin() as db:
+            db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
+            return tuple(db.execute(text("""
+                SELECT status, stripe_livemode, metadata->>'stripe_charge_id',
+                       (SELECT count(*) FROM payment_usd_events),
+                       (SELECT coalesce(sum(cards),0) FROM payment_card_country_counts),
+                       (SELECT count(*) FROM service_outbox)
+                FROM billing_records WHERE id=:bill
+            """), {"bill": billing}).one())
+
+    enqueue = settlement.enqueue_card_success
+
+    def interrupt(*args):
+        enqueue(*args)
+        raise RuntimeError("after staging")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settlement, "enqueue_card_success", interrupt)
+        with pytest.raises(RuntimeError, match="after staging"):
+            deliver(event)
+    for altered in (dict(amount_captured=100), dict(address_matches=False),
+                    dict(created=4102444801), dict(livemode=True)):
+        with pytest.raises(HTTPException) as rejected:
+            deliver(event, capture.model_copy(update=altered))
+        assert rejected.value.status_code == 409
+    assert state() == ("pending", None, None, 0, 0, 0)
+    assert deliver(event) == (uuid.UUID(billing), False)
+    assert deliver(event) == (uuid.UUID(billing), True)
+    second = EventIdentity(event_id="evt_second", payload_sha256="b" * 64)
+    with pytest.raises(HTTPException) as changed:
+        deliver(second, capture.model_copy(update={"charge_id": "ch_other"}))
+    assert changed.value.status_code == 409
+    assert deliver(second) == (uuid.UUID(billing), False)
+    assert state() == ("succeeded", False, "ch_test", 2, 1, 1)
+
+
+def test_card_success_outbox_postgres(bound_card):
+    import json
+    from fastapi import HTTPException
+    from hypermesh_service.payment_card_outbox import enqueue_card_success
+
+    engine, tenant, billing, bound = bound_card
+    tax = bound["tax"]
+    with engine.begin() as db:
+        db.execute(text("SELECT set_config('app.current_tenant_id', :tenant, true)"), {"tenant": tenant})
         with pytest.raises(HTTPException) as pending:
             enqueue_card_success(db, tenant, billing, bound)
         assert pending.value.status_code == 409

@@ -160,7 +160,10 @@ TEST marketplace startup prepares the usage commitment alongside one zero-value 
 The internal settlement helper stages payment.succeeded.v3 using the locked
 lease subtotal, payer and intent. It preserves Payment’s event ID and billing
 correlation. An identical retry reuses the staged event. Conflicting facts abort
-the transaction. No relay or active writer changes here.
+the transaction. The internal settle_card operation commits the bill, verified
+mode, anonymous count, outbox and delivery receipt together. Only the first
+on-time capture increments the count. Late or disputed captures still need
+Payment’s refund path. Payment remains the active writer until cutover.
 
 ## USD event replay
 
