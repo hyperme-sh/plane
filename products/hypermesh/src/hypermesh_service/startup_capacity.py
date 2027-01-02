@@ -333,6 +333,8 @@ LAB_FAILURES = {"unbenchable:" + code: code for code in (
     "runtime_device_unavailable", "runtime_driver_manifest_missing",
     "metal_staging_failed", "metal_collector_failed", "metal_report_invalid",
     "metal_workload_failed", "metal_lease_blocked", "metal_input_drift",
+    "metal_trust_missing", "metal_pointer_unavailable", "metal_signature_rejected",
+    "metal_checkpoint_unavailable", "metal_pin_mismatch", "metal_floor_failed", "metal_asset_failed",
 )}
 LAB_FAILURES.update({
     "Fleet benchmark assignment timed out": "assignment_timeout",
