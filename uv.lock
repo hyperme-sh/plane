@@ -941,6 +941,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "controlplane-service-tokens"
+version = "0.16.1"
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?subdirectory=service-tokens&rev=v0.16.3#ada01a354e348cddf655c65942b5fd1f2f1f6520" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "pyjwt", extra = ["crypto"] },
+]
+
+[[package]]
 name = "controlplane-tenancy"
 version = "0.14.0"
 source = { git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=v0.14.0#3d9336ee17c64a67f1190c7d0d8e94b336de4e50" }
@@ -1997,6 +2007,7 @@ dependencies = [
     { name = "controlplane-db" },
     { name = "controlplane-events" },
     { name = "controlplane-identity" },
+    { name = "controlplane-service-tokens" },
     { name = "controlplane-tenancy" },
     { name = "cryptography" },
     { name = "eth-account" },
@@ -2029,6 +2040,7 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.4" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
+    { name = "controlplane-service-tokens", git = "https://github.com/hyperme-sh/controlplane-identity.git?subdirectory=service-tokens&rev=v0.16.3" },
     { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.2" },
     { name = "controlplane-tenancy", git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=v0.14.0" },
     { name = "cryptography", specifier = ">=47.0.0" },

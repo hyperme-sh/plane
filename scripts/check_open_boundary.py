@@ -15,7 +15,7 @@ import re
 # Import roots reviewed for the two distributable Plane packages.
 REVIEWED_IMPORTS = frozenset("""
 api asyncpg azure controlplane_accounting controlplane_api controlplane_db
-controlplane_events controlplane_identity controlplane_tenancy cryptography eth_account
+controlplane_events controlplane_identity controlplane_service_tokens controlplane_tenancy cryptography eth_account
 fastapi host_binding_store httpx hypermesh_service hypermesh_ticket jwt
 prometheus_client psycopg pydantic spanopticon_models sqlalchemy starlette uvicorn
 """.split())

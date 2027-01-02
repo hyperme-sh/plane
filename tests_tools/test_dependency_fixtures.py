@@ -89,3 +89,12 @@ def test_tampered_transitive_source_rejected_even_with_updated_fixture_digest(ro
     record['sha256'] = hashlib.sha256(wheel.read_bytes()).hexdigest()
     p.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match='dependency'): module.verify(root)
+
+
+def test_service_tokens_require_tag_and_exact_subdirectory():
+    base = 'controlplane-service-tokens @ git+https://github.com/hyperme-sh/controlplane-identity.git@'
+    suffix = '#subdirectory=service-tokens'
+    assert module.git_requirement(base + 'v0.16.3' + suffix)[0] == 'controlplane-service-tokens'
+    for ref in ('a' * 40 + suffix, 'v0.16.3', 'v0.16.3#subdirectory=compatibility'):
+        with pytest.raises(ValueError):
+            module.git_requirement(base + ref)

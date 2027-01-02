@@ -12,13 +12,18 @@ import zipfile
 def git_requirement(requirement):
     match = re.fullmatch(
         r'(controlplane-[a-z-]+|spanopticon-models|spanopticon-tests|hypermesh-ticket) '
-        r'@ git\+https://github.com/hyperme-sh/([a-z-]+)\.git@(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})',
+        r'@ git\+https://github.com/hyperme-sh/([a-z-]+)\.git@(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})(#subdirectory=service-tokens)?',
         requirement,
     )
     if not match:
         raise ValueError('Unsupported Git dependency reference')
-    name, repo, revision = match.groups()
-    if repo != {'hypermesh-ticket':'ticket','spanopticon-models':'controlplane-models','spanopticon-tests':'controlplane-tests'}.get(name,name):
+    name, repo, revision, subdirectory = match.groups()
+    if name == 'controlplane-service-tokens':
+        if repo != 'controlplane-identity' or not subdirectory or not revision.startswith('v'):
+            raise ValueError('Expected tagged service token package')
+    elif subdirectory:
+        raise ValueError('Unexpected dependency subdirectory')
+    elif repo != {'hypermesh-ticket':'ticket','spanopticon-models':'controlplane-models','spanopticon-tests':'controlplane-tests'}.get(name,name):
         raise ValueError('Unexpected Git dependency owner')
     return name, f'https://github.com/hyperme-sh/{repo}.git', revision
 
@@ -54,7 +59,8 @@ def verify(root, *, neutral=False):
                     if override.startswith(name + " @ "):
                         _, repository, revision = git_requirement(override)
             if revision.startswith('v'):
-                matches = lock_reference == f'{repository}?rev={revision}'
+                query = 'subdirectory=service-tokens&' if name == 'controlplane-service-tokens' else ''
+                matches = lock_reference == f'{repository}?{query}rev={revision}'
             else:
                 # A wheel can pin the same immutable commit as the version tag.
                 matches = (

@@ -3,7 +3,7 @@ import os
 from functools import lru_cache
 
 import jwt
-from controlplane_identity.security.service_tokens import ServiceKeys
+from controlplane_service_tokens import ServiceKeys
 from fastapi import HTTPException, Request
 
 

@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 
 from hypermesh_service.credential_guard import MEDIA, guard_credential
+from hypermesh_service.service_access import require_service
 
 SOURCE_ACCESS_ENV = "PLANE_ACL_CREDENTIAL_TOKEN"
 JOURNAL_ACCESS_ENV = "PLANE_ACL_JOURNAL_TOKEN"
@@ -93,6 +94,9 @@ def outcome_secret():
 def authorize_data(request, operation, *, denied=403):
     if operation not in OPERATIONS:
         raise HTTPException(503, "Operation unavailable")
+    if operation == AI and os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test":
+        require_service(request, "svc-ai-service", "plane", "plane.ai")
+        return
     expected = outcome_secret() if operation == OUTCOMES else os.getenv(operation, "").strip()
     if not expected:
         raise HTTPException(503, f"Service credential unavailable for {operation}")

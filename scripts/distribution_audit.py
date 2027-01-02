@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, parse_qs
 from owner_legal import verify_source
 from check_open_boundary import unreviewed_imports
 
-REVIEWED_GIT = {'controlplane-accounting': 'hyperme-sh/controlplane-accounting', 'controlplane-api': 'hyperme-sh/controlplane-api', 'controlplane-core': 'hyperme-sh/controlplane-core', 'controlplane-db': 'hyperme-sh/controlplane-db', 'controlplane-events': 'hyperme-sh/controlplane-events', 'controlplane-identity': 'hyperme-sh/controlplane-identity', 'controlplane-tenancy': 'hyperme-sh/controlplane-tenancy', 'hypermesh-ticket': 'hyperme-sh/ticket', 'spanopticon-models': 'hyperme-sh/controlplane-models', 'spanopticon-tests': 'hyperme-sh/controlplane-tests'}
+REVIEWED_GIT = {'controlplane-service-tokens': 'hyperme-sh/controlplane-identity', 'controlplane-accounting': 'hyperme-sh/controlplane-accounting', 'controlplane-api': 'hyperme-sh/controlplane-api', 'controlplane-core': 'hyperme-sh/controlplane-core', 'controlplane-db': 'hyperme-sh/controlplane-db', 'controlplane-events': 'hyperme-sh/controlplane-events', 'controlplane-identity': 'hyperme-sh/controlplane-identity', 'controlplane-tenancy': 'hyperme-sh/controlplane-tenancy', 'hypermesh-ticket': 'hyperme-sh/ticket', 'spanopticon-models': 'hyperme-sh/controlplane-models', 'spanopticon-tests': 'hyperme-sh/controlplane-tests'}
 PRIVATE_PARTS = {'.git', '.aws', '.azure', '.ssh', 'private-rules', 'review-data', 'node_modules'}
 PRIVATE_VALUE = re.compile(r'(?<![a-z0-9-])(?:acrfyber[a-z0-9]*\.azurecr\.io|[a-z0-9-]+\.privatelink\.[a-z0-9.-]+|[a-z0-9-]+\.ts\.net)', re.I)
 
@@ -37,10 +37,13 @@ def git_inventory(root):
         revision=parsed.fragment
         query=parse_qs(parsed.query)
         tags = query.get('rev', [])
+        expected = {'rev': tags}
+        if package['name'] == 'controlplane-service-tokens':
+            expected['subdirectory'] = ['service-tokens']
         if (parsed.scheme!='https' or parsed.netloc!='github.com' or
             REVIEWED_GIT.get(package['name'])!=repo or not re.fullmatch('[0-9a-f]{40}',revision) or
             len(tags) != 1 or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tags[0]) or
-            query != {'rev': tags}):
+            query != expected):
             raise ValueError('Unreviewed Git dependency: '+package['name'])
         rows.append({'name':package['name'],'repository':repo,'revision':revision})
     if {r['name'] for r in rows}!=set(REVIEWED_GIT):
