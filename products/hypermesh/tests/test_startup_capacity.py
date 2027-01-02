@@ -762,10 +762,30 @@ def test_automatic_status_requires_matching_environment_shape_and_revision():
                           lab_binding=dict(automatic=True, fleet_plan_id="plan", hardware_shape_signature="shape",
                                            model_revision=str(revision)))
     store.jobs_for.return_value = {"job": job}
-    assert capacity.automatic_job_status(store, device) == "passed"
+    assert capacity.latest_automatic_job(store, device) is job
     for key, value in (("automatic", False), ("hardware_shape_signature", "other"), ("model_revision", "old")):
         with pytest.MonkeyPatch.context() as patch:
             patch.setitem(job.lab_binding, key, value)
-            assert capacity.automatic_job_status(store, device) == "unobserved"
+            assert capacity.latest_automatic_job(store, device) is None
     job.environment_hash = "old"
-    assert capacity.automatic_job_status(store, device) == "unobserved"
+    assert capacity.latest_automatic_job(store, device) is None
+
+
+@pytest.mark.parametrize("outcome,reason,expected", [
+    ("failed", "unbenchable:metal_report_invalid", "metal_report_invalid"),
+    ("failed", "unbenchable:runtime_exit_78", "runtime_exit"),
+    ("failed", "unbenchable:scorecard-rejected", "scorecard_rejected"),
+    ("failed", "unbenchable:private detail", "other"),
+    ("failed", None, "other"),
+    ("passed", "unbenchable:metal_report_invalid", None),
+])
+def test_lab_failure_is_bounded(rows, monkeypatch, outcome, reason, expected):
+    rows["devices"]["host"].update(host_name="macmini-1", class_id="apple-silicon", lab=True,
+        serial="managed-fleet:shared:macmini-1", host_org_id=capacity.PRIMARY, path_b_state="uncertified")
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    job = SimpleNamespace(status=SimpleNamespace(value=outcome), dispatch_skip_reason=reason)
+    monkeypatch.setattr(capacity, "latest_automatic_job", lambda *_: job)
+    lines = list(capacity.lab_report(store, list(store.devices_for(TENANT).values()),
+                                     ["macmini-1"], now=datetime.now(UTC)))
+    failures = [line for line in lines if line.startswith("TEST lab-failure ")]
+    assert failures == ([f"TEST lab-failure apple-silicon {expected}"] if expected else [])
