@@ -1,0 +1,1 @@
+Plane listing create, browse and item reads require svc-marketplace with plane.marketplace.listings for plane. The tenant header must match the URL. Seller and operation IDs remain unchanged. See [HM-044](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md).

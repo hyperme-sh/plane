@@ -13,7 +13,8 @@ def test_listing_credential_and_tenant(monkeypatch):
     app.state.hm_persist = MagicMock()
     tenant = str(uuid4())
     url = f"/hypermesh/internal/marketplace/{tenant}/listings"
-    monkeypatch.setenv(marketplace.MARKETPLACE, "listing-test")
+    check = MagicMock()
+    monkeypatch.setattr(marketplace, "require_service", check)
     with TestClient(app) as client:
         assert client.get(url).status_code == 403
         client.headers["Authorization"] = "Bearer listing-test"
@@ -27,6 +28,7 @@ def test_listing_credential_and_tenant(monkeypatch):
         db.scalar.side_effect = [identifier, None, identifier, None, None]
         first = client.post(url, json=body)
         assert first.status_code == 201
+        assert check.call_args.args[1:] == ("svc-marketplace", "plane", "plane.marketplace.listings")
         assert first.json()["id"] == str(identifier)
         assert client.post(url, json=body).json() == first.json()
         body["listing"]["title"] = "other"

@@ -12,12 +12,11 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import SQLAlchemyError
 
-from hypermesh_service.data_credentials import MARKETPLACE
-from hypermesh_service.private_data import database
+from hypermesh_service.service_access import require_service
 
 router = APIRouter(
     prefix="/hypermesh/internal/marketplace/{tenant}/listings",
-    dependencies=[Security(HTTPBearer(scheme_name=MARKETPLACE, auto_error=False))],
+    dependencies=[Security(HTTPBearer(scheme_name="MarketplaceService", auto_error=False))],
 )
 
 
@@ -58,7 +57,10 @@ class Page(BaseModel):
 
 
 def scope(request: Request, tenant: UUID):
-    engine = database(request, MARKETPLACE)
+    require_service(request, "svc-marketplace", "plane", "plane.marketplace.listings")
+    engine = getattr(getattr(request.app.state, "hm_persist", None), "engine", None)
+    if engine is None:
+        raise HTTPException(503, "Persistence unavailable")
     if not tenant.int or request.headers.getlist("x-tenant-id") != [str(tenant)]:
         raise HTTPException(403, "Tenant mismatch")
     return engine
