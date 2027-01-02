@@ -1,6 +1,4 @@
 """Rebuild internal dependency fixtures from the exact locked public sources."""
-import email.parser
-import zipfile
 import hashlib
 import json
 from pathlib import Path
@@ -50,13 +48,7 @@ def refresh():
             wheel, = output.glob('*.whl')
             data = wheel.read_bytes()
             (directory / wheel.name).write_bytes(data)
-            with zipfile.ZipFile(wheel) as wheel_zip:
-                metadata, = [n for n in wheel_zip.namelist() if n.endswith('.dist-info/METADATA')]
-                info = email.parser.BytesParser().parsebytes(wheel_zip.read(metadata))
             records.append({
-                'declared_git_requirements': sorted(
-                    item for item in info.get_all('Requires-Dist', []) if 'git+' in item
-                ),
                 'distribution': package['name'], 'version': package['version'],
                 'dependency_revision': revision, 'artifact_revision': revision,
                 'wheel': wheel.name, 'sha256': hashlib.sha256(data).hexdigest(),

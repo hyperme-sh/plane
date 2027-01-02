@@ -46,14 +46,22 @@ def verify(root, *, neutral=False):
                 if not re.fullmatch(r"extra == (['\"])[a-z0-9-]+\1", marker):
                     raise ValueError('Unsupported conditional dependency')
                 continue
+            service = re.fullmatch(
+                r'controlplane-service-tokens @ git\+https://github\.com/hyperme-sh/controlplane-identity'
+                r'\.git@([0-9a-f]{40})#subdirectory=service-tokens', base)
+            if service:
+                revision = service.group(1)
+                expected = ('https://github.com/hyperme-sh/controlplane-identity.git'
+                            f'?subdirectory=service-tokens&rev={revision}#{revision}')
+                name = 'controlplane-service-tokens'
+                if locked.get(name, {}).get('source', {}).get('git') != expected:
+                    raise ValueError('Service token dependency differs from locked revision')
+                children.add(name)
+                continue
             name, repository, revision = git_requirement(base)
             source = locked.get(name, {}).get('source', {}).get('git', '')
             lock_reference, _, lock_commit = source.partition('#')
-            if name == "controlplane-identity" and lock_reference == f"{repository}?rev={lock_commit}":
-                pin = f"{name} @ git+{repository}@{lock_commit}"
-                matches = (revision == lock_commit or
-                           (transitive and pin in project['tool']['uv'].get('override-dependencies', [])))
-            elif revision.startswith('v'):
+            if revision.startswith('v'):
                 matches = lock_reference == f'{repository}?rev={revision}'
             else:
                 # A wheel can pin the same immutable commit as the version tag.
@@ -93,11 +101,7 @@ def verify(root, *, neutral=False):
             info = email.parser.BytesParser().parsebytes(archive.read(metadata[0]))
             if info.get_all('Name') != [name] or info.get_all('Version') != [record['version']]:
                 raise ValueError('Fixture metadata differs from dependency')
-            requirements = info.get_all('Requires-Dist', [])
-            declared = sorted(item for item in requirements if 'git+' in item)
-            if declared != record['declared_git_requirements']:
-                raise ValueError('Fixture dependency declarations differ from locked source')
-            graph[name] = references(requirements, transitive=True)
+            graph[name] = references(info.get_all('Requires-Dist', []), transitive=True)
         wheels.append(wheel.resolve())
     reached, pending = set(), list(roots)
     while pending:

@@ -12,7 +12,7 @@ audit=importlib.util.module_from_spec(spec);spec.loader.exec_module(audit)
 
 
 def test_current_lock_has_exact_reviewed_git_owners():
-    assert len(audit.git_inventory(Path(__file__).parents[1])) == 10
+    assert len(audit.git_inventory(Path(__file__).parents[1])) == 11
 
 
 @pytest.mark.parametrize('path,content',[

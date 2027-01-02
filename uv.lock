@@ -18,7 +18,6 @@ members = [
     "host-binding-store",
     "hypermesh-service",
 ]
-overrides = [{ name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=e9e34255990dd950f0dc74d95e7ed6b534f8d4c1" }]
 
 [[package]]
 name = "agent-detector"
@@ -932,8 +931,18 @@ dependencies = [
 
 [[package]]
 name = "controlplane-identity"
+version = "0.16.0"
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=08a5eecc418499ae57e0f5a5fe1d830b4103aa7b#08a5eecc418499ae57e0f5a5fe1d830b4103aa7b" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "pyjwt", extra = ["crypto"] },
+]
+
+[[package]]
+name = "controlplane-service-tokens"
 version = "0.16.1"
-source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=e9e34255990dd950f0dc74d95e7ed6b534f8d4c1#e9e34255990dd950f0dc74d95e7ed6b534f8d4c1" }
+source = { git = "https://github.com/hyperme-sh/controlplane-identity.git?subdirectory=service-tokens&rev=61c7cea2912c96efd9a8c6f13eb4e8af192b7167#61c7cea2912c96efd9a8c6f13eb4e8af192b7167" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -1997,6 +2006,7 @@ dependencies = [
     { name = "controlplane-db" },
     { name = "controlplane-events" },
     { name = "controlplane-identity" },
+    { name = "controlplane-service-tokens" },
     { name = "controlplane-tenancy" },
     { name = "cryptography" },
     { name = "eth-account" },
@@ -2029,7 +2039,8 @@ requires-dist = [
     { name = "controlplane-core", git = "https://github.com/hyperme-sh/controlplane-core.git?rev=v0.1.4" },
     { name = "controlplane-db", git = "https://github.com/hyperme-sh/controlplane-db.git?rev=v0.1.0" },
     { name = "controlplane-events", git = "https://github.com/hyperme-sh/controlplane-events.git?rev=v0.1.2" },
-    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=e9e34255990dd950f0dc74d95e7ed6b534f8d4c1" },
+    { name = "controlplane-identity", git = "https://github.com/hyperme-sh/controlplane-identity.git?rev=v0.16.0" },
+    { name = "controlplane-service-tokens", git = "https://github.com/hyperme-sh/controlplane-identity.git?subdirectory=service-tokens&rev=61c7cea2912c96efd9a8c6f13eb4e8af192b7167" },
     { name = "controlplane-tenancy", git = "https://github.com/hyperme-sh/controlplane-tenancy.git?rev=v0.14.0" },
     { name = "cryptography", specifier = ">=47.0.0" },
     { name = "eth-account", specifier = ">=0.13.0" },
