@@ -1,5 +1,6 @@
 """Read current tenant and approval facts for a verified tenant session."""
 
+import asyncio
 from typing import Literal
 from uuid import UUID
 
@@ -10,10 +11,10 @@ from controlplane_identity.security.tenant_session_jwt import (
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from hypermesh_service.identity_authority import current_tenant_membership
+from hypermesh_service.identity_authority import current_tenant_activity, current_tenant_membership
 from hypermesh_service.lease_operator_authority import can_resolve_approval
 from hypermesh_service.site_auth import bearer_secret
-from hypermesh_service.tenant import require_tenant_id
+from hypermesh_service.tenant import _tenant_from_bound_jwt, require_tenant_id
 
 
 router = APIRouter(prefix="/hypermesh/aiuditor", tags=["aiuditor-tenancy"])
@@ -57,4 +58,26 @@ async def tenant_authority(request: Request, response: Response) -> TenantAuthor
         tenant_active=tenant_active,
         member_active=member_active,
         approval_allowed=allowed,
+    )
+
+
+class TenantStatus(BaseModel):
+    version: Literal[1] = 1
+    request_id: UUID
+    tenant_id: UUID
+    tenant_active: bool
+
+
+@router.get("/tenant-status", response_model=TenantStatus)
+async def tenant_status(request: Request, response: Response, request_id: UUID) -> TenantStatus:
+    """Read only the JWT's own partition status, including for exchange tokens."""
+    token = bearer_secret(request)
+    tenant = await asyncio.to_thread(_tenant_from_bound_jwt, token) if token else None
+    if tenant is None:
+        raise HTTPException(401, "Bound tenant credential required")
+    if request.headers.getlist("x-tenant-id") != [str(tenant)]:
+        raise HTTPException(403, "Tenant mismatch")
+    response.headers["Cache-Control"] = "no-store"
+    return TenantStatus(
+        request_id=request_id, tenant_id=tenant, tenant_active=await current_tenant_activity(tenant)
     )

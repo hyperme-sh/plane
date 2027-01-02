@@ -1238,6 +1238,8 @@ does not run this cleanup.
 
 ## AIuditor tenancy authority
 
+For partition access, see [tenant activity](../../docs/features/aiuditor-contracts.md#tenant-activity).
+
 AIuditor can call `GET /api/v1/hypermesh/aiuditor/tenant-authority` with the
 verified frontend tenant-session bearer and an optional matching `X-Tenant-ID`.
 The signed session selects the tenant and subject. The endpoint accepts no
