@@ -496,7 +496,11 @@ creates registrations nor authorizes ordinary jobs during recovery.
 The machine request uses the device UUID as its signing context and request ID.
 Migration 0086 retains the installer foreign key and allows its absence only for
 agent-claimed native Halo Vulkan certificates. Each plan, reservation and result
-rechecks the machine token, declared slot, lab authority and active hold. Browser
+rechecks the machine token, declared slot and lab authority. A selling TEST
+Halo with a previous green verdict and changed inventory can renew without
+a reboot hold. Renewal requires the published collector, a verified reference
+and exclusive capacity. It cannot bootstrap a reference. A fleet benchmark
+pass alone cannot update the certified environment. Browser
 registration IDs keep the installer path. A device secret cannot authorize this
 machine request. Manual operations remain unavailable on that path.
 
