@@ -472,6 +472,8 @@ line per Halo, `TEST jetson-build` per Jetson and `TEST mac-build` for MACMINI-1
 The companion `TEST lab-status` row names the class, certification freshness,
 selling state, selling hold and latest automatic fleet job for the current
 environment, shape and model revision. A plan alone leaves the job unobserved.
+A failed job can include a separate `TEST lab-failure` category. Unknown
+reasons appear as `other`. Raw diagnostics stay out of the report.
 Lab enrollment and selling do not establish public placement eligibility.
 Each record requires unique enrollment with a current heartbeat and TEST health
 received in the last two minutes. Compare both versions and commits with the
