@@ -5,6 +5,8 @@ and final benchmark results in worker threads. A concurrent job poll can then
 finish its transaction and release a device or job row lock while a write waits.
 The per-device certification slot stays held across the write. The heartbeat
 and its health sample still commit together before Plane notifies waiters.
+The write updates only heartbeat fields on the current enrollment. Retirement
+or a credential change rejects a delayed report before it can store a sample.
 
 An authenticated Host with accepted intake awaiting recertification can poll
 only for its own eligible certification work. When no such work can dispatch,

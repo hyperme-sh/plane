@@ -344,7 +344,7 @@ class HypermeshStore:
         from starlette.concurrency import run_in_threadpool
 
         tenant = device.tenant_id
-        await run_in_threadpool(self._persist.upsert, "devices", tenant, device.id, dump_for_persist(device))
+        await run_in_threadpool(self._persist.upsert_heartbeat, dump_for_persist(device), None)
         self.devices.setdefault(tenant, {})[device.id] = device
         self._note_read_cache("devices", tenant)
 

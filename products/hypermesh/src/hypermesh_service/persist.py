@@ -22,6 +22,21 @@ from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
+HEARTBEAT_FIELDS = (
+    "last_heartbeat_at", "host_name", "host_type", "last_image_hash",
+    "last_loaded_model_hash", "last_uptime_s", "last_thermal_c", "sell_state",
+    "observed_environment_hash", "environment_changed_at", "certified_environment_hash",
+    "hardware_shape_signature", "path_b_state", "path_a",
+)
+
+
+def _require_current_device(current):
+    if not current:
+        from fastapi import HTTPException
+
+        raise HTTPException(409, "Device enrollment changed")
+
+
 ADD_LEASE_USAGE_SQL = """
 UPDATE hypermesh_leases
 SET token_count = token_count + :tokens,
@@ -192,7 +207,7 @@ class PersistSession(Protocol):
 
     def upsert(self, table: str, tenant_id: uuid.UUID, key: object, payload: dict[str, Any]) -> None: ...
 
-    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any]) -> None: ...
+    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any] | None) -> None: ...
 
     def delete(self, table: str, tenant_id: uuid.UUID, key: object) -> None: ...
 
@@ -444,11 +459,20 @@ class MemoryPersistSession:
             self.event_sink.append(dict(tenant_id=envelope.tenant_id,event_type=envelope.event_type,
                 payload=envelope.payload,correlation_id=envelope.correlation_id))
 
-    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any]) -> None:
+    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any] | None) -> None:
+        from hypermesh_service.transactional_events import projected_event
+
         with self._lease_claim_mu:
             tenant = device["tenant_id"]
-            self.upsert("devices", tenant, device["id"], device)
-            self.upsert("device_health", tenant, device["id"], health)
+            with self._device_write_mu:
+                row = self.rows["devices"].get(str(tenant), {}).get(str(device["id"]))
+                _require_current_device(row and row.get("enrolled") and not row.get("archived_at")
+                                        and row.get("device_secret_hash") == device.get("device_secret_hash")
+                                        and row.get("credential_prefix") == device.get("credential_prefix"))
+                row.update({field: device[field] for field in HEARTBEAT_FIELDS})
+            self._commit_event(projected_event("devices", device))
+            if health is not None:
+                self.upsert("device_health", tenant, device["id"], health)
 
     def upsert(self, table: str, tenant_id: uuid.UUID, key: object, payload: dict[str, Any]) -> None:
         from hypermesh_service.transactional_events import projected_event
@@ -1804,13 +1828,13 @@ class SqlPersistSession:
                         bucket = memory.rows[table].setdefault(str(row.tenant_id), {})
                         bucket[str(_row_key(table, row, key_attr))] = _read_sql_payload(table, row)
 
-    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any]) -> None:
-        self._upsert("devices", uuid.UUID(str(device["tenant_id"])), device, health)
+    def upsert_heartbeat(self, device: dict[str, Any], health: dict[str, Any] | None) -> None:
+        self._upsert("devices", uuid.UUID(str(device["tenant_id"])), device, health, heartbeat=True)
 
     def upsert(self, table: str, tenant_id: uuid.UUID, key: object, payload: dict[str, Any]) -> None:
         self._upsert(table, tenant_id, payload)
 
-    def _upsert(self, table, tenant_id, payload, health=None):
+    def _upsert(self, table, tenant_id, payload, health=None, *, heartbeat=False):
         from sqlalchemy import text
         from sqlalchemy.exc import IntegrityError
 
@@ -1905,7 +1929,22 @@ class SqlPersistSession:
 
                     raise HTTPException(409, "A corrected lease cannot be overwritten")
             try:
-                if table == "devices":
+                if heartbeat:
+                    from sqlalchemy import update
+
+                    # Check enrollment under the same row lock as the write. A delayed
+                    # heartbeat must never recreate a retired device or its credential.
+                    row_data["last_heartbeat_at"] = _parse_dt(row_data["last_heartbeat_at"])
+                    result = session.execute(update(HypermeshDevice).where(
+                        HypermeshDevice.tenant_id == tenant_id,
+                        HypermeshDevice.id == row_data["id"],
+                        HypermeshDevice.enrolled.is_(True),
+                        HypermeshDevice.archived_at.is_(None),
+                        HypermeshDevice.device_secret_hash == row_data["device_secret_hash"],
+                        HypermeshDevice.credential_prefix == row_data["credential_prefix"],
+                    ).values(**{field: row_data[field] for field in HEARTBEAT_FIELDS}).returning(HypermeshDevice.id))
+                    _require_current_device(result.scalar_one_or_none())
+                elif table == "devices":
                     # Never copy authority from an ordinary device snapshot.
                     # An omitted attribute is not dirty on an existing merged
                     # row, even if designation commits after merge's SELECT.
