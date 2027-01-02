@@ -6,34 +6,22 @@ import pytest
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from controlplane_identity.security.api_key_exchange_jwt import mint_api_key_session_jwt
 from hypermesh_service import status_probes as api
 
 
-def credential(tenant, scope, purpose="service", header=None):
-    jwt = mint_api_key_session_jwt(key_record_id=uuid4(), tenant_id=tenant,
-                                   scopes=[scope], purpose=purpose)
-    return Request({"type": "http", "headers": [
-        (b"authorization", f"Bearer {jwt}".encode()),
-        (b"x-tenant-id", str(header or tenant).encode()),
-    ]})
-
-
-def test_exchange_purpose_scope_and_tenant():
+def test_worker_scope_and_tenant(monkeypatch):
     tenant = uuid4()
-    scope = "status:probes:read"
-    request = credential(tenant, scope)
-    assert api.authorize(request, "read") == tenant
-    assert api.authorize(credential(tenant, "status:probes:write"), "write") == tenant
-    for invalid, action in [
-        (request, "write"),
-        (credential(tenant, scope, header=uuid4()), "read"),
-        (credential(tenant, scope, purpose="renter"), "read"),
-        (credential(tenant, scope + "-other"), "read"),
-    ]:
-        with pytest.raises(HTTPException) as exc:
-            api.authorize(invalid, action)
-        assert exc.value.status_code in (401, 403)
+    monkeypatch.setenv("STATUS_SPANOPTICON_TENANT_ID", str(tenant))
+    check = Mock()
+    monkeypatch.setattr(api, "require_service", check)
+    request = Request({"type": "http", "headers": [(b"x-tenant-id", str(tenant).encode())]})
+    for action in ("read", "write"):
+        assert api.authorize(request, action) == tenant
+        check.assert_called_with(request, "svc-status-worker", "spanopticon", f"spanopticon.status.{action}")
+    monkeypatch.setenv("STATUS_SPANOPTICON_TENANT_ID", str(uuid4()))
+    with pytest.raises(HTTPException) as exc:
+        api.authorize(request, "read")
+    assert exc.value.status_code == 403
 
 
 def sample():

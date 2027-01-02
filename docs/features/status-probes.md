@@ -2,9 +2,9 @@
 
 [Shared architecture](https://github.com/hyperme-sh/docs/blob/main/architecture/README.md#service-status)
 
-The Spanopticon edge exchanges a dedicated product key and tenant header for
-a service JWT. Plane verifies its tenant and requires `status:probes:read`
-for GET or `status:probes:write` for POST at `/api/v1/hypermesh/status/probes`.
+The Worker obtains a service token for spanopticon. Plane checks its configured
+tenant and requires `spanopticon.status.read` for GET or `spanopticon.status.write`
+for POST at `/api/v1/hypermesh/status/probes`. See [probe grants](probe-grants.md).
 Only the Worker uses both scopes. Neither route is anonymous. The Worker
 projects public data separately from the authenticated view containing ERP.
 
