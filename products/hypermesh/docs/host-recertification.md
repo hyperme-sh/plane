@@ -1,5 +1,11 @@
 # Recurring certification and software changes
 
+Plane waits for heartbeat device writes, reboot state, fleet benchmark evidence
+and final benchmark results in worker threads. A concurrent job poll can then
+finish its transaction and release a device or job row lock while a write waits.
+The per-device certification slot stays held across the write. The heartbeat
+and its health sample still commit together before Plane notifies waiters.
+
 An authenticated Host with accepted intake awaiting recertification can poll
 only for its own eligible certification work. When no such work can dispatch,
 `GET /api/v1/hypermesh/agent/jobs` returns HTTP 204 with an empty body.

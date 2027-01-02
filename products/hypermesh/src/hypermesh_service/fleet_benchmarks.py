@@ -329,7 +329,7 @@ async def dispatchable(device, job, *, capacity=None):
             raise
         return True
 
-def record_result(store, device, job, *, passed, image_hash, environment_hash, now=None, unbenchable_reason=None):
+async def record_result(store, device, job, *, passed, image_hash, environment_hash, now=None, unbenchable_reason=None):
     if job.status != "pending":
         return job
     now = now or datetime.now(UTC)
@@ -349,7 +349,9 @@ def record_result(store, device, job, *, passed, image_hash, environment_hash, n
             reason = "unbenchable:scorecard-rejected"
     elif not image_hash or not measurement.get("decode_tok_s") or not measurement.get("sample_ms"):
         reason = "no-timed-benchmark-sample"
-    _, current = store.claim_job_result(device.tenant_id, job.id, {
+    from starlette.concurrency import run_in_threadpool
+
+    _, current = await run_in_threadpool(store.claim_job_result, device.tenant_id, job.id, {
         "status": "failed" if reason else "passed", "completed_at": now,
         "result_effects_completed_at": now, "dispatch_skip_reason": reason,
         "image_hash": image_hash or None,

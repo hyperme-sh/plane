@@ -551,7 +551,7 @@ async def test_shared_lab_dispatch_requires_capacity(endpoint, migrated_postgres
     store = HypermeshStore(SqlPersistSession.from_url(migrated_postgres))
     lease_id = UUID(job.lab_binding["benchmark_lease_id"])
     assert not _capacity_released(store, host.tenant_id, host.id, lease_id)
-    execution.record_result(store, host, job, passed=False, image_hash=None, environment_hash=ENVIRONMENT,
+    await execution.record_result(store, host, job, passed=False, image_hash=None, environment_hash=ENVIRONMENT,
                             now=now + timedelta(seconds=1))
     await execution.claim_next(host, now=now + timedelta(seconds=2), capacity=capacity)
     assert _capacity_released(store, host.tenant_id, host.id, lease_id)

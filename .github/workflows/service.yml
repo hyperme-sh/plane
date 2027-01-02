@@ -129,6 +129,7 @@ jobs:
         run: >-
           .venv/bin/python -m pytest -q
           products/hypermesh/tests/test_envelope_band.py
+          products/hypermesh/tests/test_benchmark_matrix.py::test_revision_dispatch_and_evidence
           products/hypermesh/tests/test_private_agent_job_retries.py::test_invalid_private_start_is_retired_and_stop_can_dispatch
           products/hypermesh/tests/test_private_agent_job_retries.py::test_one_authenticated_device_cannot_overlap_model_polls
       - name: Verify owner PostgreSQL contracts

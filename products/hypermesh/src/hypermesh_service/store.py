@@ -340,12 +340,22 @@ class HypermeshStore:
             "tenant_id",
         )
 
-    def save_heartbeat(self, device: Device, health: DeviceHealth) -> None:
+    async def save_agent_device(self, device: Device) -> None:
+        from starlette.concurrency import run_in_threadpool
+
+        tenant = device.tenant_id
+        await run_in_threadpool(self._persist.upsert, "devices", tenant, device.id, dump_for_persist(device))
+        self.devices.setdefault(tenant, {})[device.id] = device
+        self._note_read_cache("devices", tenant)
+
+    async def save_heartbeat(self, device: Device, health: DeviceHealth) -> None:
+        from starlette.concurrency import run_in_threadpool
+
         tenant = device.tenant_id
         if (health.tenant_id != tenant or health.device_id != device.id
                 or health.received_at != device.last_heartbeat_at):
             raise ValueError("Heartbeat and health must describe the same observation")
-        self._persist.upsert_heartbeat(dump_for_persist(device), dump_for_persist(health))
+        await run_in_threadpool(self._persist.upsert_heartbeat, dump_for_persist(device), dump_for_persist(health))
         self.devices.setdefault(tenant, {})[device.id] = device
         self.device_health.setdefault(tenant, {})[device.id] = health
         self._note_read_cache("devices", tenant)

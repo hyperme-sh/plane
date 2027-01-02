@@ -75,7 +75,8 @@ async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, ta
     from hypermesh_service import fleet_benchmarks as fleet
     from hypermesh_service.benchmark_matrix import draft, publish
     from hypermesh_service.cert_workload import agent_workload
-    from hypermesh_service.scorecard import record_scorecard
+    from hypermesh_service.scorecard import record_agent_scorecard
+    from threading import get_ident
 
     pins = dict(runtime_sha256="b"*64, collector_commit="c"*40)
     monkeypatch.setenv("HYPERMESH_NATIVE_METAL_POLICY", json.dumps(pins))
@@ -112,7 +113,10 @@ async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, ta
     job = fleet.job_snapshot(assigned)
     jobs = {job.id: job}
 
+    loop_thread = get_ident()
+
     def claim(tid, key, updates):
+        assert get_ident() != loop_thread
         assert tid == tenant and key == job.id
         before = jobs[key]
         if "certification_evidence" in updates and before.certification_evidence:
@@ -133,9 +137,9 @@ async def test_revision_dispatch_and_evidence(monkeypatch, hardware, runtime, ta
         runtime=job.runtime, prompt_pack=job.suite_id, environment_hash=job.environment_hash,
         certification_job_id=job.id, sustained=True, thermal_c=50, sample_ms=60000,
         decode_tok_s=8.0 if task == "chat" else None, measurement=measurement)
-    first = record_scorecard(store, tenant, device, **args)
-    assert record_scorecard(store, tenant, device, **args) == first
-    result = fleet.record_result(store, device, jobs[job.id], passed=True,
+    first = await record_agent_scorecard(job, store, tenant, device, **args)
+    assert await record_agent_scorecard(job, store, tenant, device, **args) == first
+    result = await fleet.record_result(store, device, jobs[job.id], passed=True,
         image_hash=job.file_hash, environment_hash=job.environment_hash)
     assert result.status == "passed"
     session.scalar = Mock(side_effect=[None, SimpleNamespace(lab=False, created_at=now),

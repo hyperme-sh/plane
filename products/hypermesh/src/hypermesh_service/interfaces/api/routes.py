@@ -239,7 +239,7 @@ from hypermesh_service.read_cache import (
     resolve_read_cache_max_entries,
     resolve_read_cache_ttl_s,
 )
-from hypermesh_service.scorecard import maybe_record_lab_envelope, record_scorecard
+from hypermesh_service.scorecard import maybe_record_lab_envelope, record_agent_scorecard
 from hypermesh_service.site_auth import bearer_secret, require_site_machine_token
 from hypermesh_service.transactional_events import write_transition
 from hypermesh_service.scoped_enrollment import (
@@ -1994,8 +1994,8 @@ async def agent_scorecard(request: Request, body: ScorecardReport) -> ScorecardR
         from hypermesh_service.fleet_benchmarks import fleet_job
         if (device.required_certification_protocol and not fleet_job(assigned)) or body.prompt_pack in SUSTAINED_PROTOCOLS or (assigned and assigned.suite_id in SUSTAINED_PROTOCOLS):
             raise HTTPException(409, "Use the sustained certification result endpoint")
-        row = record_scorecard(
-            store,
+        row = await record_agent_scorecard(
+            assigned, store,
             device.tenant_id,
             device,
             catalog_id=body.catalog_id,
@@ -2039,7 +2039,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
                     raise HTTPException(status_code=409, detail="host name already enrolled")
         now = datetime.now(UTC)
         if body.health is not None:
-            device = store.observe_reboot_health(device, body.health)
+            device = await run_in_threadpool(store.observe_reboot_health, device, body.health)
         reported = body.health.host_type if body.health is not None else None
         # Omitted host_type keeps the stored value. It does not become model.
         host_type = device.host_type if reported is None else reported
@@ -2073,10 +2073,10 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
             updated = updated.model_copy(update=changes)
         # Upsert drops this replica's cached /nodes and host chooser. Others wait out the TTL.
         if body.health is None:
-            store.devices_for(tenant_id)[updated.id] = updated
+            await store.save_agent_device(updated)
         else:
             # Reconciliation must never see a new heartbeat with the previous build.
-            store.save_heartbeat(updated, heartbeat_health(store, updated, body.health, now))
+            await store.save_heartbeat(updated, heartbeat_health(store, updated, body.health, now))
         note_heartbeat(tenant_id, updated.id)
         notify_url = getattr(request.app.state, "heartbeat_notify_url", None)
         if isinstance(notify_url, str) and notify_url:
@@ -2102,7 +2102,7 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
             qualified = reconcile_shape_intake(updated, shape_approved)
             if qualified is not updated:
                 updated = qualified
-                store.devices_for(tenant_id)[updated.id] = updated
+                await store.save_agent_device(updated)
         certifications_enabled = updated.path_a.intake_result == "accepted" or shape_signature is None
         from hypermesh_service.declared_labs import reconcile as reconcile_test_lab
         lab_admission = await reconcile_test_lab(store, updated, now=now)

@@ -29,11 +29,36 @@ def payment_client():
     return object()
 
 
-async def test_heartbeat_requires_explicit_post_reboot_readiness(http_client, app, tenant_headers):
+async def test_heartbeat_requires_explicit_post_reboot_readiness(http_client, app, tenant_headers, monkeypatch):
     secret = await enroll_seed_secret(http_client, tenant_headers)
     tid, identifier = MARKETPLACE_TENANT_ID, FYBER_AGX_DEVICE_ID
     store = app.state.hm_store
     headers = agent_headers(tenant_headers, secret)
+    import asyncio
+    from threading import Event, get_ident
+
+    loop = asyncio.get_running_loop()
+    loop_thread = get_ident()
+    writes = set()
+
+    def watch(name):
+        original = getattr(store._persist, name)
+
+        def checked(*args, **kwargs):
+            if name == "upsert" and args[0] != "devices":
+                return original(*args, **kwargs)
+            assert get_ident() != loop_thread
+            # A transaction holding the row needs the HTTP loop to resume.
+            released = Event()
+            loop.call_soon_threadsafe(released.set)
+            assert released.wait(5)
+            writes.add(name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(store._persist, name, checked)
+
+    watch("set_reboot_hold")
+    watch("upsert_heartbeat")
     for report, expected in [
         ({"reboot_required": True, "post_reboot_ready": False}, True),
         ({}, True),
@@ -52,6 +77,12 @@ async def test_heartbeat_requires_explicit_post_reboot_readiness(http_client, ap
         assert device.to_host_status().reboot_required is expected
         if expected:
             assert not device_available_to_schedule(device)
+    assert writes == {"set_reboot_hold", "upsert_heartbeat"}
+    watch("upsert")
+    reply = await http_client.post("/api/v1/hypermesh/agent/heartbeat", headers=headers,
+                                   json={"device_id": str(identifier), "sell_state": "selling"})
+    assert reply.status_code == 200, reply.text
+    assert "upsert" in writes
 
 
 async def test_reboot_hold_blocks_atomic_offer_and_survives_stale_writes(plane, migrated_postgres):
