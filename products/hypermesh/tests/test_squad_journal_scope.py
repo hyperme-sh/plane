@@ -52,7 +52,24 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
         self.snapshot['rows'] = [dict(kind='delegation', record=record)]
         return delegation_id(record)
 
+    async def test_named_forum_keeps_legacy_credential(self):
+        os.environ['SQUAD_ACL_SCOPE'] = 'agents'
+        wanted = self.grant('owner', 'named')
+        with patch.object(acl, 'service_client') as service:
+            await acl.load_delegation(wanted, forum_id='named', at=101)
+            service.assert_not_called()
+        self.post.assert_awaited_once_with(
+            'https://acl.example/api/v1/acl/sociacl/delegations/agents/snapshot',
+            json={'evaluatedAt': 101},
+            headers={'X-Tenant-ID': os.environ['SQUAD_ACL_TENANT'], 'X-Api-Key': 'fixture',
+                     'Content-Type': 'application/json'})
+        os.environ.pop('SQUAD_ACL_API_KEY')
+        with self.assertRaises(acl.SquadAclMisconfigured):
+            await acl.load_delegation(wanted, forum_id='named', at=101)
+        self.post.assert_awaited_once()
+
     async def test_owner_and_suffix_both_partition_reads(self):
+        os.environ.pop('SQUAD_ACL_API_KEY')
         for seed, suffix in [(255, 'a'), (255, 'b'), (1, 'a')]:
             owner, forum, scope = fixture(seed, suffix * 32)
             wanted = self.grant(owner, forum)

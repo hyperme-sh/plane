@@ -126,18 +126,27 @@ async def load_delegation(delegation_id_value: str, *, forum_id: str, at: int | 
     selector = {'evaluatedAt': at} if owner is None else {'forum': forum_id, 'delegationId': delegation_id_value}
     try:
         async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
-            async def send(token, request_id):
-                return await client.post(
+            if owner is None:
+                key = os.environ.get('SQUAD_ACL_API_KEY', '')
+                if not key:
+                    raise SquadAclMisconfigured()
+                response = await client.post(
                     url, json=selector,
-                    headers={"Authorization": "Bearer " + token, "X-Tenant-ID": tenant,
-                             "Content-Type": "application/json"},
+                    headers={'X-Api-Key': key, 'X-Tenant-ID': tenant, 'Content-Type': 'application/json'},
                 )
+            else:
+                async def send(token, request_id):
+                    return await client.post(
+                        url, json=selector,
+                        headers={"Authorization": "Bearer " + token, "X-Tenant-ID": tenant,
+                                 "Content-Type": "application/json"},
+                    )
 
-            response = await service_client().request(
-                audience="acl", scopes=frozenset({"acl.squad.lookup"}),
-                request_id=delegation_id_value, deadline=asyncio.get_running_loop().time() + 5,
-                send=send,
-            )
+                response = await service_client().request(
+                    audience="acl", scopes=frozenset({"acl.squad.lookup"}),
+                    request_id=delegation_id_value, deadline=asyncio.get_running_loop().time() + 5,
+                    send=send,
+                )
         if owner is not None and response.status_code == 403:
             raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation unavailable'})
         if response.status_code != 200:
