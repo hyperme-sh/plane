@@ -1,0 +1,1 @@
+GET and POST /api/v1/hypermesh/status/probes require svc-status-worker with audience spanopticon and spanopticon.status.read or spanopticon.status.write respectively. Plane binds the header to its configured STATUS_SPANOPTICON_TENANT_ID. See [HM-044](https://github.com/hyperme-sh/docs/blob/main/planning/roadmap.md).

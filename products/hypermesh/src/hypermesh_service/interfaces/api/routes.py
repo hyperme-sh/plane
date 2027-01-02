@@ -2183,11 +2183,30 @@ async def agent_heartbeat(request: Request, body: AgentHeartbeatRequest) -> Agen
     responses={200: {"model": AgentJob}, 204: {"description": "No pending job"}},
 )
 async def agent_pull_job(request: Request, device_id: uuid.UUID) -> AgentJob | Response:
-    store = _store(request)
-    device = await _require_device_auth(request, store, device_id, allow_recertification=True)
+    from hypermesh_service.machine_identity import LocalIntrospectionUnavailable
     from hypermesh_service.private_models.renter import model_poll_slot
-    async with model_poll_slot(device):
-        return await _agent_pull_selected(request, store, device)
+
+    store = _store(request)
+    test = os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"
+    try:
+        device = await _require_device_auth(request, store, device_id, allow_recertification=True)
+    except LocalIntrospectionUnavailable as exc:
+        # The Host already waits once on this signal, outside our DB session.
+        if test:
+            logger.warning("TEST job poll unavailable connect")
+            exc.headers = {"Retry-After": "1"}
+        raise
+    except HTTPException as exc:
+        if test and exc.status_code == 503:
+            logger.warning("TEST job poll unavailable auth")
+        raise
+    try:
+        async with model_poll_slot(device):
+            return await _agent_pull_selected(request, store, device)
+    except HTTPException as exc:
+        if test and exc.status_code == 503:
+            logger.warning("TEST job poll unavailable selection")
+        raise
 
 
 async def _agent_pull_selected(request, store, device):
@@ -3027,7 +3046,10 @@ async def renter_key_index(request: Request) -> RenterKeyIndex:
     No X-Tenant-ID. Keys stay tenant-owned; rows have no lease id.
     """
 
-    require_internal_settle(request)
+    from asyncio import to_thread
+    from hypermesh_service.service_access import require_service
+
+    await to_thread(require_service, request, "svc-gateway", "plane", "plane.gateway.index")
     keys: list[RenterKeyIndexEntry] = []
     from hypermesh_service.api_keys import gateway_index
     legacy, scoped_keys = gateway_index(request, _store(request))

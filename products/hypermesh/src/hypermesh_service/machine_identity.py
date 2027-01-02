@@ -140,6 +140,10 @@ def configured_authorities():
     }
 
 
+class LocalIntrospectionUnavailable(HTTPException):
+    """TEST AIuditor could not be reached before an identity decision."""
+
+
 async def authority(tenant_id, operation, payload, *, authority_id=None):
     entries = configured_authorities()
     selected = authority_id or payload.get("authority_id") or next(iter(entries))
@@ -176,7 +180,11 @@ async def authority(tenant_id, operation, payload, *, authority_id=None):
                 503, "AIuditor authority configuration does not match this network"
             )
         return result
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError) as exc:
+        if (isinstance(exc, httpx.ConnectError) and operation == "introspect"
+                and os.getenv("HYPERMESH_DEPLOYMENT_TIER") == "test"
+                and base == "http://aiuditor:8000"):
+            raise LocalIntrospectionUnavailable(503, "Machine authority unavailable; retry automatically") from None
         raise HTTPException(
             503, "AIuditor identity authority unavailable; retry automatically"
         ) from None
@@ -264,7 +272,9 @@ async def introspect_everywhere(tenant_id, device_id, request_id, digest):
                 result = await task
                 if result.get("active") is True:
                     return True
-            except HTTPException:
+            except HTTPException as exc:
+                if len(tasks) == 1 and isinstance(exc, LocalIntrospectionUnavailable):
+                    raise
                 unavailable = True
         if unavailable:
             raise HTTPException(

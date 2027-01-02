@@ -109,7 +109,7 @@ On `/forum/tasks` and `/forum/control`, the JSON body includes:
 | `forum_id` | `/forum/tasks`, `/forum/control`, `/forum/container-binding` |
 | `delegation_id` | `/forum/tasks`, `/forum/control` |
 
-Plane loads the delegation by `delegation_id` from `POST {ACL}/api/v1/acl/sociacl/delegations/{scope}/snapshot` at the request evaluation time, using the Plane service credential (`X-Api-Key`, `X-Tenant-ID`). It verifies the SociACL agent delegation record, revocation rows, and P-384 signature locally. s3r.ch does not forward delegation bytes; only the id.
+Minted Squads use `POST {ACL}/internal/plane/{scope}/snapshot` with a `svc-plane` bearer scoped to `acl.squad.lookup` for ACL and the tenant header. Only for named legacy forums, Plane loads the delegation by `delegation_id` from `POST {ACL}/api/v1/acl/sociacl/delegations/{scope}/snapshot` at the request evaluation time, using the Plane service credential (`X-Api-Key`, `X-Tenant-ID`). It verifies the SociACL agent delegation record, revocation rows, and P-384 signature locally. s3r.ch does not forward delegation bytes; only the id.
 
 For minted forums, [journal selection](../../../docs/features/squad-task-status.md#journal-selection)
 uses the owner encoded in the forum and the unique forum suffix. A failed
@@ -270,7 +270,8 @@ Forum and account-link refusals return `403` or `409` with a JSON body `{ "code"
 | `SQUAD_ACL_ORIGIN` | HTTPS ACL service origin |
 | `SQUAD_ACL_TENANT` | Tenant for ACL reads |
 | `SQUAD_ACL_SCOPE` | Optional named legacy forum scope only. Minted Squad forums always derive their own journal. |
-| `SQUAD_ACL_API_KEY` | Plane service credential for ACL snapshot |
+| `SQUAD_ACL_API_KEY` | API key for named legacy forums only |
+| `PLANE_PRIVATE_KEY` or `PLANE_PRIVATE_KEY_FILE` | Signing key for minted Squad lookups with `KEYCLOAK_CLIENT_KEY_ID`, `KEYCLOAK_ISSUER` and `KEYCLOAK_JWKS_URL` |
 | `SQUAD_S3RCH_ORIGIN` | Expected delegation `audience` (s3r.ch origin) |
 | `SQUAD_ACCOUNT_LINK_ISSUER` | `iss` for link-challenge JWTs |
 | `SQUAD_ACCOUNT_LINK_SEED` | Plane-only Ed25519 seed for challenge JWTs (64 lowercase hex characters) |

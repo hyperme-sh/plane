@@ -198,3 +198,50 @@ async def test_empty_recovery_poll_is_idle_without_changing_qualification(recove
     assert response.status_code == 204, response.text
     assert response.content == b""
     assert store.devices_for(device.tenant_id)[device.id].path_b_state is PathBState.SUSPENDED
+
+
+@pytest.mark.parametrize("tier,outcome,status_code,phase", [
+    ("test", "connect", 503, "connect"),
+    ("test", "read", 503, "auth"),
+    ("test", 403, 503, "auth"),
+    ("test", 503, 503, "auth"),
+    ("test", 200, 204, None),
+    ("prod", "connect", 503, None),
+])
+async def test_poll_local_auth_retry_hint(recovering, monkeypatch, caplog, tier, outcome, status_code, phase):
+    from unittest.mock import AsyncMock
+    from hypermesh_service import machine_identity as mi
+
+    _, device, headers, client = recovering
+    monkeypatch.setenv("HYPERMESH_DEPLOYMENT_TIER", tier)
+    monkeypatch.delenv("AIUDITOR_IDENTITY_AUTHORITIES", raising=False)
+    monkeypatch.setenv("AIUDITOR_SERVICE_URL", "http://aiuditor:8000")
+    monkeypatch.setenv("AIUDITOR_INTERNAL_TOKEN", "fixture-only")
+    calls = []
+
+    async def post(self, url, **kwargs):
+        calls.append(url)
+        if outcome == "connect":
+            raise httpx.ConnectError("unreachable")
+        if outcome == "read":
+            raise httpx.ReadError("interrupted")
+        return httpx.Response(outcome, json={"active": True}, request=httpx.Request("POST", url))
+
+    async def authenticate(*args, **kwargs):
+        assert await mi.access_allowed(device.tenant_id, device.id, device.id, "a" * 64)
+        return device
+
+    select = AsyncMock(return_value=routes.Response(status_code=204))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setattr(routes, "_require_device_auth", authenticate)
+    monkeypatch.setattr(routes, "_agent_pull_selected", select)
+    reply = await client.get("/api/v1/hypermesh/agent/jobs", params={"device_id": str(device.id)}, headers=headers)
+    assert reply.status_code == status_code
+    assert reply.headers.get("Retry-After") == ("1" if phase == "connect" else None)
+    assert len(calls) == 1
+    assert select.await_count == int(status_code == 204)
+    if phase:
+        assert f"TEST job poll unavailable {phase}" in caplog.text
+    else:
+        assert "TEST job poll" not in caplog.text
+    assert "fixture-only" not in caplog.text

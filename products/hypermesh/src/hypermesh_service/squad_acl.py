@@ -1,6 +1,7 @@
 """Read agent delegations from the ACL service snapshot API."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import os
@@ -10,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from controlplane_identity.security.service_tokens import configured_client
 from fastapi import HTTPException
 
 from hypermesh_service.squad_sociacl import (
@@ -47,18 +49,17 @@ def _journal(forum_id: str) -> tuple[str, str | None]:
     return f'squad_{digest}_{match[2]}', owner
 
 
-def _acl_config() -> tuple[str, str, str, str]:
+def _acl_config() -> tuple[str, str, str]:
     origin = os.environ.get('SQUAD_ACL_ORIGIN', '').rstrip('/')
     tenant = os.environ.get('SQUAD_ACL_TENANT', '')
-    api_key = os.environ.get('SQUAD_ACL_API_KEY', '')
     audience = os.environ.get('SQUAD_S3RCH_ORIGIN', '').rstrip('/')
-    if not all([origin.startswith('https://'), tenant, api_key, audience.startswith('https://')]):
+    if not all([origin.startswith('https://'), tenant, audience.startswith('https://')]):
         raise SquadAclMisconfigured()
     try:
         UUID(tenant)
     except ValueError:
         raise SquadAclMisconfigured() from None
-    return origin, tenant, api_key, audience
+    return origin, tenant, audience
 
 
 def _parse_delegation_row(raw: dict, audience: str, at: int, signer: str | None = None) -> ParsedDelegation | None:
@@ -118,22 +119,34 @@ async def load_delegation(delegation_id_value: str, *, forum_id: str, at: int | 
     if not DELEGATION_ID_RE.fullmatch(delegation_id_value):
         raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation id required'})
     scope, owner = _journal(forum_id)
-    origin, tenant, api_key, audience = _acl_config()
+    origin, tenant, audience = _acl_config()
     at = int(at if at is not None else time.time())
-    family = 'delegations' if owner is None else 'agent-authority'
-    url = f'{origin}/api/v1/acl/sociacl/{family}/{scope}/snapshot'
+    url = (f'{origin}/api/v1/acl/sociacl/delegations/{scope}/snapshot' if owner is None
+           else f'{origin}/internal/plane/{scope}/snapshot')
     selector = {'evaluatedAt': at} if owner is None else {'forum': forum_id, 'delegationId': delegation_id_value}
     try:
         async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
-            response = await client.post(
-                url,
-                json=selector,
-                headers={
-                    'X-Api-Key': api_key,
-                    'X-Tenant-ID': tenant,
-                    'Content-Type': 'application/json',
-                },
-            )
+            if owner is None:
+                key = os.environ.get('SQUAD_ACL_API_KEY', '')
+                if not key:
+                    raise SquadAclMisconfigured()
+                response = await client.post(
+                    url, json=selector,
+                    headers={'X-Api-Key': key, 'X-Tenant-ID': tenant, 'Content-Type': 'application/json'},
+                )
+            else:
+                async def send(token, request_id):
+                    return await client.post(
+                        url, json=selector,
+                        headers={"Authorization": "Bearer " + token, "X-Tenant-ID": tenant,
+                                 "Content-Type": "application/json"},
+                    )
+
+                response = await service_client().request(
+                    audience="acl", scopes=frozenset({"acl.squad.lookup"}),
+                    request_id=delegation_id_value, deadline=asyncio.get_running_loop().time() + 5,
+                    send=send,
+                )
         if owner is not None and response.status_code == 403:
             raise HTTPException(403, detail={'code': 'squad_delegation_missing', 'detail': 'Delegation unavailable'})
         if response.status_code != 200:
@@ -178,3 +191,7 @@ def verify_delegation_for_forum(parsed: ParsedDelegation, *, forum_id: str, agen
         raise HTTPException(403, detail={'code': 'squad_delegation_wrong_forum', 'detail': 'Delegation forum differs'})
     if record['agent'] != agent:
         raise HTTPException(403, detail={'code': 'squad_delegation_wrong_agent', 'detail': 'Delegation agent differs'})
+
+
+def service_client():
+    return configured_client("svc-plane", "PLANE_PRIVATE_KEY")

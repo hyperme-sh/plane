@@ -199,3 +199,17 @@ again and checks the principal, frozen subtotal, refund state and expiry.
 The caller releases the transaction before the provider request. A confirmed
 cancellation rechecks the same binding and fails only a pending bill.
 These helpers do not expose a route or move the active writer.
+
+## Isolated TEST USD checkout
+
+The normal Plane command uses the configured Payment service for paid
+leases when `ACCOUNTING_BACKEND=none`. This leaves lease accounting unset
+so the offer can include its USD amount and PaymentIntent status. Configure
+`PAYMENT_LEASE_CURRENCY=usd` and the isolated Payment service URL. Confirm
+Stripe test mode on Payment before starting the journey.
+
+Use a separate TEST stack with its own database, service network and Edge
+routes. Existing reservations need their original accounting backend.
+Shared TEST keeps internal accounting, which remains the default. HTTP
+accounting continues to use its configured service. See the
+[USD payment design](https://github.com/hyperme-sh/docs/blob/main/design/payments-connect-fiat.md).
