@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from controlplane_identity.security.service_tokens import configured_client
 from fastapi import HTTPException
 
 from hypermesh_service.squad_sociacl import (
@@ -182,10 +183,6 @@ def verify_delegation_for_forum(parsed: ParsedDelegation, *, forum_id: str, agen
     if record['agent'] != agent:
         raise HTTPException(403, detail={'code': 'squad_delegation_wrong_agent', 'detail': 'Delegation agent differs'})
 
+
 def service_client():
-    try:
-        from controlplane_identity.security.service_tokens import configured_client
-    except ImportError:
-        from fastapi import HTTPException
-        raise HTTPException(503, "Service token client unavailable") from None
     return configured_client("svc-plane", "PLANE_PRIVATE_KEY")
