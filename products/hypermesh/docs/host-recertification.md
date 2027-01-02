@@ -1,6 +1,6 @@
 # Recurring certification and software changes
 
-Plane waits for heartbeat device writes, reboot state, fleet benchmark evidence
+Plane waits for heartbeat device writes, reboot state, fleet benchmark measurements
 and final benchmark results in worker threads. A concurrent job poll can then
 finish its transaction and release a device or job row lock while a write waits.
 The per-device certification slot stays held across the write. The heartbeat
