@@ -302,6 +302,7 @@ def heartbeat_status(store, devices, alias, state, now):
 
 
 BUILD_RECORDS = {
+    "macmini-1": "mac-build",
     "halo395-1": "halo-build", "halo495-1": "halo-build",
     "agx64-1": "jetson-build", "j4012-1": "jetson-build",
 }
@@ -321,6 +322,47 @@ def lab_build(store, devices, alias, now):
     return f"{health.build_version} {health.build_commit} {device.path_b_state.value}"
 
 
+# Free-form dispatch details must never appear in the shared TEST report.
+LAB_FAILURES = {"unbenchable:" + code: code for code in (
+    "runtime_identity_unavailable", "runtime_identity_mismatch", "unsupported_fleet_runner",
+    "fleet_measurement_failed", "expired_fleet_assignment", "fleet_backend_mismatch",
+    "backend_or_memory_unavailable", "model_missing", "model_identity_mismatch",
+    "runtime_start_failed", "runtime_not_ready", "fleet_measurement_timeout",
+    "environment_changed", "fleet_workload_failed", "fleet_verifier_rejected",
+    "unverified_fleet_measurement", "fleet_scorecard_rejected", "runtime_oom",
+    "runtime_device_unavailable", "runtime_driver_manifest_missing",
+    "metal_staging_failed", "metal_collector_failed", "metal_report_invalid",
+    "metal_workload_failed", "metal_lease_blocked", "metal_input_drift",
+)}
+LAB_FAILURES.update({
+    "Fleet benchmark assignment timed out": "assignment_timeout",
+    "Certification result outside assigned environment": "inputs_changed",
+    "no-timed-benchmark-sample": "no_sample",
+    "unbenchable:scorecard-rejected": "scorecard_rejected",
+    "unbenchable:model-run-failed": "model_run_failed",
+    **{f"unbenchable:runtime_exit_{n}": "runtime_exit" for n in range(256)},
+})
+
+
+def latest_automatic_job(store, device):
+    """Report only an automatic assignment for the current environment and model revision."""
+    if not device.observed_environment_hash or not device.hardware_shape_signature:
+        return None
+    catalog = store.catalog_for(TENANT)
+    latest = None
+    for job in store.jobs_for(TENANT).values():
+        binding = job.lab_binding or {}
+        if (job.device_id != device.id or job.environment_hash != device.observed_environment_hash
+                or binding.get("automatic") is not True or not binding.get("fleet_plan_id")
+                or binding.get("hardware_shape_signature") != device.hardware_shape_signature):
+            continue
+        entry = catalog.get(job.catalog_id)
+        if (entry and entry.benchmark_revision and str(entry.benchmark_revision) == binding.get("model_revision")
+                and (latest is None or job.created_at > latest.created_at)):
+            latest = job
+    return latest
+
+
 def lab_report(store, devices, declared, *, now):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
@@ -334,6 +376,17 @@ def lab_report(store, devices, declared, *, now):
             build = lab_build(store, devices, alias, now)
             if build:
                 yield f"TEST {kind} {hardware} {build}"
+                device = next(d for d in devices if d.archived_at is None and d.host_name == alias)
+                status = host_status(store, device, now)
+                fresh = "current" if status.certification_fresh else "uncertified"
+                hold = "held" if device.selling_held else "clear"
+                job = latest_automatic_job(store, device)
+                outcome = job.status.value if job else "unobserved"
+                yield (f"TEST lab-status {hardware} {fresh} {status.sell_state.value} "
+                       f"{hold} {outcome}")
+                if outcome == "failed":
+                    category = LAB_FAILURES.get(job.dispatch_skip_reason, "other")
+                    yield f"TEST lab-failure {hardware} {category}"
     for catalog in CATALOGS:
         entry = store.catalog_for(TENANT).get(catalog)
         state = "registered" if entry and entry.benchmark_revision else "no_revision"

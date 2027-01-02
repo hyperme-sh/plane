@@ -722,6 +722,7 @@ def test_maintenance_inventory_is_read_only_and_scoped(rows, monkeypatch, pendin
 
 @pytest.mark.parametrize("alias,kind", [
     ("halo395-1", "halo-build"), ("halo495-1", "halo-build"),
+    ("macmini-1", "mac-build"),
     ("agx64-1", "jetson-build"), ("j4012-1", "jetson-build"),
 ])
 def test_lab_build_requires_current_test_health(rows, alias, kind):
@@ -738,6 +739,9 @@ def test_lab_build_requires_current_test_health(rows, alias, kind):
         store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
         devices = list(store.devices_for(TENANT).values())
         lines = list(capacity.lab_report(store, devices, [alias], now=now))
+        posture = [line for line in lines if line.startswith("TEST lab-status ")]
+        assert posture == ([] if changes else [
+            f"TEST lab-status {hardware} uncertified selling clear unobserved"])
         rows["device_health"]["host"] = original
         return [line for line in lines if line.startswith(f"TEST {kind} ")]
 
@@ -747,3 +751,41 @@ def test_lab_build_requires_current_test_health(rows, alias, kind):
     assert not builds(build_version="0.0.100")
     assert not builds(received_at=now - timedelta(seconds=121))
     assert not builds(received_at=now + timedelta(seconds=1))
+
+def test_automatic_status_requires_matching_environment_shape_and_revision():
+    device = SimpleNamespace(id=uuid4(), observed_environment_hash="env", hardware_shape_signature="shape")
+    revision = uuid4()
+    store = MagicMock()
+    store.catalog_for.return_value = {"model": SimpleNamespace(benchmark_revision=revision)}
+    job = SimpleNamespace(device_id=device.id, environment_hash="env", catalog_id="model",
+                          status=SimpleNamespace(value="passed"), created_at=datetime.now(UTC),
+                          lab_binding=dict(automatic=True, fleet_plan_id="plan", hardware_shape_signature="shape",
+                                           model_revision=str(revision)))
+    store.jobs_for.return_value = {"job": job}
+    assert capacity.latest_automatic_job(store, device) is job
+    for key, value in (("automatic", False), ("hardware_shape_signature", "other"), ("model_revision", "old")):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(job.lab_binding, key, value)
+            assert capacity.latest_automatic_job(store, device) is None
+    job.environment_hash = "old"
+    assert capacity.latest_automatic_job(store, device) is None
+
+
+@pytest.mark.parametrize("outcome,reason,expected", [
+    ("failed", "unbenchable:metal_report_invalid", "metal_report_invalid"),
+    ("failed", "unbenchable:runtime_exit_78", "runtime_exit"),
+    ("failed", "unbenchable:scorecard-rejected", "scorecard_rejected"),
+    ("failed", "unbenchable:private detail", "other"),
+    ("failed", None, "other"),
+    ("passed", "unbenchable:metal_report_invalid", None),
+])
+def test_lab_failure_is_bounded(rows, monkeypatch, outcome, reason, expected):
+    rows["devices"]["host"].update(host_name="macmini-1", class_id="apple-silicon", lab=True,
+        serial="managed-fleet:shared:macmini-1", host_org_id=capacity.PRIMARY, path_b_state="uncertified")
+    store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
+    job = SimpleNamespace(status=SimpleNamespace(value=outcome), dispatch_skip_reason=reason)
+    monkeypatch.setattr(capacity, "latest_automatic_job", lambda *_: job)
+    lines = list(capacity.lab_report(store, list(store.devices_for(TENANT).values()),
+                                     ["macmini-1"], now=datetime.now(UTC)))
+    failures = [line for line in lines if line.startswith("TEST lab-failure ")]
+    assert failures == ([f"TEST lab-failure apple-silicon {expected}"] if expected else [])

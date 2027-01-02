@@ -90,7 +90,12 @@ and a new contract. The scheduled sweep only creates free grants during the 06:0
 hour for the 06:11 startup nightly.
 The 05:27 nightly and hourly integration runs outside this hour have no
 competing free grants. The 06:07 integration run shares the startup hour.
-Existing contracts still reconcile at all times. Paid reservations and
+Existing contracts still reconcile at all times. Outside the scheduled hour,
+the background sweep checks PostgreSQL for paid, starting or active TEST
+delegations before loading placement data. This read and the recipient checks
+run off the HTTP event loop so User startup can still reach Plane during
+those queries. A failed read aborts the sweep. On-demand qualification still
+runs the full placement checks. Paid reservations and
 pending stops retain priority even if startup cannot obtain capacity.
 The historical startup lease remains unchanged.
 
