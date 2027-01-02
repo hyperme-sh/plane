@@ -20,3 +20,4 @@ jobs:
           path: source-${{ github.run_id }}-${{ github.run_attempt }}
       - run: python3 scripts/check-version-policy.py
       - run: python3 -m unittest discover -s scripts -p test_rollout_version_policy.py
+      - run: python3 scripts/test_local_version_scope.py

@@ -1,2 +1,5 @@
 [tool.uv.workspace]
 members = ["products/hypermesh", "products/hypermesh/contracts"]
+
+[tool.uv]
+override-dependencies = ["controlplane-identity @ git+https://github.com/hyperme-sh/controlplane-identity.git@3df881a9d24f934e9f491cb4cf45aafd7a5c2f9d"]

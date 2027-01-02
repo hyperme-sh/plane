@@ -3,16 +3,14 @@ import os
 from functools import lru_cache
 
 import jwt
+from controlplane_identity.security.service_tokens import ServiceKeys
 from fastapi import HTTPException, Request
 
 
 @lru_cache(maxsize=1)
 def issuer_keys():
     try:
-        from controlplane_identity.security.service_tokens import ServiceKeys
         return ServiceKeys(os.getenv("KEYCLOAK_ISSUER", ""), os.getenv("KEYCLOAK_JWKS_URL", ""))
-    except ImportError:
-        raise HTTPException(503, "Service token validator unavailable") from None
     except ValueError as error:
         raise HTTPException(503, str(error)) from None
 
