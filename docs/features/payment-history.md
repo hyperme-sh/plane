@@ -159,7 +159,7 @@ TEST marketplace startup prepares the usage commitment alongside one zero-value 
 
 The internal settlement helper stages payment.succeeded.v3 using the locked
 lease subtotal, payer and intent. It preserves Payment’s event ID and billing
-correlation. An identical retry reuses the receipt. Conflicting facts abort
+correlation. An identical retry reuses the staged event. Conflicting facts abort
 the transaction. No relay or active writer changes here.
 
 ## USD event replay

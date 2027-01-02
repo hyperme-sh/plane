@@ -32,8 +32,6 @@ def enqueue_card_success(db: Connection, tenant: UUID, billing: UUID, attempt: d
         service="payment-service", tenant_id=tenant, event_type=kind,
         correlation_id=str(billing), payload=payload.to_envelope_payload(),
     )
-    db.execute(text("SELECT pg_advisory_xact_lock(:key)"),
-               {"key": int.from_bytes(identifier.bytes[:8], "big", signed=True)})
     previous = db.scalar(text("SELECT envelope FROM service_outbox WHERE id=:id AND tenant_id=:tenant"),
                          dict(id=identifier, tenant=tenant))
     if previous is None:
