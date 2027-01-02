@@ -363,6 +363,35 @@ def latest_automatic_job(store, device):
     return latest
 
 
+def fleet_scorecard(store, device, job):
+    """Verify the sample saved on the current automatic job by record_scorecard."""
+    from hypermesh_service.benchmark_matrix import qualifies
+
+    if job is None:
+        return "unknown"
+    if job.status.value == "failed":
+        return "rejected" if job.dispatch_skip_reason in {
+            "unbenchable:scorecard-rejected", "unbenchable:fleet_scorecard_rejected",
+            "unbenchable:unverified_fleet_measurement",
+        } else "unknown"
+    if job.status.value != "passed":
+        return "unknown"
+    sample = job.certification_evidence
+    if not sample:
+        return "missing"
+    entry = store.catalog_for(TENANT)[job.catalog_id]
+    if (job.image_hash != job.file_hash or entry.file_hash != job.file_hash
+            or entry.runtime != job.runtime or entry.image_ref != job.image_ref
+            or entry.class_id != device.class_id or job.lab_binding.get("class_id") != device.class_id):
+        return "stale"
+    try:
+        if qualifies(job, sample):
+            return "accepted"
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    return "unknown"
+
+
 def lab_report(store, devices, declared, *, now):
     from hypermesh_service.managed_lab_fixture import CLASSES
 
@@ -384,6 +413,8 @@ def lab_report(store, devices, declared, *, now):
                 outcome = job.status.value if job else "unobserved"
                 yield (f"TEST lab-status {hardware} {fresh} {status.sell_state.value} "
                        f"{hold} {outcome}")
+                assigned = job.created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if job else "unknown"
+                yield f"TEST fleet-card {hardware} {fleet_scorecard(store, device, job)} {assigned}"
                 if outcome == "failed":
                     category = LAB_FAILURES.get(job.dispatch_skip_reason, "other")
                     yield f"TEST lab-failure {hardware} {category}"

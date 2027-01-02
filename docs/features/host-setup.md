@@ -477,6 +477,12 @@ line per Halo, `TEST jetson-build` per Jetson and `TEST mac-build` for MACMINI-1
 The companion `TEST lab-status` row names the class, certification freshness,
 selling state, selling hold and latest automatic fleet job for the current
 environment, shape and model revision. A plan alone leaves the job unobserved.
+`TEST fleet-card` reports the assignment creation time in UTC and a separate
+result for the signed sample stored on the automatic job. `accepted` requires
+a passing assignment and a qualifying signature and measurement. Catalog
+publication and native certification are separate. `stale` marks mismatched
+inputs, `missing` a pass without a sample, and `rejected` an explicit verification
+failure. Other cases are `unknown`. Assignment time does not identify a build.
 A failed job can include a separate `TEST lab-failure` category. Unknown
 reasons appear as `other`. Raw diagnostics stay out of the report.
 Lab enrollment and selling do not establish public placement eligibility.

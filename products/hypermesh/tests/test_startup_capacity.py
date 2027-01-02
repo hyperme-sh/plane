@@ -783,9 +783,13 @@ def test_lab_failure_is_bounded(rows, monkeypatch, outcome, reason, expected):
     rows["devices"]["host"].update(host_name="macmini-1", class_id="apple-silicon", lab=True,
         serial="managed-fleet:shared:macmini-1", host_org_id=capacity.PRIMARY, path_b_state="uncertified")
     store = capacity.HypermeshStore(capacity.Inventory(rows, set()))
-    job = SimpleNamespace(status=SimpleNamespace(value=outcome), dispatch_skip_reason=reason)
+    job = SimpleNamespace(status=SimpleNamespace(value=outcome), dispatch_skip_reason=reason,
+                          created_at=datetime.now(UTC), certification_evidence=None)
     monkeypatch.setattr(capacity, "latest_automatic_job", lambda *_: job)
     lines = list(capacity.lab_report(store, list(store.devices_for(TENANT).values()),
                                      ["macmini-1"], now=datetime.now(UTC)))
     failures = [line for line in lines if line.startswith("TEST lab-failure ")]
     assert failures == ([f"TEST lab-failure apple-silicon {expected}"] if expected else [])
+    state = "missing" if outcome == "passed" else "rejected" if expected == "scorecard_rejected" else "unknown"
+    stamp = job.created_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert f"TEST fleet-card apple-silicon {state} {stamp}" in lines
