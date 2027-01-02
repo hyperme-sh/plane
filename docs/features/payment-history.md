@@ -178,3 +178,10 @@ and compares the frozen quote with the snapshot from before the call. A
 concurrent identical binding is a no-op. A changed attempt or a different
 intent conflicts. The caller owns billing authorization, tenant scope and
 commit. This internal helper exposes no endpoint and does not move live writes.
+
+Before binding an intent, the authorized billing transaction can use
+freeze_tax to save a validated provider calculation on the unchanged
+attempt. It must already have checked the pending quote and expiry.
+An identical retry returns the current attempt including any intent
+created in the meantime. A different calculation or changed inputs return
+409. The caller owns commit and rollback.
