@@ -3866,13 +3866,17 @@ def test_begin_card_attempt_postgres(journal_record):
         metadata = text("SELECT metadata FROM billing_records WHERE id=:id")
         assert "connect_transfer_enabled" not in db.scalar(metadata, dict(id=billing))
         first = begin_attempt(db, tenant, billing, **params)
-        assert first["fee_policy"] == dict(include_tax_fee=True, cards=0, international=0)
+        assert first["fee_policy"] == dict(include_tax_fee=True, cards=0, international=0, subtotal_cents=100)
         retry = dict(params, fee_settings={"include_tax_fee": False}, transfers=True)
         assert begin_attempt(db, tenant, billing, **retry) == first
         assert db.scalar(metadata, dict(id=billing)) == dict(meta, unrelated="omit", connect_transfer_enabled=False)
         with pytest.raises(HTTPException) as changed:
             begin_attempt(db, tenant, billing, **dict(params, address={}))
         assert changed.value.status_code == 409
+        db.execute(text("UPDATE billing_records SET amount=125 WHERE id=:id"), dict(id=billing))
+        with pytest.raises(HTTPException) as repriced:
+            begin_attempt(db, tenant, billing, **dict(params, subtotal=125))
+        assert repriced.value.status_code == 409
 
 
 def test_card_intent_postgres(journal_record):

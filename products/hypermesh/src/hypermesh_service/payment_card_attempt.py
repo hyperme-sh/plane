@@ -41,7 +41,9 @@ def begin_attempt(db: Connection, tenant: UUID, billing: UUID, *, context: dict,
     """), keys).mappings().one_or_none()
     now = db.scalar(text("SELECT extract(epoch FROM clock_timestamp())"))
     if current is not None:
-        if (current["context"] != quote or current["address"] != address
+        policy = current["fee_policy"] or {}
+        frozen = policy.get("subtotal_cents", (current["tax"] or {}).get("subtotal_cents"))
+        if (frozen != subtotal or current["context"] != quote or current["address"] != address
                 or current["livemode"] != livemode or current["platform_id"] != platform
                 or not now < current["deadline"] <= deadline):
             raise HTTPException(409, "Frozen card attempt changed")
@@ -49,6 +51,7 @@ def begin_attempt(db: Connection, tenant: UUID, billing: UUID, *, context: dict,
     if deadline <= now:
         raise HTTPException(409, "Lease payment quote expired")
     policy = fee_settings | card_mix(db, livemode=livemode, platform=platform)
+    policy["subtotal_cents"] = subtotal
     attempt = db.execute(text("""
         INSERT INTO payment_card_attempts
             (tenant_id,billing_record_id,context,address,product_id,livemode,platform_id,deadline,fee_policy)
