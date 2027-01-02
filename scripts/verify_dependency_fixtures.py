@@ -49,11 +49,11 @@ def verify(root, *, neutral=False):
             name, repository, revision = git_requirement(base)
             source = locked.get(name, {}).get('source', {}).get('git', '')
             lock_reference, _, lock_commit = source.partition('#')
-            if name == "controlplane-identity" and lock_reference == f"{repository}?rev={lock_commit}":
-                pin = f"{name} @ git+{repository}@{lock_commit}"
-                matches = (revision == lock_commit or
-                           (transitive and pin in project['tool']['uv'].get('override-dependencies', [])))
-            elif revision.startswith('v'):
+            if transitive and name == "controlplane-identity":
+                for override in project['tool']['uv'].get('override-dependencies', []):
+                    if override.startswith(name + " @ "):
+                        _, repository, revision = git_requirement(override)
+            if revision.startswith('v'):
                 matches = lock_reference == f'{repository}?rev={revision}'
             else:
                 # A wheel can pin the same immutable commit as the version tag.
