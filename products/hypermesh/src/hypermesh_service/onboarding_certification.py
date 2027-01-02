@@ -74,12 +74,12 @@ def credential(request):
     from hypermesh_service.machine_identity import token_digest
     return require_tenant_id(request), token_digest(secret)
 
-def inactive(device, snapshot, *, activation=False, retry=False, reboot_recovery=False, managed_recovery=False):
+def inactive(device, snapshot, *, activation=False, retry=False, reboot_recovery=False, managed_recovery=False, managed_renewal=False):
     held_for_reboot = reboot_recovery and getattr(device, "reboot_required", False)
     if (not snapshot["class_available"] or (device.sell_state not in ("paused", "n/a", "selling") and not held_for_reboot)
             or device.path_b_state not in (("uncertified", "green", "suspended") if retry else ("uncertified", "green"))
             or device.loaded_instance_state != "none" or device.loaded_catalog_id
-            or (device.lab and not (held_for_reboot and managed_recovery)) or placement_blocked(device)
+            or (device.lab and not managed_renewal and not (held_for_reboot and managed_recovery)) or placement_blocked(device)
             or snapshot["path_a_state"] not in (("accepted",) if activation else ("pending", "accepted"))):
         raise HTTPException(409, "Resolve intake, certification, hold or selling state before onboarding")
 

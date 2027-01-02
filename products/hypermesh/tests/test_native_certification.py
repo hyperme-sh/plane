@@ -498,11 +498,12 @@ async def test_halo_requires_reservation_before_dispatch_and_result(
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("alias,bootstrap", [(None, False)] + [
-    (alias, bootstrap) for alias in native.HALO_CLASSES for bootstrap in (False, True)
+@pytest.mark.parametrize("alias,bootstrap,renewal", [(None, False, False)] + [
+    (alias, bootstrap, renewal) for alias in native.HALO_CLASSES
+    for bootstrap, renewal in ((False, False), (True, False), (False, True))
 ])
-async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold(
-    native_client, state, monkeypatch, alias, bootstrap,
+async def test_halo_uses_published_test_collector_and_preserves_hold(
+    native_client, state, monkeypatch, alias, bootstrap, renewal,
 ):
     import json
     from unittest.mock import AsyncMock
@@ -537,7 +538,12 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
             client.record_envelope.return_value = True
             state.app.state.program_client = client
     state.device.sell_state = "draining"
-    state.device.reboot_required = True
+    state.device.reboot_required = not renewal
+    if renewal:
+        state.device.sell_state = "selling"
+        state.device.path_b_state = "green"
+        state.device.last_path_b_at = datetime.now(UTC)
+        state.device.certified_environment_hash = None
     state.device.hardware_shape_signature = "sha256:" + "a" * 64
     state.entry.runtime = state.reference_runtime = native.VULKAN_PROTOCOL
     state.entry.admission_id = None
@@ -568,6 +574,11 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
         native_client.headers["Authorization"] = f"Bearer hm_msi_{state.device.id}." + "a" * 43
         assert (await native_client.post(BASE + "/plan", json=state.body)).status_code == 401
         access.return_value = True
+        if renewal:
+            first = await native_client.post(BASE + "/plan", json={**state.body, "first_reference": True})
+            assert first.status_code == 409 and not state.runs
+            stale = await native_client.post(BASE + "/plan", json={**state.body, "environment_hash": "sha256:" + "f"*64})
+            assert stale.status_code == 409 and not state.runs
         manual = await native_client.post(BASE + "/plan", json={**state.body, "automatic": False})
         assert manual.status_code == 409 and not state.runs
         state.device.admin_selling_hold = True
@@ -637,8 +648,12 @@ async def test_reboot_held_halo_uses_published_test_collector_and_preserves_hold
         issued = await native_client.post(BASE + "/result", json=retry)
         assert issued.status_code == 200, issued.text
     assert state.device.path_b_state == "green"
-    assert state.device.reboot_required is True
-    assert state.device.sell_state == "draining"
+    assert state.device.reboot_required == (not renewal)
+    assert state.device.sell_state == ("selling" if renewal else "draining")
+    if renewal:
+        from hypermesh_service.recertification import certification_current
+        assert certification_current(state.device)
+        assert (await native_client.post(BASE + "/result", json=body)).status_code == 200
     assert reservation.await_args.kwargs == {"reserve": False}
 
 

@@ -182,6 +182,17 @@ def managed_halo_recovery(device):
             and getattr(device, "reboot_required", False) and device.lab and matches(device))
 
 
+def managed_halo_renewal(device):
+    """An already qualified TEST machine can renew against its existing reference."""
+    from hypermesh_service.managed_lab_fixture import matches
+
+    return (os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test"
+            and device.class_id in VULKAN_HARDWARE_CLASSES
+            and getattr(device, "reboot_required", None) is False and device.lab and matches(device)
+            and device.sell_state == "selling" and device.path_b_state == "green"
+            and device.last_path_b_at is not None)
+
+
 def check_machine_catalog(device, catalog):
     if catalog != "native-llama-3.1-8b-q4-" + device.class_id:
         raise HTTPException(409, "Managed Halo suite does not match its class catalog")
@@ -201,9 +212,12 @@ async def native_snapshot(session, tid, digest, body, *, lock=False):
     if lock:
         query = query.with_for_update()
     device = await session.scalar(query.execution_options(populate_existing=True))
-    if device is None or not managed_halo_recovery(device):
-        raise HTTPException(403, "Declared reboot-held TEST Halo required")
+    if device is None or not (managed_halo_recovery(device) or managed_halo_renewal(device)):
+        raise HTTPException(403, "Declared TEST Halo recovery or renewal required")
     await legacy_snapshot(session, tid, device, None)
+    if isinstance(body, PlanRequest) and not device.reboot_required:
+        if body.first_reference or device.certified_environment_hash == device.observed_environment_hash:
+            raise HTTPException(409, "Renewal requires changed inventory and an existing reference")
     if isinstance(body, PlanRequest) and (
             not body.automatic or body.environment_hash != device.observed_environment_hash):
         raise HTTPException(409, "Automatic current-environment certification required")
@@ -213,6 +227,8 @@ async def native_snapshot(session, tid, digest, body, *, lock=False):
 
 
 def uses_published_test_collector(device, *, automatic, first_reference):
+    if automatic and not first_reference and managed_halo_renewal(device):
+        return True
     return (
         os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test"
         and (device.class_id == HALO_TEST_CLASS or managed_halo_recovery(device))
@@ -288,10 +304,11 @@ def native_device(device):
 
 async def inactive_native(session, tid, device, current, registration_id, *, automatic):
     recovery = registration_id is None and automatic and managed_halo_recovery(device)
-    if recovery and (current["path_a_state"] != "accepted" or device.admin_selling_hold
+    renewal = registration_id is None and automatic and managed_halo_renewal(device)
+    if (recovery or renewal) and (current["path_a_state"] != "accepted" or device.admin_selling_hold
                      or device.leaser_selling_hold or device.sell_state not in ("draining", "selling", "n/a")):
         raise HTTPException(409, "Managed recovery requires accepted intake and no owner hold")
-    cert.inactive(device, current, retry=True, reboot_recovery=True, managed_recovery=recovery)
+    cert.inactive(device, current, retry=True, reboot_recovery=True, managed_recovery=recovery, managed_renewal=renewal)
     if device.path_b_state == "suspended":
         own_failure = await session.scalar(select(cert.HypermeshOnboardingRun).where(
             cert.HypermeshOnboardingRun.tenant_id == tid,
@@ -370,7 +387,7 @@ async def plan_native(request, body, tid, digest):
         release_collector = await published_test_collector(request, device)
     vulkan = class_id in VULKAN_CLASSES
     recover_reference = body.automatic and not body.first_reference and (
-        registration_key(body) is None or class_id == CLASS or (class_id == HALO_TEST_CLASS and os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test")
+        (registration_key(body) is None and device.reboot_required) or class_id == CLASS or (class_id == HALO_TEST_CLASS and os.environ.get("HYPERMESH_DEPLOYMENT_TIER") == "test")
     )
     reference = await program(
         request, tid, body.nonce, first_reference=body.first_reference or recover_reference, class_id=class_id,
@@ -570,6 +587,8 @@ async def record_result(request, body, tid, digest):
         if vulkan != (class_id in VULKAN_CLASSES) or saved.manifest["class_id"] != class_id:
             raise HTTPException(409, "Native result class differs from its assignment")
         first_reference = saved.manifest["purpose"] == QUALIFICATION
+        if first_reference and registration_key(body) is None and not managed_halo_recovery(device):
+            raise HTTPException(409, "Renewal cannot establish a first reference")
         evidence = body.evidence.model_dump(mode="json")
         if first_reference:
             evidence = {"native": evidence}
